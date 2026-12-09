@@ -18,10 +18,10 @@ DIST = PET / "dist" / "鲸鱼娘"
 
 def app_version() -> str:
     txt = (PET / "main.py").read_text(encoding="utf-8")
-    m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', txt, re.M)
+    m = re.search(r"""^APP_VERSION\s*=\s*(["'])([^"']+)\1""", txt, re.M)
     if not m:
         raise SystemExit("main.py 里找不到 APP_VERSION")
-    return m.group(1)
+    return m.group(2)
 
 
 def main():
