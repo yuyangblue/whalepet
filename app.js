@@ -246,13 +246,10 @@
       mc.querySelector('span').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日 ' + WD[n.getDay()].slice(2);
     }
     if (n.getSeconds() === 0) renderCalendar();
-    // 收起时也让人知道今天还有几件事没做
+    // 收起时也让人知道今天还有几件事没做；v140 起这个数字挪到「今天」按钮上，
+    // 时间框旁边不再叠一个同样的角标
     const mb = $('miniBadge');
-    if (mb) {
-      const n2 = DB.todos.filter(t => !t.done).length;
-      mb.hidden = n2 === 0;
-      mb.textContent = n2;
-    }
+    if (mb) mb.hidden = true;
   }
 
   /* ================= 日历 ================= */
@@ -609,6 +606,7 @@
     const b = $('badge');
     b.hidden = undone === 0;
     b.textContent = undone;
+    if (typeof renderToday === 'function') renderToday();
   }
 
   function esc(s) {
@@ -2557,6 +2555,7 @@
   let fxCfg = { work: 25, brk: 5 };
   let fx = { running: false, left: 25 * 60, total: 25 * 60, mode: 'work', endsAt: 0 };
   let fxTimer = 0;
+  let fxBind = null;      // v140：从「今天」点进来的待办，本轮专注算在它头上
 
   function fxSetMode(mode, mins) {
     if (fx.running) { fx.running = false; clearInterval(fxTimer); fxTimer = 0; }
@@ -2713,18 +2712,35 @@
     const wasWork = fx.mode === 'work';
     const mins = Math.round(fx.total / 60);
     if (wasWork) {
-      recordFocus(mins);
+      const rec = recordFocus(mins, fxBind);
+      const bound = fxBind && fxBind.text ? fxBind.text : '';
+      if (fxBind && fxBind.id) {
+        const td = (DB.todos || []).filter(t => t.id === fxBind.id)[0];
+        if (td && !td.done) {
+          td.done = true;
+          td.doneAt = Date.now();
+          td.focusAt = rec.at;
+          saveDB();
+          renderTodo();
+        }
+      }
       bumpAffinity(3, 'focus');
       petReact('done');
       setExp('开心兴奋', 5000);
       fxCelebrate();
       fxChime('focus');
-      const label = mins >= 1 ? '专注 ' + mins + ' 分钟完成！起来动动吧'
-        : '这一小轮完成，起来动动吧';
+      const label = bound
+        ? '「' + bound + '」这轮走完了' + (mins >= 1 ? '，' + mins + ' 分钟' : '') + '，起来动动吧'
+        : (mins >= 1 ? '专注 ' + mins + ' 分钟完成！起来动动吧' : '这一小轮完成，起来动动吧');
       showBubble(label, 6000);
-      sysNotify('专注完成 🎉', mins >= 1 ? '这一轮 ' + mins + ' 分钟，起来动动'
-        : '起来动动，别一直坐着');
+      sysNotify('专注完成 🎉', (bound ? bound + ' · ' : '') + (mins >= 1 ? mins + ' 分钟' : '') + '，起来动动');
       moodApply({ joy: 8, trust: 1 });
+      // 收起态不方便翻到专注页：直接在小窗问一句回顾
+      if (typeof askMiniRecall === 'function' && document.body.classList.contains('collapsed')) {
+        askMiniRecall(rec);
+      }
+      fxBind = null;
+      if (typeof renderToday === 'function') renderToday();
     } else {
       setExp('星星眼', 3000);
       showBubble('休息结束，继续？', 3000);
@@ -2735,12 +2751,15 @@
     fxRender();
     renderWeekly();
   }
-  function recordFocus(mins) {
+  function recordFocus(mins, bind) {
     DB.focus = DB.focus || [];
-    DB.focus.push({ d: todayKey(), min: mins, at: Date.now() });
+    const rec = { d: todayKey(), min: mins, at: Date.now(), recall: '' };
+    if (bind && bind.text) { rec.todo = String(bind.text).slice(0, 40); rec.todoId = bind.id || ''; }
+    DB.focus.push(rec);
     const cut = new Date(Date.now() - 90 * 86400000);
     DB.focus = DB.focus.filter(x => new Date(x.d) >= cut);
     saveDB();
+    return rec;
   }
   function focusMinsOn(ds) {
     return (DB.focus || []).filter(x => x.d === ds).reduce((a, x) => a + (x.min || 0), 0);
@@ -2769,7 +2788,8 @@
     if (!box.hidden && input.dataset.round !== String(last.at)) {
       input.dataset.round = String(last.at);
       input.value = last.recall || '';
-      $('fxRecallLabel').textContent = last.d + ' · ' + last.min + ' 分钟，你学会了什么？';
+      $('fxRecallLabel').textContent = last.d + ' · ' + last.min + ' 分钟'
+        + (last.todo ? ' · ' + last.todo : '') + '，你学会了什么？';
       const history = $('fxRecallHistory');
       history.textContent = '';
       rounds.slice(0, -1).filter(r => r.recall).slice(-7).reverse().forEach(r => {
@@ -3225,6 +3245,41 @@
       const rate = ckRateOn(mon);
       if (rate !== null) msg += (msg ? ' · ' : '') + '打卡率 ' + rate + '%';
       tip.textContent = msg;
+    }
+    renderWeekList(days);
+  }
+
+  /* v140：周报要能回答「时间花在哪」——按轮列出：哪天、做的是哪件事、多久、记了什么 */
+  function renderWeekList(days) {
+    const box = $('wkList'), sum = $('wkSum');
+    if (!box) return;
+    const mon = days[0].ds, end = days[6].ds;
+    const rounds = (DB.focus || []).filter(r => r.d >= mon && r.d <= end)
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
+    if (!rounds.length) {
+      box.innerHTML = '<div class="empty" style="font-size:10px">这周还没有专注记录</div>';
+    } else {
+      const dw = ['日', '一', '二', '三', '四', '五', '六'];
+      box.innerHTML = rounds.slice(0, 40).map(r => {
+        const d = new Date(r.d + 'T00:00:00');
+        const label = '周' + (isNaN(d.getTime()) ? '?' : dw[d.getDay()]);
+        return '<div class="wkrow"><span class="dw">' + label + '</span>'
+          + '<span class="nm">' + esc(r.todo || '自由专注') + '</span>'
+          + '<span class="mn">' + (r.min || 0) + ' 分</span>'
+          + '<span class="rc">' + (r.recall ? esc(r.recall) : '') + '</span></div>';
+      }).join('');
+    }
+    if (sum) {
+      const by = {};
+      rounds.forEach(r => { const k = r.todo || '自由专注'; by[k] = (by[k] || 0) + (r.min || 0); });
+      const top = Object.keys(by).sort((a, b) => by[b] - by[a])[0];
+      const recallN = rounds.filter(r => r.recall).length;
+      const total = rounds.reduce((a, r) => a + (r.min || 0), 0);
+      sum.textContent = rounds.length
+        ? ('这周 ' + rounds.length + ' 轮 · ' + total + ' 分钟'
+          + (top ? ' · 花最多的是「' + top + '」' + by[top] + ' 分钟' : '')
+          + (recallN ? ' · ' + recallN + ' 条回顾' : ' · 还没有回顾'))
+        : '开始第一轮专注后，这里会一行行攒起来';
     }
   }
 
@@ -6328,6 +6383,188 @@
     }
   }
 
+  /* ---- v140 小窗「今天」：下一节课 / 最近截止 / 今天要做 ----
+     收起态底栏多一颗「今天」，点开是一张小卡片；点里面的待办直接开始专注，
+     这一轮记在那个待办名下，结束回小窗问一句回顾。 */
+  function todayTodos() {
+    const ds = todayKey();
+    return (DB.todos || []).filter(t => {
+      if (t.done) return false;
+      if (t.date) return t.date <= ds;
+      if (t.at) return t.at.slice(0, 10) <= ds;
+      return true;                     // 没定时间的也算今天能做
+    }).sort((a, b) => {
+      const ka = a.at || (a.date ? a.date + 'T23:59' : '9999');
+      const kb = b.at || (b.date ? b.date + 'T23:59' : '9999');
+      return ka < kb ? -1 : (ka > kb ? 1 : 0);
+    });
+  }
+  function nextDueInfo() {
+    return (DB.dues || []).map(d => ({ ...d, diff: dayDiff(d.date) }))
+      .filter(d => d.diff >= 0).sort((a, b) => a.diff - b.diff)[0] || null;
+  }
+  function nextClassToday() {
+    const nx = nextCourseInfo(getCourses());
+    if (!nx) return null;
+    const when = nx.off === 0 ? '今天' : (nx.off === 1 ? '明天' : WD_NAMES[nx.day - 1]);
+    return {
+      name: nx.c.name, today: nx.off === 0,
+      meta: when + ' ' + nx.c.start + (nx.c.place ? ' · ' + nx.c.place : '')
+    };
+  }
+  function todoWhen(t) {
+    if (t.date) {
+      const dd = dayDiff(t.date);
+      return dd < 0 ? '逾期 ' + (-dd) + ' 天' : (dd === 0 ? '今天' : (dd === 1 ? '明天' : ''));
+    }
+    if (t.at) {
+      const dd = dayDiff(t.at.slice(0, 10));
+      return (dd < 0 ? '逾期 ' : (dd === 0 ? '今天 ' : (dd === 1 ? '明天 ' : ''))) + t.at.slice(11, 16);
+    }
+    return '';
+  }
+  function renderToday() {
+    const list = todayTodos();
+    const nx = nextClassToday(), due = nextDueInfo();
+    const nEl = $('todayBtnN'), sum = $('tpSummary'), todosEl = $('tpTodos');
+    if (nEl) {
+      nEl.hidden = !list.length;
+      nEl.textContent = list.length;
+    }
+    if (sum) {
+      const bits = [];
+      if (nx && nx.today) bits.push('下节课 ' + nx.meta.replace('今天 ', ''));
+      bits.push(list.length ? list.length + ' 件要做' : '没有待办');
+      sum.textContent = bits.join(' · ');
+    }
+    const nxt = $('tpNext'), nxtM = $('tpNextMeta'), row = nxt && nxt.closest('.tp-row');
+    if (nxt) {
+      nxt.textContent = nx ? nx.name : '接下来 7 天没课';
+      if (nxtM) nxtM.textContent = nx ? nx.meta : '';
+      if (row) row.classList.toggle('soon', !!(nx && nx.today));
+    }
+    const du = $('tpDue'), duM = $('tpDueMeta'), drow = du && du.closest('.tp-row');
+    if (du) {
+      du.textContent = due ? due.name : '没有临近的事';
+      if (duM) duM.textContent = due ? (due.diff === 0 ? '就是今天' : '还有 ' + due.diff + ' 天 · ' + due.date.slice(5).replace('-', '/')) : '';
+      if (drow) drow.classList.toggle('soon', !!(due && due.diff <= 3));
+    }
+    const tn = $('tpTodoN');
+    if (tn) tn.textContent = list.length ? ' ' + list.length + ' 件' : '';
+    if (todosEl) {
+      todosEl.innerHTML = list.length ? list.slice(0, 6).map(t => {
+        const w = todoWhen(t);
+        return '<div class="tp-todo" data-ttodo="' + t.id + '" title="开始专注">'
+          + '<b>' + esc(t.text) + '</b>' + (w ? '<em>' + w + '</em>' : '')
+          + '<span class="tp-go">开始 ›</span></div>';
+      }).join('') : '<div class="tp-none">今天没有待办，点「✎」加一条</div>';
+    }
+  }
+  function todayOpen(open) {
+    const pop = $('todayPop');
+    if (!pop) return false;
+    if (open) {
+      const rc = $('miniRecall');
+      if (rc) rc.hidden = true;
+      renderToday();
+    }
+    pop.hidden = !open;
+    setTimeout(refreshHitRects, 40);
+    return !pop.hidden;
+  }
+  function startFocusTodo(id) {
+    const t = (DB.todos || []).filter(x => x.id === id)[0];
+    if (!t) return false;
+    if (fx.running) { showBubble('这一轮还在走，等它结束再换任务', 2400); return false; }
+    fxBind = { id: t.id, text: t.text };
+    todayOpen(false);
+    miniMode(false);
+    fxSetMode('work', fxCfg.work);
+    fxStartStop();
+    showBubble('开始专注：' + t.text + '（' + fxCfg.work + ' 分钟）', 3200);
+    renderToday();
+    return true;
+  }
+  let miniRecallAt = 0;
+  function askMiniRecall(rec) {
+    const box = $('miniRecall'), lb = $('miniRecallLabel'), inp = $('miniRecallText');
+    if (!box || !rec) return false;
+    miniRecallAt = rec.at;
+    if (lb) lb.textContent = (rec.todo ? '「' + rec.todo + '」' : '') + rec.min + ' 分钟，这轮学了什么？';
+    if (inp) inp.value = rec.recall || '';
+    box.hidden = false;
+    const pop = $('todayPop');
+    if (pop) pop.hidden = true;
+    setTimeout(() => { try { inp.focus(); } catch (e) { /* ignore */ } }, 90);
+    setTimeout(refreshHitRects, 60);
+    return true;
+  }
+  function saveMiniRecall() {
+    const inp = $('miniRecallText'), box = $('miniRecall');
+    const round = (DB.focus || []).find(r => String(r.at) === String(miniRecallAt));
+    if (round) {
+      round.recall = String((inp && inp.value) || '').trim().slice(0, 120);
+      saveDB();
+    }
+    if (box) box.hidden = true;
+    renderWeekly();
+    if (round && round.recall) showBubble('记下了，周报会带上这句', 2400);
+    setTimeout(refreshHitRects, 40);
+    return !!(round && round.recall);
+  }
+  function bindToday() {
+    const btn = $('todayBtn'), pop = $('todayPop');
+    if (btn) btn.addEventListener('click', () => {
+      const open = pop && pop.hidden;
+      todayOpen(open);
+    });
+    const close = $('tpClose');
+    if (close) close.addEventListener('click', () => todayOpen(false));
+    if (pop) pop.addEventListener('click', e => {
+      const row = e.target.closest('[data-ttodo]');
+      if (row) startFocusTodo(row.dataset.ttodo);
+    });
+    const save = $('miniRecallSave'), inp = $('miniRecallText');
+    if (save) save.addEventListener('click', saveMiniRecall);
+    if (inp) {
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveMiniRecall(); }
+        if (e.key === 'Escape') { e.preventDefault(); $('miniRecall').hidden = true; refreshHitRects(); }
+      });
+    }
+  }
+
+  window.__todayState = function () {
+    const nx = nextClassToday(), due = nextDueInfo();
+    return {
+      todos: todayTodos().map(t => ({ id: t.id, text: t.text, when: todoWhen(t) })),
+      next: nx ? { name: nx.name, meta: nx.meta, today: nx.today } : null,
+      due: due ? { name: due.name, diff: due.diff, date: due.date } : null,
+      open: !document.getElementById('todayPop').hidden,
+      badge: ($('todayBtnN') && !$('todayBtnN').hidden) ? $('todayBtnN').textContent : ''
+    };
+  };
+  window.__todayOpen = todayOpen;
+  window.__startFocusTodo = startFocusTodo;
+  window.__focusBind = function () { return fxBind ? { ...fxBind } : null; };
+  window.__miniRecall = function (txt) {
+    const inp = $('miniRecallText');
+    if (txt !== undefined && inp) inp.value = txt;
+    return saveMiniRecall();
+  };
+  window.__miniRecallState = function () {
+    const box = $('miniRecall');
+    return { hidden: !!(box && box.hidden), label: ($('miniRecallLabel') || {}).textContent || '',
+             value: ($('miniRecallText') || {}).value || '' };
+  };
+  window.__weekRounds = function () {
+    const mon = ymd(weekStart());
+    const end = ymd(new Date(weekStart().getTime() + 6 * 86400000));
+    return (DB.focus || []).filter(r => r.d >= mon && r.d <= end)
+      .map(r => ({ d: r.d, min: r.min, todo: r.todo || '', recall: r.recall || '' }));
+  };
+
+
   /* ================= 调度器（v119） =================
      以前久坐、上课、待办三条提醒是写死的 setInterval，到点说什么也是写死的。
      现在统一成一张规则表存在 DB.sched 里：
@@ -6533,23 +6770,49 @@
       schedList().forEach(r => {
         if (!r.enabled) return;
         if (r.retryAt && r.retryAt > now) return;
-        const key = schedDue(r, now);
-        if (!key || r.lastKey === key) return;
-        r.lastKey = key;
+        // v140：重试沿用原来那把钥匙，不另起新钥匙。
+        // 以前失败时删掉 lastKey，下一分钟 schedDue 又给出新钥匙，同一个任务
+        // 会在两个分钟各跑一次、各记一次成功。现在重试期间只认 retryKey。
+        let key, isRetry = false;
+        if (r.retryPending && r.retryKey) {
+          key = r.retryKey;
+          isRetry = true;
+          r.retryAt = 0;
+        } else {
+          key = schedDue(r, now);
+          if (!key || r.lastKey === key) return;
+          r.lastKey = key;
+        }
         schedFire(r, (ok, err) => {
           if (ok) {
             r.count = (r.count || 0) + 1;
             r.lastAt = Date.now();
+            delete r.retryPending;
+            delete r.retryKey;
             delete r.retryAt;
+            delete r.retryTries;
             delete r.lastErr;
             if (r.kind === 'once') { r.enabled = false; r.firedAt = Date.now(); }
             n++;
           } else {
-            delete r.lastKey;              // 没跑成：钥匙退回去，3 分钟后再试
-            r.retryAt = Date.now() + 180000;
+            const tries = (r.retryTries || 0) + 1;
             r.failCount = (r.failCount || 0) + 1;
             r.lastErr = String(err || '没跑成').slice(0, 80);
             r.lastErrAt = Date.now();
+            if (tries <= 3) {
+              // 3 分钟后用同一把钥匙再试；这一段里不认新钥匙，避免重复计数
+              r.retryPending = true;
+              r.retryKey = key;
+              r.retryTries = tries;
+              r.retryAt = Date.now() + 180000;
+            } else {
+              // 连续 4 次都没成：放过这一轮，等下一次自然到点
+              delete r.retryPending;
+              delete r.retryKey;
+              delete r.retryTries;
+              delete r.retryAt;
+              r.lastKey = key;
+            }
           }
           saveDB();
           if (typeof renderTasks === 'function') renderTasks();
@@ -7737,6 +8000,14 @@
     const dt = $('deskTools');
     if (dt) { dt.hidden = collapsed; setTimeout(placeDeskTools, 120); }
     $('miniClock').hidden = !collapsed;
+    const tbtn = $('todayBtn');
+    if (tbtn) tbtn.hidden = !collapsed;
+    if (!collapsed) {
+      const pop = $('todayPop');
+      if (pop) pop.hidden = true;
+      const rc = $('miniRecall');
+      if (rc) rc.hidden = true;
+    }
     const bar = $('miniBar');
     if (bar) { bar.hidden = !collapsed; bar.classList.toggle('on', collapsed); }
     const mc = $('miniChat');
@@ -7868,6 +8139,8 @@
     bindChat();
     bindChatWindowChrome();
     bindMini();
+    bindToday();
+    renderToday();
     chipsRefresh(); stRefresh();
     setInterval(chipsRefresh, 60000);
     // 独立窗口里聊的话要能看见：它写盘后 localStorage 变了，这里跟着刷聊天记录

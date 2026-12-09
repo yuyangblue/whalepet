@@ -4,6 +4,10 @@
 托盘：pystray
 素材：CC BY-NC-SA 4.0，仅限非商业自用，署名见 AUTHORS.md
 
+v140：学习搭子第一版——小窗「今天」列出下节课/最近截止/今天要做，点待办直接开始专注，
+做完在小窗写一句回顾；周报按轮列出做了哪件事、花了多久、记了什么；
+稳定性：定时任务重试沿用同一把钥匙（不再跨分钟重复计数），退出改成只走一次（关窗/托盘不再重复 destroy），
+打包收成一个 build_release.py；
 v139：修审查报告的五个问题——上下文压缩不再删原文（只留摘要和指针）、
 定时任务跑失败不再记成成功（失败退钥匙、3 分钟后重试、卡片写原因）、
 ICS 导入认 UTC 时区并把单次事件钉在当天、坏日期只跳那一条、
@@ -162,7 +166,8 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v139'
+APP_VERSION = 'v140'
+_QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
 AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟」时用。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（走本机自建的 SearXNG）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}]
@@ -3451,12 +3456,24 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:150]}
 
-    def quit(self):
+    def quit(self, from_closed=False):
+        '''退出：托盘/按钮/关窗三条路都走这里，只跑一次。
+
+        v140 修：以前关窗事件里再 destroy 一次会偶发崩（窗口已经被销毁，
+        再调 destroy 在 pywebview 里可能直接触发进程异常）；托盘退出又会让
+        closed 事件再进来一遍。用 _quitting 挡住重入，关窗路径直接收尾。'''
+        global _QUITTING
+        if getattr(self, '_quitting', False):
+            return
+        self._quitting = True
+        _QUITTING = True
         try:
             if self._tray:
                 self._tray.stop()
         except Exception:
             pass
+        if from_closed:
+            os._exit(0)
         try:
             self._window.destroy()
         except Exception:
@@ -3814,6 +3831,8 @@ Reload 之后补一次玻璃板，避免恢复出来的窗口带灰底。
                 state = {'unresponsive': 0}
                 def _on_failed(sender, args):
                     try:
+                        if _QUITTING:
+                            return          # 退出时 WebView2 进程正常收尾，别当成崩溃去 Reload
                         kind = int(args.ProcessFailedKind)
                         _dbg('webview process failed kind=%s' % kind)
                         if kind in (0, 1):
@@ -4196,7 +4215,7 @@ def main():
         st2 = load_state()
         st2.update({"x": app_api.px, "y": app_api.py})
         save_state(st2)
-        app_api.quit()
+        app_api.quit(from_closed=True)
 
     win.events.closed += on_closed
     if not os.environ.get('WHALEPET_NO_TRAY'):

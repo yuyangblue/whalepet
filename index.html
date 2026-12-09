@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=224">
+<link rel="stylesheet" href="style.css?b=225">
 </head>
 <body>
 
@@ -306,6 +306,9 @@
             <div id="wkBars"></div>
             <div id="wkNums"></div>
             <div id="wkTip" class="hint"></div>
+            <div class="wk-sec">这一周做了什么</div>
+            <div id="wkSum" class="hint"></div>
+            <div id="wkList"></div>
           </div>
 
           <div class="sub" data-sub="mind">
@@ -595,9 +598,38 @@
           <button id="miniSend" title="发送（Enter）">↑</button>
         </div>
       </div>
+      <button id="todayBtn" title="今天：下一节课 / 待办">
+        <span>今天</span><em id="todayBtnN" hidden>0</em>
+      </button>
       <button id="miniClock" hidden title="展开面板">
         <b>00:00</b><span>—</span><em id="miniBadge" hidden>0</em><i>展开</i>
       </button>
+    </div>
+
+    <!-- 今天：小窗里的一张卡片，点待办就开始专注（v140） -->
+    <div id="todayPop" hidden>
+      <div class="tp-head">
+        <b>今天</b><span id="tpSummary">—</span>
+        <button id="tpClose" title="收起">×</button>
+      </div>
+      <div class="tp-row">
+        <i>下节课</i><b id="tpNext">今天没课</b><em id="tpNextMeta"></em>
+      </div>
+      <div class="tp-row">
+        <i>最近截止</i><b id="tpDue">没有临近的事</b><em id="tpDueMeta"></em>
+      </div>
+      <div class="tp-t">今天要做<span id="tpTodoN"></span></div>
+      <div id="tpTodos"></div>
+      <div class="tp-tip">点一条待办就开始专注，做完回来写一句回顾</div>
+    </div>
+
+    <!-- 专注结束后的小窗回顾（v140）：在收起态也能留一句话 -->
+    <div id="miniRecall" hidden>
+      <label for="miniRecallText" id="miniRecallLabel">这轮学了什么？</label>
+      <div class="row">
+        <input id="miniRecallText" maxlength="120" placeholder="一句话，周报会用到">
+        <button id="miniRecallSave" title="存下这句">存</button>
+      </div>
     </div>
   </section>
 
@@ -610,7 +642,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=1"></script>
-<script src="app.js?b=201"></script>
+<script src="app.js?b=202"></script>
 </body>
 </html>
 
