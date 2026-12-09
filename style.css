@@ -562,21 +562,28 @@ body.fxrun #bubble{top:26px}
 }
 
 #bubble{
-  position:absolute;top:2px;left:50%;transform:translate(-50%,-6px);z-index:5;
+  /* 以前是 left:50% + translateX(-50%)，绝对定位在算「可用宽度」时只肯给一半，
+     90% 的上限永远用不上——长回复被挤成十来字一行、竖着挂到窗口外。
+     改成 left/right 都为 0 + auto 外边距居中，可用宽度就是整个宠物区。 */
+  position:absolute;top:2px;left:0;right:0;margin:0 auto;width:max-content;max-width:92%;
+  transform:translateY(-6px);z-index:5;
   background:#fff;color:var(--ink);font-size:11.5px;line-height:1.5;
   padding:7px 11px;border-radius:13px;max-width:90%;
   box-shadow:0 4px 16px -6px rgba(40,60,90,.28);
   opacity:0;transition:opacity .22s,transform .22s;
   pointer-events:auto;white-space:pre-wrap;text-align:center;
-  max-height:34%;overflow-y:auto;overscroll-behavior:contain;
+  max-height:38%;overflow-y:auto;overscroll-behavior:contain;
 }
 #bubble::-webkit-scrollbar{width:3px}
 #bubble::-webkit-scrollbar-thumb{background:rgba(120,140,165,.45);border-radius:3px}
-#bubble.show{opacity:1;transform:translate(-50%,0)}
+#bubble.show{opacity:1;transform:translateY(0)}
 /* 话长了：靠左排、字号收一点，别整段居中糊在脸上 */
 #bubble.long{text-align:left;font-size:11px;padding:6px 9px}
 /* 点一下气泡放大到 56%（长文读起来不费劲），再点收起 */
-#bubble.big{max-height:56%}
+#bubble.big{max-height:58%}
+/* 小窗（收起态）本身窗口矮，气泡要多分一点高度，长回复才不至于只剩两行 */
+body.collapsed #bubble{max-height:46%}
+body.collapsed #bubble.big{max-height:66%}
 #bubble::after{
   content:"";position:absolute;bottom:-5px;left:50%;margin-left:-5px;
   width:10px;height:10px;background:#fff;transform:rotate(45deg);border-radius:2px;

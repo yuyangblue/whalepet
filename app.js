@@ -2241,6 +2241,23 @@
           }
         }
       }
+      // 气泡里是长回复：滚轮要滚它自己。以前这里直接把滚轮拿去缩放角色，
+      // 结果话一长就「只能看到上半截，怎么都翻不下去」。
+      const bub = e.target.closest('#bubble');
+      if (bub) {
+        const bmax = bub.scrollHeight - bub.clientHeight;
+        if (bmax > 1) {
+          const bTop = bub.scrollTop <= 0;
+          const bBottom = bub.scrollTop >= bmax - 1;
+          if (!((e.deltaY < 0 && bTop) || (e.deltaY > 0 && bBottom))) {
+            bub.scrollTop += e.deltaY;
+          }
+          // 到顶/底也不交给缩放：读字的时候角色突然变大变小很出戏
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
       e.preventDefault();
       const cur = DB.zoom || 1;
       const next = Math.min(1.9, Math.max(0.6, cur * (e.deltaY < 0 ? 1.08 : 0.926)));
