@@ -50,12 +50,12 @@ rows3 = s.parse_zhlj_weeks([w1, w2])
 assert {r["name"]: r["weeks"] for r in rows3} == {"数据结构": [1, 2], "概率论": [2]}
 
 # import_schedule 入口能识别多周载荷（走 JSON 字符串）
-rows4, err = s.import_schedule(json.dumps([{"week": 1, "data": w1}, {"week": 2, "data": w2}], ensure_ascii=False))
+rows4, err, _rep = s.import_schedule(json.dumps([{"week": 1, "data": w1}, {"week": 2, "data": w2}], ensure_ascii=False))
 assert err is None and len(rows4) == 2, (rows4, err)
 assert {r["name"]: r["weeks"] for r in rows4} == {"数据结构": [1, 2], "概率论": [2]}
 
 # 单周响应仍能走原 normalize 路径不报错（单门课、无 week 外壳）
-one, err2 = s.import_schedule(json.dumps(w1, ensure_ascii=False))
+one, err2, _rep2 = s.import_schedule(json.dumps(w1, ensure_ascii=False))
 assert err2 is None, (one, err2)
 
 print("ZHLJ TEST OK", [(r["name"], r["weeks"]) for r in rows])

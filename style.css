@@ -1800,7 +1800,8 @@ body.collapsed #miniChat.open{flex:1 1 auto;min-width:64px}
 .task-h b{font-size:11px;color:#3E3529;flex:1 1 auto}
 .task-h em{font-style:normal;font-size:9px;color:var(--blue)}
 .task-m{font-size:9.5px;color:#7B6A52;line-height:1.45;margin-top:2px}
-.task-b{display:flex;gap:5px;margin-top:5px}
+.task-e{font-size:9px;color:#B4614F;line-height:1.4;margin-top:3px;padding:2px 5px;
+  background:rgba(214,131,112,.10);border-radius:4px}.task-b{display:flex;gap:5px;margin-top:5px}
 .task-b button{border:none;border-radius:7px;padding:3px 8px;font-size:9.5px;cursor:pointer;
   background:rgba(92,159,191,.14);color:#3C6C86}
 .task-b button:hover{background:rgba(92,159,191,.24)}

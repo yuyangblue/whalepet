@@ -2849,9 +2849,22 @@
     const n = Math.floor((b - a) / 86400000 / 7) + 1;
     return (n >= 1 && n <= 30) ? n : null;
   }
-  function courseActive(c, week) {
+  function courseActive(c, week, dateKey) {
+    // 单次事件（ICS 里没 RRULE）：只在那一天出现，不按周次铺开
+    if (c && c.onlyDate) {
+      if (dateKey) return dateKey === c.onlyDate;
+      const w = weekOfOnlyDate(c.onlyDate);
+      return w === null ? true : w === week;
+    }
     if (!week || !c.weeks || !c.weeks.length) return true;
     return c.weeks.indexOf(week) >= 0;
+  }
+  function weekOfOnlyDate(ds) {
+    if (!DB.week1) return null;
+    const a = new Date(DB.week1 + 'T00:00:00'), b = new Date(ds + 'T00:00:00');
+    if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+    const n = Math.floor((b - a) / 86400000 / 7) + 1;
+    return (n >= 1 && n <= 30) ? n : null;
   }
   /* 课程表看哪一周：DB.csView 0=跟着本周走，N=固定看第 N 周，-1=全部。
      没设「第 1 周周一」时算不出周次，只能退回全部。 */
@@ -2889,7 +2902,9 @@
     const list = (courses || []).filter(c => !c.tba && c.start && courseActive(c, week));
     for (let off = 0; off < 7; off++) {
       const day = ((today - 1 + off) % 7) + 1;
-      const cand = list.filter(c => c.day === day && (off > 0 || hm2min(c.start) > nowMin))
+      const ds = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + off));
+      const cand = list.filter(c => c.day === day && courseActive(c, week, ds)
+          && (off > 0 || hm2min(c.start) > nowMin))
         .sort((a, b) => hm2min(a.start) - hm2min(b.start));
       if (cand.length) return { c: cand[0], off: off, day: day };
     }
@@ -3050,6 +3065,7 @@
   }
   function weekText(c) {
     if (c.rawWeek) return c.rawWeek;
+    if (c.onlyDate) return (c.onlyDate || '').slice(5).replace('-', '/') + ' 一次';
     const ws = c.weeks || [];
     if (!ws.length) return '每周';
     const out = [];
@@ -3144,7 +3160,7 @@
     const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
     const week = currentWeek();
     getCourses().forEach(c => {
-      if (c.day !== today || !courseActive(c, week)) return;
+      if (c.day !== today || !courseActive(c, week, todayKey())) return;
       const left = hm2min(c.start) - nowMin;
       const key = c.id + '@' + todayKey() + '#' + c.start;
       if (left > 0 && left <= 10 && !courseNotified.has(key)) {
@@ -3526,6 +3542,7 @@
     }
   }
   function weeksKey(c) {
+    if (c && c.onlyDate) return '@' + c.onlyDate;   // 单次事件按日期区分，别和同名课撞上
     if (!c.weeks || !c.weeks.length) return '*';
     return String(c.weeks.join(','));
   }
@@ -4216,10 +4233,21 @@
       if (run) {
         const r = schedList().filter(x => x.id === run.dataset.srun)[0];
         if (r) {
-          const ok = schedFire(r);
-          showBubble(ok ? '跑了一次：' + r.title : '这次没跑起来', 2000);
-          if (ok && r.action === 'say') { r.count = (r.count || 0) + 1; r.lastAt = Date.now(); saveDB(); }
-          renderTasks();
+          schedFire(r, (ok, err) => {
+            if (ok) {
+              r.count = (r.count || 0) + 1;
+              r.lastAt = Date.now();
+              delete r.lastErr;
+              showBubble('跑了一次：' + r.title, 2000);
+            } else {
+              r.failCount = (r.failCount || 0) + 1;
+              r.lastErr = String(err || '没跑成').slice(0, 80);
+              r.lastErrAt = Date.now();
+              showBubble('没跑起来：' + (err || '原因不明'), 2600);
+            }
+            saveDB();
+            renderTasks();
+          });
         }
         return;
       }
@@ -4755,6 +4783,14 @@
     el.hidden = !(getChat().length === 0 || idleH >= CHIP_IDLE_H);
   }
 
+  // 发给模型的那一段：有摘要时只带摘要之后的新话，回退到最近 12 条
+  function ctxTail() {
+    const s = ctxState();
+    const all = getChat().filter(m => m.role === 'user' || m.role === 'pet');
+    const after = (s.text && s.uptoAt) ? all.filter(m => String(m.at || '') > String(s.uptoAt)) : all;
+    return after.slice(-12);
+  }
+
   function stRefresh() {
     const bar = $('chatStatus');
     if (!bar) return;
@@ -4788,12 +4824,14 @@
     const a = api();
     if (!a || typeof a.chat !== 'function') return Promise.resolve(false);
     const arr = getChat().filter(m => m.role === 'user' || m.role === 'pet');
-    const keep = 12, old = arr.slice(0, Math.max(0, arr.length - keep));
-    if (old.length < 8) return Promise.resolve(false);
+    const keep = 12, s = ctxState();
+    // 只压还没进过摘要的那一段；原文一条都不删，摘要只影响「发给模型的上下文」
+    const cand = arr.slice(0, Math.max(0, arr.length - keep))
+      .filter(m => !s.uptoAt || String(m.at || '') > String(s.uptoAt));
+    if (cand.length < 8) return Promise.resolve(false);
     ctxBusy = true; stRefresh();
-    const s = ctxState();
     const body = ((s.text ? '已有摘要：' + s.text + '\n\n' : '')
-      + old.map(m => (m.role === 'user' ? 'TA：' : '我：') + stripEmoteTag(m.text)).join('\n')).slice(0, 6000);
+      + cand.map(m => (m.role === 'user' ? 'TA：' : '我：') + stripEmoteTag(m.text)).join('\n')).slice(0, 6000);
     const ask = [
       { role: 'system', content: '把下面这段聊天压成前情摘要。只留对方说过的稳定事实、正在忙的事、约定好的事和情绪基调；不超过 400 字；不要编，原文没有的别写。' },
       { role: 'user', content: body }
@@ -4803,9 +4841,14 @@
       if (!r || !r.ok || !r.text) return false;
       const text = String(r.text).replace(/\s+/g, ' ').trim().slice(0, 800);
       if (!text) return false;
-      DB.ctx = { text: text, upto: (s.upto || 0) + old.length, count: (s.count || 0) + 1, at: new Date().toISOString() };
-      DB.chat = getChat().slice(-keep);   // 只缩上下文，记录本身没丢（旧话早进了 digest）
-      saveDB(); chatRender(); stRefresh();
+      DB.ctx = {
+        text: text,
+        upto: (s.upto || 0) + cand.length,
+        uptoAt: String((cand[cand.length - 1] || {}).at || ''),
+        count: (s.count || 0) + 1,
+        at: new Date().toISOString()
+      };
+      saveDB(); chatRender(); stRefresh();   // 聊天记录原样留着，只是以后请求走摘要
       return true;
     }).catch(() => false).then(v => { ctxBusy = false; stRefresh(); return v; });
   }
@@ -4821,7 +4864,7 @@
   window.__ctxCompress = function () { return maybeCompress(true); };
   window.__ctxPreview = function () {
     const s = ctxState();
-    const used = getChat().filter(m => m.role === 'user' || m.role === 'pet').slice(-12);
+    const used = ctxTail();
     return { sum: !!s.text, sumLen: (s.text || '').length, msgs: used.length, count: s.count || 0 };
   };
   window.__chipsState = function () {
@@ -5907,7 +5950,7 @@
   function toolCoursesToday() {
     const day = courseTodayIndex();
     const week = currentWeek();
-    return (getCourses() || []).filter(c => c.day === day && courseActive(c, week))
+    return (getCourses() || []).filter(c => c.day === day && courseActive(c, week, todayKey()))
       .sort((a, b) => csStartMin(a) - csStartMin(b))
       .map(c => ({ name: c.name, start: c.start || '', place: c.place || '', tba: !!c.tba }));
   }
@@ -6437,16 +6480,20 @@
     return 1;
   }
 
-  function schedFire(r) {
+  /* 跑一条规则。后端是异步的，cb(ok, err) 才是真结果——
+     v139 修：以前把返回的 Promise 当「成功」，后端拒绝（没密钥 / 已有任务在跑）也照样记一次执行，
+     一次性任务还被停用。 */
+  function schedFire(r, cb) {
+    cb = cb || function () {};
     if (r.action === 'local') {
       const fn = SCHED_OPS[r.op];
-      if (!fn) return true;
-      try { fn(); } catch (e) { /* 单条规则出错不能拖垮整张表 */ }
-      return true;
+      if (!fn) return cb(false, '这条规则的本地动作不认识：' + (r.op || '（空）'));
+      try { fn(); return cb(true, ''); }
+      catch (e) { return cb(false, '本地动作出错：' + String((e && e.message) || e).slice(0, 60)); }
     }
     const a = api();
-    if (!a || typeof a.agent_bg !== 'function') return false;
-    if (chatBusy) return false;              // 前台正聊着，下一轮再试
+    if (!a || typeof a.agent_bg !== 'function') return cb(false, '这个版本没有后台任务接口');
+    if (chatBusy) return cb(false, '前台正聊着，等它说完再试');
     const task = String(r.prompt || '').trim() || '看看现在有什么值得提醒的，短短说一句。';
     const sys = personaText()
       + '\n\n[当前情况] ' + chatContext(r.title)
@@ -6454,12 +6501,26 @@
       + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task
       + '\n做完用你自己的语气说一两句，别写报告、别列清单，也别说这是定时任务。';
     const msgs = [{ role: 'system', content: sys }];
-    getChat().filter(m => m.role === 'user' || m.role === 'pet').slice(-6)
+    ctxTail().slice(-6)
       .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
-    let started = null;
-    try { started = a.agent_bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet }); }
-    catch (e) { started = { ok: false, err: String((e && e.message) || e) }; }
-    return !(started && started.ok === false);
+    let settled = false;
+    const finish = res => {
+      if (settled) return;
+      settled = true;
+      if (res && res.ok === false) cb(false, String(res.err || '后端没接住这次任务'));
+      else cb(true, '');
+    };
+    try {
+      const p = a.agent_bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet });
+      if (p && typeof p.then === 'function') {
+        p.then(finish, e => finish({ ok: false, err: String((e && e.message) || e) }));
+      } else {
+        finish(p);
+      }
+    } catch (e) {
+      finish({ ok: false, err: String((e && e.message) || e) });
+    }
+    return true;
   }
 
   let schedBusy = false;
@@ -6475,16 +6536,24 @@
         const key = schedDue(r, now);
         if (!key || r.lastKey === key) return;
         r.lastKey = key;
-        if (schedFire(r)) {
-          r.count = (r.count || 0) + 1;
-          r.lastAt = now;
-          delete r.retryAt;
-          if (r.kind === 'once') { r.enabled = false; r.firedAt = now; }
-          n++;
-        } else {
-          delete r.lastKey;              // 没跑成：钥匙退回去，3 分钟后再试
-          r.retryAt = now + 180000;
-        }
+        schedFire(r, (ok, err) => {
+          if (ok) {
+            r.count = (r.count || 0) + 1;
+            r.lastAt = Date.now();
+            delete r.retryAt;
+            delete r.lastErr;
+            if (r.kind === 'once') { r.enabled = false; r.firedAt = Date.now(); }
+            n++;
+          } else {
+            delete r.lastKey;              // 没跑成：钥匙退回去，3 分钟后再试
+            r.retryAt = Date.now() + 180000;
+            r.failCount = (r.failCount || 0) + 1;
+            r.lastErr = String(err || '没跑成').slice(0, 80);
+            r.lastErrAt = Date.now();
+          }
+          saveDB();
+          if (typeof renderTasks === 'function') renderTasks();
+        });
       });
       if (n) saveDB();
     } finally {
@@ -6561,6 +6630,10 @@
     return schedFire(r) ? 1 : 0;
   };
   window.__schedTick = function () { return schedTick(); };
+  // v139 自检用：单次事件（onlyDate）在不在某天、周次怎么写、去重键
+  window.__courseProbe = function (c, week, dateKey) {
+    return { active: courseActive(c, week, dateKey), week: weekText(c || {}), key: weeksKey(c || {}) };
+  };
   window.__probeCheck = function (h) { return proactiveProbe(h); };
   window.__ideaNow = function (h) { return ideaSuggest(h); };
   window.__goalWorkNow = function () { return goalDailyWork(); };
@@ -7003,6 +7076,8 @@
       + '<div class="task-m">' + esc(r.action === 'local'
         ? ('本地检查：' + (SCHED_OP_LABEL[r.op] || r.op || ''))
         : ('到点自己做：' + String(r.prompt || '').slice(0, 40))) + '</div>'
+      + (r.lastErr ? '<div class="task-e">上次没跑成：' + esc(r.lastErr)
+        + (r.failCount ? '（已经失败 ' + r.failCount + ' 次）' : '') + '</div>' : '')
       + '<div class="task-b">'
       + '<button data-stog="' + esc(r.id) + '">' + (r.enabled ? '停用' : '启用') + '</button>'
       + '<button data-srun="' + esc(r.id) + '">跑一次</button>'
@@ -7140,7 +7215,7 @@
         : '\n\n[这一轮只是聊天] 手上没有工具，改不了数据。'
           + '如果对方要你记事 / 定提醒，就说一句「说个『提醒我…』我就记下」，别假装已经记了。');
     const msgs = [{ role: 'system', content: sys }];
-    getChat().filter(m => m.role === 'user' || m.role === 'pet').slice(-12)
+    ctxTail()
       .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
 
     const done = () => {

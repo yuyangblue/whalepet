@@ -381,29 +381,61 @@ def parse_ics(text, report=None):
 
         name = field('SUMMARY').replace('\\,', ',').strip()
         dt = field('DTSTART')
+        dparam = re.search(r'^DTSTART([^:]*):', body, re.M)
+        dparams = dparam.group(1) if dparam else ''
         if not name:
             _ics_skip(report, '缺课程名（SUMMARY）', field('LOCATION'))
             continue
         if not dt:
             _ics_skip(report, '缺开始时间（DTSTART）', name)
             continue
-        m = re.match(r'(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})', dt)
+        m = re.match(r'(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?', dt)
         if not m:
             _ics_skip(report, '开始时间格式不认', '%s · %s' % (name, dt[:24]))
             continue
-        y, mo, d, hh, mm = [int(x) for x in m.groups()]
-        day = datetime.date(y, mo, d).isoweekday()
+        try:
+            y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            hh = int(m.group(4) or 0)
+            mm = int(m.group(5) or 0)
+            start_dt = datetime.datetime(y, mo, d, hh, mm)
+        except ValueError:
+            # 一条日期写坏了不能拖垮整批（v139 修）
+            _ics_skip(report, '日期不合法', '%s · %s' % (name, dt[:24]))
+            continue
+        # UTC（Z 结尾，或 TZID 明确写 UTC）要按东八区落回本地时间：01:00Z → 09:00
+        if dt.endswith('Z') or re.search(r'TZID=(UTC|GMT|Etc/UTC)', dparams, re.I):
+            start_dt = start_dt + datetime.timedelta(hours=8)
+        day = start_dt.isoweekday()
+        rrule = field('RRULE').upper()
+        desc = field('DESCRIPTION').replace('\\n', ' ')
+        weeks = parse_weeks(desc) or parse_weeks(field('RRULE')) or []
+        recurring = bool(rrule) or bool(weeks) or bool(field('RDATE'))
         dtend = field('DTEND')
         m2 = re.match(r'\d{8}T(\d{2})(\d{2})', dtend)
-        end = '%02d:%02d' % (int(m2.group(1)), int(m2.group(2))) if m2 else _num_hhmm(hh * 60 + mm + 45)
-        desc = field('DESCRIPTION').replace('\\n', ' ')
-        out.append({
+        end_dt = None
+        if m2:
+            try:
+                end_dt = datetime.datetime(start_dt.year, start_dt.month, start_dt.day,
+                                           int(m2.group(1)), int(m2.group(2)))
+                if dtend.endswith('Z') or re.search(r'TZID=(UTC|GMT|Etc/UTC)', dparams, re.I):
+                    end_dt = end_dt + datetime.timedelta(hours=8)
+            except ValueError:
+                end_dt = None
+        if end_dt and end_dt > start_dt:
+            end = end_dt.strftime('%H:%M')
+        else:
+            end = _num_hhmm(start_dt.hour * 60 + start_dt.minute + 45)
+        row = {
             'name': name[:40], 'day': day,
-            'start': '%02d:%02d' % (hh, mm), 'end': end,
-            'weeks': parse_weeks(desc) or parse_weeks(field('RRULE')),
+            'start': start_dt.strftime('%H:%M'), 'end': end,
+            'weeks': weeks,
             'place': field('LOCATION').replace('\\,', ',')[:40],
             'teacher': '', 'period': '', 'rawWeek': '',
-        })
+        }
+        if not recurring:
+            row['onlyDate'] = start_dt.strftime('%Y-%m-%d')
+            row['weeks'] = []
+        out.append(row)
     return out
 
 
