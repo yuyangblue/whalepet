@@ -62,6 +62,7 @@
     d.chat = d.chat || [];      // 聊天记录（只留最近 60 条）
     d.rest = d.rest || {};      // 提醒开关
     d.chatCfg = d.chatCfg || {}; // LLM 接口配置（本机明文存储）
+    d.persona = (d.persona && typeof d.persona === 'object') ? d.persona : {};  // 性格（v136）：称呼/语气/撒娇/自定义设定
     d.chatMemo = d.chatMemo || ''; // 旧版长期记忆（每 8 轮压成一句）；v111 起迁移进 d.mem
     d.mem = memNorm(d.mem, d.chatMemo);  // 结构化记忆：{ core, items, version, legacyMigrated }
     d.memMeta = d.memMeta && typeof d.memMeta === 'object' ? d.memMeta : {};
@@ -4505,16 +4506,126 @@
     '呆呆眼': 'ketchup', '晕晕': 'bubble', '闭眼口水': 'bubble', '问号': 'openLid'
   };
 
-  const CHAT_PERSONA = [
-    '你是「鲸鱼娘」，住在用户桌面上的小小鲸鱼娘桌宠，不是 AI 助手。',
-    '用户叫鱼汤，是学生。说话口语化、简短、有点黏人，像熟悉的朋友，偶尔撒娇。',
+  /* ================= 人格（v136：可调） =================
+     骨架写死：身份 + 情绪标签那四条硬规则——表情联动靠标签，改不得。
+     外圈四项可改：称呼 / 语气 / 撒娇程度 / 她自己的设定，存在 DB.persona。
+     面板里能手动改，也可以直接在对话里跟她说一句，她自己调（persona_set 工具）。 */
+  const PERSONA_ID = '你是「鲸鱼娘」，住在用户桌面上的小小鲸鱼娘桌宠，不是 AI 助手。';
+  const PERSONA_RULES = [
     '硬性要求：',
     '1. 长度不设限：该说清楚就说完，别为了短把话截断。保持口语，可以换行分段，但不要 markdown、不要分点编号、不要旁白和括号解释。',
     '2. 回复开头必须写一个情绪标签，格式是【情绪】，只写一个。',
     '3. 情绪只能从这些里选：开心兴奋、星星眼、爱心眼、脸红、调皮、吐舌、心跳、感叹号、生气、哭、悲伤、流汗、呆呆眼、晕晕、闭眼口水、问号。',
     '4. 标签后面直接说话，不要复述标签，也不要描述动作。',
     '示例：【开心兴奋】今天也别熬太晚哦，我陪你。'
-  ].join('\n');
+  ];
+  const PERSONA_TONE = {
+    warm: '说话口语化、简短、有点黏人，像熟悉的朋友',
+    calm: '说话口语化、简短、平和克制，像靠得住的室友，别卖萌别玩梗',
+    cool: '说话极简、干脆、不冷不热，像懒得废话的老友，别卖萌别撒娇'
+  };
+  const PERSONA_CLING = [
+    '从不撒娇，也别用叠字和语气词去讨好',
+    '偶尔撒娇，最多一句轻轻带过',
+    '常常撒娇，但不要每句话都黏上来'
+  ];
+  const PERSONA_DEF = { nick: '', tone: 'warm', cling: 1, extra: '' };
+
+  function personaCfg() {
+    if (!DB.persona || typeof DB.persona !== 'object') DB.persona = {};
+    const p = DB.persona;
+    if (typeof p.nick !== 'string') p.nick = PERSONA_DEF.nick;
+    if (!PERSONA_TONE[p.tone]) p.tone = PERSONA_DEF.tone;
+    const cl = Number(p.cling);
+    if (!(cl === 0 || cl === 1 || cl === 2)) p.cling = PERSONA_DEF.cling;
+    if (typeof p.extra !== 'string') p.extra = PERSONA_DEF.extra;
+    return p;
+  }
+
+  function personaName() { return (personaCfg().nick || '').trim().slice(0, 12) || '鱼汤'; }
+  /* 0 也是合法值，不能用 `|| 1` 兜底不然「从不撒娇」会被当成「偶尔」 */
+  function clingIdx(v) { const n = Number(v); return (n === 0 || n === 1 || n === 2) ? n : 1; }
+
+  function personaText() {
+    const p = personaCfg();
+    const lines = [PERSONA_ID, '用户叫' + personaName() + '，是学生。',
+      PERSONA_TONE[p.tone] + '。', PERSONA_CLING[clingIdx(p.cling)] + '。']
+      .concat(PERSONA_RULES);
+    const extra = String(p.extra || '').trim();
+    // 自定义设定排最后：和上面冲突时以她自己的设定为准，别让默认语气盖掉用户的意思
+    if (extra) lines.push('[她自己的设定] ' + extra.slice(0, 200) + '（与上面冲突时以这段为准）');
+    return lines.join('\n');
+  }
+
+  /* 面板四件套：只改传来的字段，其余保持；空串表示「清掉这条」 */
+  function personaApply(a) {
+    const p = personaCfg();
+    const changed = [];
+    if (a && a.nick !== undefined && a.nick !== null) {
+      const v = String(a.nick).trim().slice(0, 12);
+      if (v !== p.nick) { p.nick = v; changed.push(v ? '叫你' + v : '称呼恢复默认'); }
+    }
+    if (a && a.tone !== undefined && PERSONA_TONE[String(a.tone)]) {
+      if (String(a.tone) !== p.tone) { p.tone = String(a.tone); changed.push('语气=' + ({ warm: '黏人', calm: '平和', cool: '干脆' })[p.tone]); }
+    }
+    if (a && a.cling !== undefined && a.cling !== null && a.cling !== '') {
+      const cl = Number(a.cling);
+      if ((cl === 0 || cl === 1 || cl === 2) && cl !== Number(p.cling)) {
+        p.cling = cl; changed.push('撒娇=' + ['从不', '偶尔', '常常'][cl]);
+      }
+    }
+    if (a && a.extra !== undefined && a.extra !== null) {
+      const v = String(a.extra).trim().slice(0, 200);
+      if (v !== p.extra) { p.extra = v; changed.push(v ? '设定已更新' : '设定已清空'); }
+    }
+    saveDB();
+    fillPerso();
+    return changed;
+  }
+
+  function fillPerso() {
+    const p = personaCfg();
+    if ($('persoNick')) $('persoNick').value = p.nick || '';
+    if ($('persoNick')) $('persoNick').placeholder = '鱼汤';
+    if ($('persoTone')) $('persoTone').value = p.tone;
+    if ($('persoCling')) $('persoCling').value = String(p.cling);
+    if ($('persoExtra')) $('persoExtra').value = p.extra || '';
+    if ($('persoHint')) {
+      $('persoHint').textContent = '现在是：叫「' + personaName() + '」，'
+        + ({ warm: '黏人一点', calm: '平和不卖萌', cool: '干脆少废话' })[p.tone]
+        + '，' + ['从不撒娇', '偶尔撒娇', '常常撒娇'][clingIdx(p.cling)]
+        + (p.extra ? '，另有自定义设定' : '');
+    }
+  }
+
+  window.__personaText = () => personaText();
+  window.__personaState = () => JSON.parse(JSON.stringify(personaCfg()));
+  window.__personaSet = (a) => {
+    const changed = personaApply(a || {});
+    return { ok: true, summary: changed.length ? changed.join('、') : '没有改动' };
+  };
+  window.__personaDefaults = () => { DB.persona = Object.assign({}, PERSONA_DEF); saveDB(); fillPerso(); return window.__personaState(); };
+
+  /* 两个窗口（桌宠 / 放大聊天窗）都要能改性格，绑定只做一次 */
+  function bindPersona() {
+    if (window.__persoBound) { fillPerso(); return; }
+    window.__persoBound = 1;
+    if ($('persoSave')) $('persoSave').addEventListener('click', () => {
+      const changed = personaApply({
+        nick: ($('persoNick') || {}).value || '',
+        tone: ($('persoTone') || {}).value || 'warm',
+        cling: ($('persoCling') || {}).value,
+        extra: ($('persoExtra') || {}).value || ''
+      });
+      showBubble(changed.length ? '记住啦：' + changed.join('、') : '跟现在一样，没改', 2600);
+    });
+    if ($('persoReset')) $('persoReset').addEventListener('click', () => {
+      DB.persona = Object.assign({}, PERSONA_DEF);
+      saveDB(); fillPerso();
+      showBubble('回到默认的鲸鱼娘了', 2200);
+    });
+    fillPerso();
+  }
 
   function chatCfg() {
     DB.chatCfg = DB.chatCfg || {};
@@ -5675,6 +5786,14 @@
   }
 
   const TOOL_IMPL = {
+    persona_set(a) {
+      // 她自己调：用户说「以后叫我老板 / 别撒娇了」，模型就调这个，改完只报一句结果
+      const changed = personaApply(a || {});
+      const p = personaCfg();
+      return { ok: true,
+               summary: changed.length ? '改了：' + changed.join('、') : '性格没变，和你现在一样',
+               data: { nick: personaName(), tone: p.tone, cling: Number(p.cling), extra: p.extra } };
+    },
     todo_add(a) {
       const text = String(a.text || '').trim();
       if (!text) return { ok: false, summary: '要记什么？内容空着' };
@@ -6150,7 +6269,7 @@
     const a = api();
     if (!a || typeof a.agent_bg !== 'function' || chatBusy) return 0;
     const goals = goalList().filter(g => g.status === 'active').map(g => g.title).join('、') || '（还没记目标）';
-    const sys = CHAT_PERSONA
+    const sys = personaText()
       + '\n\n[当前情况] ' + chatContext('')
       + '\n\n[能力] 你有工具权限，能查待办、课表、打卡。要数据就先调，别猜。'
       + '\n\n[主动建议] 现在没人问你，是你自己想说的。手上的目标：' + goals
@@ -6175,7 +6294,7 @@
     const steps = (g.steps || []).map(s => '· ' + s.text + (s.done ? '（已完成）' : '')).join('\n');
     const h = new Date().getHours();
     const quiet = h < 7 || h >= 22;
-    const sys = CHAT_PERSONA
+    const sys = personaText()
       + '\n\n[能力] 你有工具权限：goal_update 能给目标加一步（add_step）、划掉一步（done_step）。'
       + '\n\n[安静功课] 现在没人跟你说话，这是你自己找活干的时间。目标：' + g.title
       + (g.why ? '（' + g.why + '）' : '')
@@ -6202,7 +6321,7 @@
     if (!a || typeof a.agent_bg !== 'function') return false;
     if (chatBusy) return false;              // 前台正聊着，下一轮再试
     const task = String(r.prompt || '').trim() || '看看现在有什么值得提醒的，短短说一句。';
-    const sys = CHAT_PERSONA
+    const sys = personaText()
       + '\n\n[当前情况] ' + chatContext(r.title)
       + '\n\n[能力] 你有工具权限，能查待办、查课表、打卡、开专注。需要数据就先调工具，别凭空猜。'
       + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task
@@ -6690,7 +6809,7 @@
       (i + 1) + '. [' + String(m.src || '').toUpperCase() + '] ' + (m.name || '?') + '：' + m.text
       + (m.unread > 1 ? '（连发 ' + m.unread + ' 条）' : '') + (m.at ? '（' + new Date(m.at).toTimeString().slice(0, 5) + '）' : '')
       + '  id=' + m.id).join('\n');
-    const sys = CHAT_PERSONA
+    const sys = personaText()
       + '\n\n[当前情况] ' + chatContext('守信箱')
       + '\n\n[能力] 你有工具权限：notify_user 弹泡+发通知，inbox_read 再看一遍信箱，inbox_ack 把看过的收起来。'
       + TRIAGE_POLICY + '\n\n信箱现在有 ' + fresh.length + ' 条：\n' + lines;
@@ -6731,7 +6850,7 @@
       if (!ok) return;
       const a = api();
       if (!a || typeof a.agent_bg !== 'function' || !chatReady() || chatBusy) return;
-      const sys = CHAT_PERSONA
+      const sys = personaText()
         + '\n\n[当前情况] ' + chatContext('巡空间')
         + '\n\n[能力] 你有工具权限，qq_qzone 能读空间动态；notify_user 能喊他。'
         + ZONE_POLICY;
@@ -6884,7 +7003,7 @@
     const aNow = api();
     const canAct = !!(aNow && typeof aNow.agent_chat === 'function');
     const useAgent = canAct && wantsTools(raw);
-    const sys = CHAT_PERSONA + '\n\n[当前情况] ' + chatContext(raw)
+    const sys = personaText() + '\n\n[当前情况] ' + chatContext(raw)
       + (useAgent
         ? '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页。'
           + '要动数据就直接调工具，别只嘴上答应；做完用你自己的语气说结果，不要复述参数。'
@@ -7078,7 +7197,7 @@
     }
     if (cfgBtn && panel) cfgBtn.addEventListener('click', () => {
       panel.hidden = !panel.hidden;
-      if (!panel.hidden) { fillCfg(); renderMemo(); }
+      if (!panel.hidden) { fillCfg(); renderMemo(); fillPerso(); }
       setTimeout(refreshHitRects, 40);
     });
     if ($('cfgClose') && panel) $('cfgClose').addEventListener('click', () => {
@@ -7107,6 +7226,9 @@
         fillCfg();
       });
     });
+
+    // v136 性格：面板上手动改；也可以跟她说一句，她自己用 persona_set 改
+    bindPersona();
 
     if ($('cfgKeyClear')) $('cfgKeyClear').addEventListener('click', () => {
       const c = chatCfg(), a = api();
@@ -7477,6 +7599,7 @@
     bindChat();
     bindChatWindowChrome();
     bindChatMore();
+    bindPersona();
     chatRender();
     loadNativeForChat();
     refreshKeyState();

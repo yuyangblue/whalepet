@@ -1037,6 +1037,16 @@ body.collapsed #miniClock{bottom:-54px}
   padding:5px 7px;font-size:10.5px;font-family:inherit;color:var(--ink);
 }
 #chatCfg .cfgrow input:focus{outline:none;border-color:var(--blue)}
+/* v136 性格面板：select / textarea 跟输入框同一套皮 */
+#chatCfg .perso{display:flex;flex-direction:column;gap:6px}
+#chatCfg .perso .cfgrow.full{gap:3px}
+#chatCfg .perso select, #chatCfg .perso textarea{
+  border:1px solid var(--line);background:rgba(255,255,255,.85);border-radius:7px;
+  padding:5px 7px;font-size:10.5px;font-family:inherit;color:var(--ink);width:100%;
+  box-sizing:border-box;
+}
+#chatCfg .perso textarea{resize:vertical;line-height:1.45}
+#chatCfg .perso select:focus, #chatCfg .perso textarea:focus{outline:none;border-color:var(--blue)}
 .cfgbtns{display:flex;gap:5px;margin-top:1px}
 .cfgbtns button{
   flex:1;border:0;border-radius:8px;padding:6px 0;font-size:10.5px;cursor:pointer;

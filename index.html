@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=220">
+<link rel="stylesheet" href="style.css?b=221">
 </head>
 <body>
 
@@ -500,6 +500,28 @@
               <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em data-stat="startup">—</em></button>
               <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em data-stat="update">—</em></button>
             </div>
+            <!-- v136：性格。骨架（身份 + 情绪标签格式）写死，这四项可改；
+                 不改这里也行，直接跟她说「以后叫我老板 / 别撒娇了」，她自己调 -->
+            <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
+            <div class="perso" id="persoBox">
+              <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
+              <label class="cfgrow">语气<select id="persoTone">
+                <option value="warm">黏人一点</option>
+                <option value="calm">平和不卖萌</option>
+                <option value="cool">干脆少废话</option>
+              </select></label>
+              <label class="cfgrow">撒娇程度<select id="persoCling">
+                <option value="2">常常</option>
+                <option value="1">偶尔</option>
+                <option value="0">从不</option>
+              </select></label>
+              <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
+              <div class="cfgbtns">
+                <button id="persoSave" type="button">保存</button>
+                <button id="persoReset" class="ghostb" type="button">恢复默认</button>
+              </div>
+              <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
+            </div>
             <div class="memobox">
               <div class="memohead">
                 <span>它记得的事</span>
@@ -572,7 +594,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=1"></script>
-<script src="app.js?b=197"></script>
+<script src="app.js?b=198"></script>
 </body>
 </html>
 
