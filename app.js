@@ -7307,9 +7307,10 @@
     });
 
     // 状态栏：两个开关 + 心情展开 + 思考过程折起（v138）
+    // 开关只靠 chip 自己亮/灭反馈，不弹气泡（气泡会写进聊天记录，把对话弄脏）
     const th = $('stThink'), cp = $('stComp');
-    if (th) th.addEventListener('click', () => { window.__ctxSet({ think: !ctxCfg().think }); showBubble(ctxCfg().think ? '思考模式开了，慢一点但更稳' : '思考模式关了', 1600); });
-    if (cp) cp.addEventListener('click', () => { window.__ctxSet({ comp: !ctxCfg().comp }); showBubble(ctxCfg().comp ? '会自动压上下文了' : '不自动压，聊长了容易忘', 1800); });
+    if (th) th.addEventListener('click', () => { window.__ctxSet({ think: !ctxCfg().think }); });
+    if (cp) cp.addEventListener('click', () => { window.__ctxSet({ comp: !ctxCfg().comp }); });
     const mb = $('stMoodBox');
     if (mb) mb.addEventListener('click', () => mb.classList.toggle('open'));
     const chatLogEl2 = $('chatLog');
