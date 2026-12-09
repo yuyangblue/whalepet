@@ -1059,15 +1059,22 @@
     const cw = baseW * bbox.w;          // 角色实际宽（模型单位）
     const ch = baseH * bbox.h;          // 角色实际高
     const zoom = DB.zoom || 1;          // 用户滚轮缩放，记忆在 localStorage
-    let s = Math.min(w / cw, (h * 0.98) / ch) * zoom;
+    // 收起态底部有 #miniBar（说一句气泡 + 时间框），它是 absolute 浮层。
+    // 角色原来按整窗高度贴底，桌面和身体就正好被底栏压住；
+    // 这里把可用高度扣掉底栏，角色整体上移，底栏落在它脚下。
+    const bar = $('miniBar');
+    const padBottom = (document.body.classList.contains('collapsed') && bar && !bar.hidden)
+      ? Math.round(bar.getBoundingClientRect().height) + 6 : 0;
+    const availH = Math.max(120, h - padBottom);
+    let s = Math.min(w / cw, (availH * 0.98) / ch) * zoom;
     // 换装/动作改到面板内页后，角色不再被浮层遮挡，这里不需要为菜单让位。
     model.scale.set(s);
     // 把内容框中心对齐水平中线，底边贴住宠物区底部
     model.x = w / 2 - (bbox.x * baseW + cw / 2) * s;
-    model.y = h - (bbox.y * baseH + ch) * s;
+    model.y = availH - (bbox.y * baseH + ch) * s;
     petW = w; petH = h;
     // 角色头顶在宠物区里的 y（角色底边贴底，所以顶部 = h - 高度）
-    petTopY = h - ch * s;
+    petTopY = availH - ch * s;
     layoutMenus();
     placeDeskTools();
     fitHead();
