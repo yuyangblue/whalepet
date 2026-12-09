@@ -7406,6 +7406,44 @@
     }).catch(() => { nativeDataReady = true; chatRender(); });
   }
 
+  /* ---- 放大聊天窗：把「更多」那套设置也接过来（v131）----
+     桌宠那边照旧留着，两处都能进；这边借抽屉里的 .sub 面板，铺满整个窗口再点。 */
+  const CHAT_MORE_STAT = {
+    mind: 'moreMindS', tasks: 'moreTaskS', files: 'moreFilesS',
+    plugins: 'morePlugS', startup: 'moreAutoS', update: 'moreUpdS',
+  };
+  function chatMoreStats() {
+    const list = $('cfgMoreList');
+    if (!list) return;
+    Object.keys(CHAT_MORE_STAT).forEach(k => {
+      const src = $(CHAT_MORE_STAT[k]), dst = list.querySelector('[data-stat="' + k + '"]');
+      const v = src ? String(src.textContent || '').trim() : '';
+      if (dst && v) dst.textContent = v;
+    });
+  }
+  function bindChatMore() {
+    const body = $('moreBody'), app = $('app'), list = $('cfgMoreList');
+    if (!body || !app) return;
+    // .view 带 transform（切页动画），放在里面 fixed 只算那一小块 → 挪到 #app 底下才铺满窗口
+    if (body.parentElement !== app) app.appendChild(body);
+    body.hidden = true;
+    if (list) list.addEventListener('click', e => {
+      const b = e.target.closest('[data-sub]');
+      if (!b) return;
+      body.classList.add('host');
+      subShow(b.getAttribute('data-sub'));
+      chatMoreStats();
+    });
+    body.addEventListener('click', e => {
+      if (!e.target.closest('[data-back]')) return;
+      body.classList.remove('host');
+      body.hidden = true;
+      setTimeout(refreshHitRects, 30);
+    });
+    const cfgBtn = $('chatCfgBtn');
+    if (cfgBtn) cfgBtn.addEventListener('click', () => setTimeout(chatMoreStats, 80));
+  }
+
   function bootChatOnly() {
     document.body.classList.add('chatonly');
     let z = 1;
@@ -7414,6 +7452,7 @@
     if ($('chatWho')) $('chatWho').textContent = '鲸鱼娘';
     bindChat();
     bindChatWindowChrome();
+    bindChatMore();
     chatRender();
     loadNativeForChat();
     refreshKeyState();

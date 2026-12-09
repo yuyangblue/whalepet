@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""鲸鱼娘桌宠 · v131 启动器
+"""鲸鱼娘桌宠 · v132 启动器
 
 背景：从 v130 升 v131 时，main.py 在改版本号那一步把整份源码写坏了（压成一行、
 换行全丢），本地没有完整备份。这里用 v130 打包产物里的编译模块（_core/main_core.dat）
 做运行时内核，行为和 v130 完全一致，再在外面补上 v131 要加的两样：
 
-1. 版本号 v130 -> v131（改 code object 里的常量）；
+1. 版本号 v130 -> 当前版本（改 code object 里的常量）；
 2. 三个「值守口子」给模型用：notify_user / inbox_read / inbox_ack。
    一件事要不要吵醒主人，交给模型自己判断，代码只提供工具。
+
+v132 只动前端（「更多」那 8 项也接到了放大聊天窗的齿轮里），内核不用改。
 
 要改后端逻辑就改这个文件；_core/main_core.dat 是不动的内核。
 """
@@ -16,7 +18,7 @@ import marshal
 import os
 import sys
 
-APP_VERSION = "v131"
+APP_VERSION = "v132"
 
 # v131 新增：值守用的三个工具口子（不想打扰人就别调 notify_user）
 _V131_TOOLS = [
@@ -44,7 +46,7 @@ _V131_TOOLS = [
 ]
 
 
-def _bump(code, old="v130", new="v131"):
+def _bump(code, old="v130", new="v132"):
     """把 code object 里写死的版本字符串换成新版本（递归处理嵌套 code）。"""
     if not hasattr(code, "co_consts"):
         return code

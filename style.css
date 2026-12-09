@@ -1843,3 +1843,38 @@ body.chatonly #chatZoomVal{display:inline;font-size:calc(10.5px * var(--cz))}
 #chatZoomOut,#chatZoomIn,#chatBackPet{display:none}
 body.chatonly #chatZoomOut,body.chatonly #chatZoomIn,body.chatonly #chatBackPet{display:inline-block}
 body.chatonly #chatPop{display:none}
+
+/* ---- v131：放大聊天窗里的「更多设置」 ----
+   齿轮里那张列表点一下，就把抽屉里的 .sub 面板铺满整个窗口（不再压在 300 多像素的小抽屉里）。 */
+body.chatonly .cfgsec-h{
+  display:flex;align-items:baseline;gap:6px;margin:4px 0 -2px;
+  font-size:calc(10.5px * var(--cz));font-weight:600;color:var(--ink);
+}
+body.chatonly .cfgsec-h em{
+  font-style:normal;font-weight:400;font-size:calc(9.5px * var(--cz));color:var(--mute);
+}
+body.chatonly #cfgMoreList{gap:4px}
+body.chatonly #cfgMoreList .drz-row{
+  padding:calc(6px * var(--cz)) calc(9px * var(--cz));border-radius:9px;
+  background:rgba(255,255,255,.9);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 2px rgba(60,90,120,.12);
+}
+body.chatonly #cfgMoreList .drz-row:hover{background:#fff}
+body.chatonly #cfgMoreList .drz-row span{font-size:calc(12px * var(--cz));color:#31465C}
+body.chatonly #cfgMoreList .drz-row em{font-size:calc(10px * var(--cz));color:#7C8B9A}
+body.chatonly #cfgMoreList .drz-row s{width:8px;height:8px;border-radius:2px}
+/* 子面板浮层：铺满窗口，自己滚 */
+body.chatonly #moreBody.host{
+  position:fixed;inset:0;z-index:12;display:flex;flex-direction:column;gap:8px;
+  padding:calc(12px * var(--cz)) calc(16px * var(--cz)) calc(20px * var(--cz));
+  background:#F2F7FA;overflow-y:auto;
+}
+body.chatonly #moreBody.host > .sub.on{display:flex;flex-direction:column;gap:8px}
+body.chatonly #moreBody.host .subback{
+  position:sticky;top:0;z-index:2;align-self:flex-start;
+  font-size:calc(11.5px * var(--cz));padding:calc(3px * var(--cz)) 0;
+  background:linear-gradient(#F2F7FA,#F2F7FA 70%,rgba(242,247,250,0));
+}
+/* 只在独立聊天窗露出来；桌宠面板里聊天页的齿轮还是原来那套 */
+body:not(.chatonly) #cfgMoreList,body:not(.chatonly) .cfgsec-h{display:none}
+/* 收起后必须真的看不见：hidden 属性压不过 #moreBody 的 display:flex */
+body.chatonly #moreBody:not(.host){display:none}
