@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=221">
+<link rel="stylesheet" href="style.css?b=223">
 </head>
 <body>
 
@@ -163,13 +163,15 @@
             </button>
           </div>
 
-          <!-- 紧凑列表：周报 / 提醒 / 自启 -->
+          <!-- 紧凑列表：周报 / 休息提醒 / 自启 / 更新
+               记忆与目标、任务与审批、文件与搜索、插件 标 .off 不显示，
+               入口改走放大聊天窗 ⚙ 的「更多设置」；节点留着是为了状态数字还能同步过去 -->
           <div class="drz-list">
             <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
-            <button class="drz-row" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em id="moreMindS">—</em></button>
-            <button class="drz-row" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em id="moreTaskS">—</em></button>
-            <button class="drz-row" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em id="moreFilesS">—</em></button>
-            <button class="drz-row" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em id="morePlugS">—</em></button>
+            <button class="drz-row off" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em id="moreMindS">—</em></button>
+            <button class="drz-row off" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em id="moreTaskS">—</em></button>
+            <button class="drz-row off" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em id="moreFilesS">—</em></button>
+            <button class="drz-row off" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em id="morePlugS">—</em></button>
             <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em id="moreRestS">开</em></button>
             <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em id="moreAutoS">—</em></button>
             <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em id="moreUpdS">—</em></button>
@@ -473,6 +475,20 @@
             <button class="chip" data-say="我有点累">我有点累</button>
             <button class="chip" data-say="陪我聊两句">随便聊聊</button>
           </div>
+          <!-- v138：放大聊天窗底部状态栏。心情四维现读，思考/压缩两个开关，压缩进度在右边。
+               桌宠那页太窄，CSS 里只在 body.chatonly 显示 -->
+          <div id="chatStatus" hidden>
+            <div class="stmood" id="stMoodBox" title="点一下看四维数值">
+              <i class="stdot" id="stDot"></i>
+              <span id="stMoodText">平静</span>
+              <span class="stmini" id="stMini"></span>
+            </div>
+            <div class="stchips">
+              <button class="stchip" id="stThink" type="button" title="让她先想清楚再答（模型支持才有思考过程）">思考模式</button>
+              <button class="stchip on" id="stComp" type="button" title="聊长了自动把旧对话压成摘要，不丢事实">自动压缩</button>
+            </div>
+            <div class="stctx" id="stCtx">上下文 0 条</div>
+          </div>
           <div id="chatInputRow">
             <input id="chatInput" placeholder="说点什么…" maxlength="200">
             <button id="chatSend">发送</button>
@@ -594,9 +610,10 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=1"></script>
-<script src="app.js?b=198"></script>
+<script src="app.js?b=200"></script>
 </body>
 </html>
+
 
 
 

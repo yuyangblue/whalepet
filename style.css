@@ -319,6 +319,7 @@ body.collapsed #panel{display:none}
   text-align:left;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 2px rgba(90,60,35,.14);
 }
 .drz-row:hover{background:rgba(255,255,255,.95)}
+.drz-row.off{display:none}
 .drz-row s{text-decoration:none;width:7px;height:7px;border-radius:2px;flex:0 0 auto}
 .drz-dot.d1{background:#7FA8CB}
 .drz-dot.d2{background:#E0A9A2}
@@ -1008,6 +1009,39 @@ body.collapsed #miniClock{bottom:-54px}
   max-width:none;white-space:nowrap;
 }
 #chatChips .chip:hover{background:var(--soft);color:var(--blue-d);border-color:rgba(120,150,190,.5)}
+/* --- v138 状态栏（只在放大的聊天窗出现） --- */
+#chatStatus{
+  display:none;align-items:center;gap:7px;flex:0 0 auto;
+  padding:4px 2px 3px;border-top:1px dashed rgba(150,170,190,.25);margin-top:2px;
+}
+body.chatonly #chatStatus{display:flex}
+#chatStatus .stmood{
+  display:flex;align-items:center;gap:5px;min-width:0;cursor:pointer;
+  font-size:calc(9.5px * var(--cz));color:var(--mute);
+}
+#chatStatus .stdot{width:7px;height:7px;border-radius:50%;background:#C9CFD9;flex:0 0 auto}
+#chatStatus .stdot.warm{background:#E8A9A0}
+#chatStatus .stdot.cool{background:#9BB6CF}
+#chatStatus .stdot.low{background:#A9A4C9}
+#chatStatus #stMoodText{color:var(--ink);white-space:nowrap}
+#chatStatus .stmini{white-space:nowrap;font-size:calc(8.5px * var(--cz));color:var(--mute);display:none}
+#chatStatus .stmood.open .stmini{display:inline}
+#chatStatus .stchips{display:flex;gap:5px;margin-left:auto}
+#chatStatus .stchip{
+  border:1px solid var(--line);background:rgba(255,255,255,.72);color:var(--mute);
+  border-radius:99px;padding:2px 7px;font-size:calc(9px * var(--cz));font-family:inherit;
+  cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,border-color .15s;
+}
+#chatStatus .stchip:hover{border-color:rgba(120,150,190,.5);color:var(--blue-d)}
+#chatStatus .stchip.on{background:rgba(107,181,206,.16);border-color:rgba(92,159,191,.55);color:#2E6E8A}
+#chatStatus .stchip.on::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;
+  background:#5FA9C6;margin-right:4px;vertical-align:1px}
+#chatStatus .stctx{font-size:calc(8.5px * var(--cz));color:var(--mute);white-space:nowrap}
+/* 思考过程：默认折起，点标题展开 */
+.msg .think{margin-bottom:4px;border-left:2px solid rgba(150,170,190,.5);padding:1px 0 1px 6px}
+.msg .think b{display:block;font-weight:500;font-size:9px;color:var(--mute);cursor:pointer}
+.msg .think .thx{display:none;margin-top:3px;font-size:9.5px;color:var(--mute);line-height:1.5;white-space:pre-wrap}
+.msg .think.open .thx{display:block}
 #chatInputRow{display:flex;gap:5px;flex:0 0 auto}
 #chatInput{
   flex:1 1 auto;min-width:0;border:1px solid var(--line);background:rgba(255,255,255,.8);

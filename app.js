@@ -63,6 +63,8 @@
     d.rest = d.rest || {};      // 提醒开关
     d.chatCfg = d.chatCfg || {}; // LLM 接口配置（本机明文存储）
     d.persona = (d.persona && typeof d.persona === 'object') ? d.persona : {};  // 性格（v136）：称呼/语气/撒娇/自定义设定
+    d.ctxcfg = (d.ctxcfg && typeof d.ctxcfg === 'object') ? d.ctxcfg : {};      // v138：思考模式 / 自动压缩开关
+    d.ctx = (d.ctx && typeof d.ctx === 'object') ? d.ctx : {};                  // v138：压出来的前情摘要
     d.chatMemo = d.chatMemo || ''; // 旧版长期记忆（每 8 轮压成一句）；v111 起迁移进 d.mem
     d.mem = memNorm(d.mem, d.chatMemo);  // 结构化记忆：{ core, items, version, legacyMigrated }
     d.memMeta = d.memMeta && typeof d.memMeta === 'object' ? d.memMeta : {};
@@ -131,6 +133,10 @@
         if (cur) {
           cur.chat = DB.chat;
           cur.chatMemo = DB.chatMemo;
+          // 这两处也能在这个窗口里改：性格面板、思考/压缩开关。不并回去就被下一条覆盖掉
+          cur.persona = DB.persona;
+          cur.ctxcfg = DB.ctxcfg;
+          cur.ctx = DB.ctx;
           DB = normalizeDB(cur);
         }
       } catch (e) { /* ignore */ }
@@ -4675,7 +4681,8 @@
   function wantsTools(text) { return PURE.wantsTools ? PURE.wantsTools(text) : false; }
   window.__pure = PURE;
   window.__routeOf = function (t) { return wantsTools(t) ? 'tools' : 'chat'; };
-  window.__chatPush = function (role, text) { pushMsg(role, text); return (DB.chat || []).length; };
+  window.__chatPush = function (role, text, extra) { pushMsg(role, text, extra); return (DB.chat || []).length; };
+  window.__chatRender = function () { chatRender(); return true; };
   window.__db = function () { return DB; };    // 验收脚本要改数据，给个正式入口
   window.__digestState = function (q) {
     return { n: (DB.digest || []).length, last: (DB.digest || []).slice(-1)[0] || '',
@@ -4683,9 +4690,11 @@
   };
   function getChat() { DB.chat = DB.chat || []; return DB.chat; }
 
-  function pushMsg(role, text) {
+  function pushMsg(role, text, extra) {
     const arr = getChat();
-    arr.push({ role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() });
+    const m = { role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
+    if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
+    arr.push(m);
     if (arr.length > 60) {
       // 挤出去的旧话别直接扔：压成一行编年史，之后还能被召回
       digestPush(arr.slice(0, arr.length - 60));
@@ -4710,6 +4719,116 @@
     return PURE.recallLines ? PURE.recallLines(query, DB.digest || [], n || 2) : [];
   }
 
+  /* ================= 上下文开关与状态栏（v138） =================
+     思考模式：请求时让模型带思考，回复里的 reasoning_content 折起来给人看；
+     自动压缩：聊长了把旧对话压成一段摘要存盘，请求带「摘要 + 最近 12 条」，
+     压成功才把已入摘要的那段从上下文里摘掉（聊天记录本身不删）。 */
+  const CHIP_IDLE_H = 3;         // 多久没说话才把「推荐说点什么」摆出来
+  let ctxBusy = false;
+
+  function ctxCfg() {
+    DB.ctxcfg = DB.ctxcfg || {};
+    const c = DB.ctxcfg;
+    if (c.think === undefined) c.think = 0;
+    if (c.comp === undefined) c.comp = 1;
+    return c;
+  }
+  function ctxState() {
+    DB.ctx = DB.ctx || {};
+    const s = DB.ctx;
+    if (typeof s.text !== 'string') s.text = '';
+    if (typeof s.count !== 'number') s.count = 0;
+    if (typeof s.upto !== 'number') s.upto = 0;
+    return s;
+  }
+  function lastTalkAt() {
+    const u = DB.user || {};
+    if (Number(u.lastChatAt)) return Number(u.lastChatAt);
+    const last = getChat().filter(m => m.role === 'user').slice(-1)[0];
+    return (last && Date.parse(String(last.at || ''))) || 0;
+  }
+  // 「推荐说点什么」不再常驻：没聊过、或隔了 3 小时以上才摆出来
+  function chipsRefresh() {
+    const el = $('chatChips');
+    if (!el) return;
+    const idleH = (Date.now() - lastTalkAt()) / 3600000;
+    el.hidden = !(getChat().length === 0 || idleH >= CHIP_IDLE_H);
+  }
+
+  function stRefresh() {
+    const bar = $('chatStatus');
+    if (!bar) return;
+    if (!document.body.classList.contains('chatonly')) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const m = moodObj();
+    const dot = $('stDot');
+    if (dot) {
+      dot.className = 'stdot' + (m.joy >= 25 ? ' warm'
+        : (m.joy <= -20 ? ' low' : (m.arousal <= -40 ? ' cool' : '')));
+    }
+    const t = $('stMoodText');
+    if (t) t.textContent = moodLabel(m) + ' · ' + relStage();
+    const mini = $('stMini');
+    if (mini) mini.textContent = '开心 ' + Math.round(m.joy) + ' / 活跃 ' + Math.round(m.arousal)
+      + ' / 亲近 ' + Math.round(m.intimacy) + ' / 信任 ' + Math.round(m.trust);
+    const c = ctxCfg(), th = $('stThink'), cp = $('stComp');
+    if (th) th.classList.toggle('on', !!c.think);
+    if (cp) cp.classList.toggle('on', !!c.comp);
+    const s = ctxState(), ctx = $('stCtx');
+    if (ctx) {
+      ctx.textContent = '上下文 ' + getChat().filter(x => x.role === 'user' || x.role === 'pet').length + ' 条'
+        + (s.count ? ' · 摘要 ' + s.count + ' 次' : '')
+        + (ctxBusy ? ' · 压缩中…' : '');
+    }
+  }
+
+  function maybeCompress(force) {
+    if (ctxBusy) return Promise.resolve(false);
+    if (!ctxCfg().comp && !force) return Promise.resolve(false);
+    const a = api();
+    if (!a || typeof a.chat !== 'function') return Promise.resolve(false);
+    const arr = getChat().filter(m => m.role === 'user' || m.role === 'pet');
+    const keep = 12, old = arr.slice(0, Math.max(0, arr.length - keep));
+    if (old.length < 8) return Promise.resolve(false);
+    ctxBusy = true; stRefresh();
+    const s = ctxState();
+    const body = ((s.text ? '已有摘要：' + s.text + '\n\n' : '')
+      + old.map(m => (m.role === 'user' ? 'TA：' : '我：') + stripEmoteTag(m.text)).join('\n')).slice(0, 6000);
+    const ask = [
+      { role: 'system', content: '把下面这段聊天压成前情摘要。只留对方说过的稳定事实、正在忙的事、约定好的事和情绪基调；不超过 400 字；不要编，原文没有的别写。' },
+      { role: 'user', content: body }
+    ];
+    const cfg = Object.assign({}, chatCfg(), { max_tokens: 600, temp: 0.3 });
+    return Promise.resolve(a.chat(ask, cfg)).then(r => {
+      if (!r || !r.ok || !r.text) return false;
+      const text = String(r.text).replace(/\s+/g, ' ').trim().slice(0, 800);
+      if (!text) return false;
+      DB.ctx = { text: text, upto: (s.upto || 0) + old.length, count: (s.count || 0) + 1, at: new Date().toISOString() };
+      DB.chat = getChat().slice(-keep);   // 只缩上下文，记录本身没丢（旧话早进了 digest）
+      saveDB(); chatRender(); stRefresh();
+      return true;
+    }).catch(() => false).then(v => { ctxBusy = false; stRefresh(); return v; });
+  }
+
+  window.__ctxCfg = ctxCfg;
+  window.__ctxState = ctxState;
+  window.__ctxSet = function (patch) {
+    const c = ctxCfg();
+    if (patch && patch.think !== undefined) c.think = patch.think ? 1 : 0;
+    if (patch && patch.comp !== undefined) c.comp = patch.comp ? 1 : 0;
+    saveDB(); stRefresh(); return { think: c.think, comp: c.comp };
+  };
+  window.__ctxCompress = function () { return maybeCompress(true); };
+  window.__ctxPreview = function () {
+    const s = ctxState();
+    const used = getChat().filter(m => m.role === 'user' || m.role === 'pet').slice(-12);
+    return { sum: !!s.text, sumLen: (s.text || '').length, msgs: used.length, count: s.count || 0 };
+  };
+  window.__chipsState = function () {
+    const el = $('chatChips');
+    return { hidden: !!(el && el.hidden), idleH: (Date.now() - lastTalkAt()) / 3600000 };
+  };
+
   function stripEmoteTag(t) {
     return String(t || '').replace(/^\s*[【\[（(]([^】\]）)]{1,8})[】\]）)]\s*/, '').trim();
   }
@@ -4725,12 +4844,20 @@
 
   function chatRender() {
     const log = $('chatLog');
+    chipsRefresh();
+    stRefresh();
     if (!log) return;
     const arr = getChat();
     if (!arr.length) {
       log.innerHTML = '<div class="msg sys">和它说说话吧，它会记住聊过什么</div>';
       return;
     }
+    const thinkHTML = m => {
+      if (!m || !m.think) return '';
+      const secs = Number(m.secs) || 0;
+      return '<div class="think"><b>想过' + (secs ? ' ' + secs + ' 秒' : '') + ' ▸</b>'
+        + '<div class="thx">' + esc(String(m.think).slice(0, 2000)) + '</div></div>';
+    };
     log.innerHTML = arr.map(m => {
       if (m.role === 'user') return '<div class="msg me">' + esc(m.text) + '</div>';
       if (m.role === 'err') return '<div class="msg err">' + esc(m.text) + '</div>';
@@ -4748,7 +4875,7 @@
         return '<div class="msg approve' + (a.done === 'yes' ? ' ok' : a.done === 'no' ? ' no' : '') + '">'
           + head + body + '</div>';
       }
-      return '<div class="msg pet">' + esc(stripEmoteTag(m.text)) + '</div>';
+      return '<div class="msg pet">' + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
     }).join('');
     log.scrollTop = log.scrollHeight;
   }
@@ -6946,13 +7073,13 @@
     if (log) log.scrollTop = log.scrollHeight;
   };
 
-  window.__chatDone = function (full) {
+  window.__chatDone = function (full, think, secs) {
     const c = streamCtx;
     streamCtx = null;
     streamClear();
     if (!c) return;
     const text = String(full || streamText || '');
-    pushMsg('pet', text);
+    pushMsg('pet', text, think ? { think: think, secs: secs } : null);
     c.finish(text);
     chatRender();
     c.done();
@@ -7003,7 +7130,9 @@
     const aNow = api();
     const canAct = !!(aNow && typeof aNow.agent_chat === 'function');
     const useAgent = canAct && wantsTools(raw);
+    const sumText = ctxState().text;
     const sys = personaText() + '\n\n[当前情况] ' + chatContext(raw)
+      + (sumText ? '\n\n[前情摘要] ' + sumText : '')
       + (useAgent
         ? '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页。'
           + '要动数据就直接调工具，别只嘴上答应；做完用你自己的语气说结果，不要复述参数。'
@@ -7049,6 +7178,7 @@
       }
       // 每 6 轮整理一次；用户明说「记住」就立刻整理，不用等
       if (chatTurns % 6 === 0 || /记住|别忘|记一下/.test(raw)) refreshMemo();
+      maybeCompress();   // 聊长了顺手压一次，不等面板（v138）
     };
 
     const a = api();
@@ -7057,13 +7187,15 @@
       chatRender(); done();
       return true;
     }
+    // 思考模式跟着这次请求走，不改动已保存的接口配置（v138）
+    const callCfg = Object.assign({}, chatCfg(), { think: ctxCfg().think ? 1 : 0 });
 
     // 要动手就走 Agent 循环；只是闲聊就走纯流式，首字快、省一轮 token
     if (useAgent) {
       streamCtx = { finish: finish, done: done, raw: raw };
       streamBegin();
       let started = null;
-      try { started = a.agent_chat(msgs, chatCfg(), WIN_TAG); }
+      try { started = a.agent_chat(msgs, callCfg, WIN_TAG); }
       catch (e) { started = { ok: false, err: (e && e.message) || String(e) }; }
       if (started && started.ok === false) {
         streamCtx = null;
@@ -7081,7 +7213,7 @@
       streamCtx = { finish: finish, done: done, raw: raw };
       streamBegin();
       let started = null;
-      try { started = a.chat_stream(msgs, chatCfg(), WIN_TAG); }
+      try { started = a.chat_stream(msgs, callCfg, WIN_TAG); }
       catch (e) { started = { ok: false, err: (e && e.message) || String(e) }; }
       if (started && started.ok === false) {
         streamCtx = null;
@@ -7094,7 +7226,7 @@
     }
 
     let req = null;
-    try { req = a.chat(msgs, chatCfg()); }
+    try { req = a.chat(msgs, callCfg); }
     catch (e) {                                  // 同步抛错：不兜住会一直显示「正在回复」
       pushMsg('err', '调用失败：' + ((e && e.message) || e));
       chatRender(); done();
@@ -7172,6 +7304,19 @@
     });
     document.querySelectorAll('#chatChips [data-say]').forEach(b => {
       b.addEventListener('click', () => chatSend(b.dataset.say));
+    });
+
+    // 状态栏：两个开关 + 心情展开 + 思考过程折起（v138）
+    const th = $('stThink'), cp = $('stComp');
+    if (th) th.addEventListener('click', () => { window.__ctxSet({ think: !ctxCfg().think }); showBubble(ctxCfg().think ? '思考模式开了，慢一点但更稳' : '思考模式关了', 1600); });
+    if (cp) cp.addEventListener('click', () => { window.__ctxSet({ comp: !ctxCfg().comp }); showBubble(ctxCfg().comp ? '会自动压上下文了' : '不自动压，聊长了容易忘', 1800); });
+    const mb = $('stMoodBox');
+    if (mb) mb.addEventListener('click', () => mb.classList.toggle('open'));
+    const chatLogEl2 = $('chatLog');
+    if (chatLogEl2) chatLogEl2.addEventListener('click', e => {
+      const b = e.target.closest('.think > b');
+      if (!b) return;
+      b.parentElement.classList.toggle('open');
     });
 
     const cfgBtn = $('chatCfgBtn'), panel = $('chatCfg');
@@ -7601,6 +7746,8 @@
     bindChatMore();
     bindPersona();
     chatRender();
+    chipsRefresh(); stRefresh();
+    setInterval(() => { chipsRefresh(); stRefresh(); }, 30000);
     loadNativeForChat();
     refreshKeyState();
     // 两个窗口共用一份存档：另一边写完会触发 storage，这里只跟聊天记录
@@ -7645,6 +7792,8 @@
     bindChat();
     bindChatWindowChrome();
     bindMini();
+    chipsRefresh(); stRefresh();
+    setInterval(chipsRefresh, 60000);
     // 独立窗口里聊的话要能看见：它写盘后 localStorage 变了，这里跟着刷聊天记录
     window.addEventListener('storage', e => {
       if (!e || e.key !== KEY || !e.newValue || streamCtx) return;

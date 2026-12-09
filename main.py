@@ -4,6 +4,9 @@
 托盘：pystray
 素材：CC BY-NC-SA 4.0，仅限非商业自用，署名见 AUTHORS.md
 
+v138：放大聊天窗底部加状态栏——心情四维现读、思考模式、上下文自动压缩（旧对话压成摘要）；
+「推荐说点什么」不再常驻，隔 3 小时没聊才摆出来；
+v137：桌宠「更多」抽屉收成 4 行（周报/休息提醒/开机自启/更新），记忆、任务、文件、插件改从放大聊天窗的「更多设置」进；
 v136：性格可调——称呼/语气/撒娇/自定义设定存进 data.json，面板可改，也能在对话里让她自己调；
 v135：气泡滚轮被拿去缩放角色，长回复翻不下去——气泡自己吃掉滚轮并调高上限；
 v134：小窗收起态把底栏从角色身上挪开（fitPet 扣掉底栏高度），角色整体上移；
@@ -155,7 +158,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v136'
+APP_VERSION = 'v138'
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
 AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟」时用。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（走本机自建的 SearXNG）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}]
@@ -2942,24 +2945,32 @@ class Api:
         url = base.rstrip('/')
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
-        payload = {'model': model, 'messages': messages, 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': True}
-        req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + key})
+        want_think = bool(cfg.get('think'))
+        payload0 = {'model': model, 'messages': messages, 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': True}
         full = []
-        pending = []
-        last_flush = time.time()
-        def flush(force=False):
-            nonlocal last_flush
-            if not pending:
-                return
-            if not force:
-                if len(''.join(pending)) < 8 and time.time() - last_flush < 0.12:
-                    return
-            text = ''.join(pending)
-            pending.clear()
-            last_flush = time.time()
-            self._emit('window.__chatChunk && window.__chatChunk(%s)' % json.dumps(text), win)
+        think_buf = []
+        started = time.time()
 
-        try:
+        def play(th):
+            '''th=True 时多带一个 reasoning_effort；网关不认就退回来重发一次。'''
+            payload = dict(payload0)
+            if th:
+                payload['reasoning_effort'] = 'medium'
+            req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + key})
+            pending = []
+            last_flush = [time.time()]
+
+            def flush(force=False):
+                if not pending:
+                    return
+                if not force:
+                    if len(''.join(pending)) < 8 and time.time() - last_flush[0] < 0.12:
+                        return
+                text = ''.join(pending)
+                pending.clear()
+                last_flush[0] = time.time()
+                self._emit('window.__chatChunk && window.__chatChunk(%s)' % json.dumps(text), win)
+
             with urllib.request.urlopen(req, timeout=120) as r:
                 for raw in r:
                     if self._stream_stop:
@@ -2972,38 +2983,61 @@ class Api:
                         break
                     try:
                         obj = json.loads(data)
-                        delta = obj['choices'][0].get('delta', {}).get('content') or ''
+                        d = obj['choices'][0].get('delta', {}) or {}
+                        rc = d.get('reasoning_content') or d.get('reasoning') or ''
+                        delta = d.get('content') or ''
                     except Exception:
                         continue
+                    # 有的模型把思考单独发在 reasoning_content 里，正文为空也算数
+                    if rc:
+                        think_buf.append(str(rc))
                     if delta:
                         full.append(delta)
                         pending.append(delta)
                         flush()
-        except urllib.error.HTTPError as e:
-            detail = ''
+            flush(True)
+
+        plans = [True, False] if want_think else [False]
+        err_text = ''
+        ok = False
+        for th in plans:
             try:
-                detail = e.read().decode('utf-8', 'replace')[:200]
-            except Exception:
-                pass
-            hint = {401: '密钥不对', 403: '没有权限', 404: '地址或模型名不对', 429: '太频繁或额度用完了'}.get(e.code, '')
-            msg = f'HTTP {e.code!s} {hint!s} {detail!s}'.strip()[:240]
+                play(th)
+                ok = True
+                break
+            except urllib.error.HTTPError as e:
+                detail = ''
+                try:
+                    detail = e.read().decode('utf-8', 'replace')[:200]
+                except Exception:
+                    pass
+                hint = {401: '密钥不对', 403: '没有权限', 404: '地址或模型名不对', 429: '太频繁或额度用完了'}.get(e.code, '')
+                err_text = f'HTTP {e.code!s} {hint!s} {detail!s}'.strip()[:240]
+                if th and e.code in (400, 404, 422):
+                    _dbg('[chat] think unsupported (%s), retry plain' % e.code)
+                    full.clear()
+                    think_buf.clear()
+                    err_text = ''
+                    continue
+                break
+            except Exception as e:
+                err_text = str(e)[:200]
+                break
+        if not ok:
             self._stream_busy = False
-            _dbg('[chat] stream http %s' % msg)
-            self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(msg), win)
+            _dbg('[chat] stream fail %s' % err_text)
+            self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(err_text), win)
             return
-        except Exception as e:
-            self._stream_busy = False
-            _dbg(f'[chat] stream fail {e!r}')
-            self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(str(e)[:200]), win)
-            return
-        flush(True)
         text = ''.join(full).strip()
+        think = ''.join(think_buf).strip()
+        secs = max(1, int(round(time.time() - started))) if think else 0
         self._stream_busy = False
         if not text:
             self._emit("window.__chatErr && window.__chatErr('接口没返回内容')", win)
             return
-        _dbg('[chat] stream ok model=%s len=%d' % (model, len(text)))
-        self._emit('window.__chatDone && window.__chatDone(%s)' % json.dumps(text), win)
+        _dbg('[chat] stream ok model=%s len=%d think=%d' % (model, len(text), len(think)))
+        self._emit('window.__chatDone && window.__chatDone(%s, %s, %s)'
+                   % (json.dumps(text), json.dumps(think), json.dumps(secs)), win)
 
     def agent_chat(self, messages, cfg=None, wtag=None):
         '''js_api：带工具的一轮对话。中间轮不流式，最后一轮按块吐给页面。'''
