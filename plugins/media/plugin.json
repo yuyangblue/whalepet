@@ -1,0 +1,9 @@
+{
+  "id": "media",
+  "name": "媒体按键",
+  "version": "1.0",
+  "kind": "system",
+  "defaultOn": true,
+  "desc": "播放/暂停、上一首下一首、音量加减、静音。走 Windows 的媒体键，任何播放器都吃。",
+  "config": []
+}

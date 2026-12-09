@@ -1,0 +1,22 @@
+{
+  "id": "qq",
+  "name": "QQ 登录态读取",
+  "version": "1.2",
+  "kind": "im",
+  "defaultOn": false,
+  "desc": "接 NapCat / OneBot v11：新消息实时转进「信箱」，紧急的把叫醒你、不紧急的先攒着（v131 值守）；也能主动读好友、群、最近会话、历史消息，并用登录态读 QQ 空间好友动态。登录和风控都在你自己跑的 NapCat 里。",
+  "config": [
+    {"key": "port", "label": "本地监听端口", "type": "number", "default": 8720,
+     "hint": "NapCat 里「HTTP 服务器」的事件上报地址填 http://127.0.0.1:8720"},
+    {"key": "api", "label": "OneBot 接口地址", "default": "http://127.0.0.1:3000",
+     "hint": "NapCat 的 HTTP API 地址，例如 http://127.0.0.1:3000"},
+    {"key": "token", "label": "Token（可空）", "default": "",
+     "hint": "NapCat 设了 access token 就填一样的值"},
+    {"key": "allow", "label": "只理这些人", "default": "",
+     "hint": "QQ 号或群号，逗号分隔；留空 = 谁都理"},
+    {"key": "autoReply", "label": "收到就回", "type": "bool", "default": false,
+     "hint": "默认关：消息先进「信箱」，由值守判断要不要叫醒你；开了就连着回每一条"},
+    {"key": "qzoneApi", "label": "空间接口（懂再改）", "default": "",
+     "hint": "留空 = 用 h5.qzone.qq.com 的标准地址；只有抓包调试时才需要改"}
+  ]
+}

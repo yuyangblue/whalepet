@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>学生课表查询（脱敏样例）</title>
+<style>
+  body{margin:0;font:13px/1.6 "Microsoft YaHei",sans-serif;background:#EEF3F8;color:#243746}
+  .top{background:linear-gradient(180deg,#2C6E9B,#255F86);color:#fff;padding:10px 20px;font-size:15px}
+  .wrap{max-width:1080px;margin:16px auto;background:#fff;border:1px solid #D3DEE8;border-radius:4px;padding:14px 18px 24px}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:10px;border-bottom:1px solid #E3EAF1}
+  .bar label{color:#3F5A6E}
+  select{font:inherit;padding:3px 6px;border:1px solid #B9CAD8;border-radius:3px;background:#fff}
+  button{font:inherit;padding:4px 12px;border:1px solid #8FB2C9;background:linear-gradient(180deg,#FBFDFF,#E7F1F8);color:#1E5474;border-radius:3px;cursor:pointer}
+  button.act{background:#2C6E9B;color:#fff;border-color:#255F86}
+  .tools{margin-left:auto;display:flex;gap:6px}
+  .term{margin:10px 0 8px;font-size:13px;color:#2C4356}
+  .term b{color:#1E5474}
+  table{border-collapse:collapse;width:100%;background:#fff}
+  th,td{border:1px solid #DCE6EF;padding:6px 8px;text-align:center;vertical-align:middle;font-size:12.5px}
+  th{background:#F1F6FA;color:#33556B;font-weight:600}
+  td.name{text-align:left;font-weight:600;color:#1F4E6B}
+  td.day{background:#F7FAFD;color:#33556B;font-weight:600}
+  .mask{display:none;position:absolute;inset:0;background:rgba(255,255,255,.55)}
+  .wrap{position:relative}
+  .mask.on{display:block}
+  .hint{margin-top:12px;color:#7D8F9D;font-size:12px}
+</style>
+</head>
+<body>
+<div class="top">武汉大学本科教务系统 · 学生课表查询（脱敏样例页）</div>
+<div class="wrap">
+  <div class="bar">
+    <label>学年
+      <select id="xnm">
+        <option value="2026" selected>2026-2027</option>
+        <option value="2025">2025-2026</option>
+      </select>
+    </label>
+    <label>学期
+      <select id="xqm">
+        <option value="3" selected>第 1 学期</option>
+        <option value="12">第 2 学期</option>
+      </select>
+    </label>
+    <button id="btn_cx">查询</button>
+    <div class="tools">
+      <button type="button" id="btn_pdf">输出 PDF</button>
+      <button type="button" id="btn_grid">表格</button>
+      <button type="button" class="act" id="btn_list">列表</button>
+    </div>
+  </div>
+  <div class="term" id="kbTerm">2026-2027 学年 第 1 学期</div>
+  <div id="kbBox">
+    <table id="kbtable">
+      <thead>
+        <tr><th>节次</th><th>课程名称</th><th>教师</th><th>上课地点</th><th>周次</th></tr>
+      </thead>
+      <tbody id="kbBody"></tbody>
+    </table>
+  </div>
+  <div class="hint">本页只用于《鲸鱼娘》导入功能的自测：课程、教师、地点均为虚构，不含任何真实学号或姓名。</div>
+  <div class="mask" id="mask"></div>
+</div>
+<script>
+/* 两套虚构数据：第 1 学期（主用例）、第 2 学期（换学期看差异） */
+var DATA = {
+  '2026|3': [
+    { day: '星期一', rows: [
+      { p: '1-2节', name: '离散数学', t: '张三', place: '教5-301', w: '1-4周,6-8周' },
+      { p: '3-4节', name: '大学物理', t: '李四', place: '未排地点', w: '第3周' },
+      { p: '11-12节', name: '程序设计', t: '王五', place: '机房A', w: '1-8周' }
+    ]},
+    { day: '星期二', rows: [
+      { p: '1-2节', name: '程序设计', t: '王五', place: '机房B', w: '9-16周' },
+      { p: '3-4节', name: '离散数学', t: '张三', place: '教5-301', w: '1-4周,6-8周' }
+    ]},
+    { day: '星期三', rows: [
+      { p: '3-4节', name: '离散数学', t: '张三', place: '教5-301', w: '1-4周,6-8周' }
+    ]},
+    { day: '星期四', rows: [
+      { p: '', name: '其它课程', t: '—', place: '—', w: '' }
+    ]},
+    { day: '星期五', rows: [
+      { p: '1-2节', name: '【调】体育', t: '赵六', place: '工学部操场', w: '第15周' }
+    ]},
+    { day: '星期日', rows: [
+      { p: '3-4节', name: '形势与政策', t: '孙七', place: '教1-101', w: '2-16周(双)' },
+      { p: '3-4节', name: '形势与政策', t: '孙七', place: '教1-101', w: '2-16周(双)' }
+    ]}
+  ],
+  '2026|12': [
+    { day: '星期一', rows: [
+      { p: '2-3节', name: '离散数学', t: '张三', place: '教5-302', w: '1-16周' },
+      { p: '5-6节', name: '线性代数', t: '周八', place: '教4-201', w: '1-8周' }
+    ]},
+    { day: '星期四', rows: [
+      { p: '', name: '其它课程', t: '—', place: '—', w: '' }
+    ]},
+    { day: '星期日', rows: [
+      { p: '3-4节', name: '形势与政策', t: '孙七', place: '教1-101', w: '2-16周(双)' }
+    ]}
+  ],
+  '2025|3': [
+    { day: '星期二', rows: [
+      { p: '1-2节', name: '旧学期课程', t: '钱九', place: '教2-101', w: '1-16周' }
+    ]}
+  ]
+};
+
+function render(key) {
+  const body = document.getElementById('kbBody');
+  const data = DATA[key] || [];
+  body.innerHTML = '';
+  data.forEach(function (g) {
+    g.rows.forEach(function (r, i) {
+      const tr = document.createElement('tr');
+      if (i === 0) {
+        const td = document.createElement('td');
+        td.className = 'day';
+        td.rowSpan = g.rows.length;
+        td.textContent = g.day;
+        tr.appendChild(td);
+      }
+      const on = document.createElement('td');
+      on.textContent = r.p || '\u00a0';
+      tr.appendChild(on);
+      const nm = document.createElement('td');
+      nm.className = 'name';
+      nm.textContent = r.name;
+      tr.appendChild(nm);
+      const t = document.createElement('td');
+      t.textContent = r.t;
+      tr.appendChild(t);
+      const pl = document.createElement('td');
+      pl.textContent = r.place;
+      tr.appendChild(pl);
+      const wk = document.createElement('td');
+      wk.textContent = r.w || '\u00a0';
+      tr.appendChild(wk);
+      body.appendChild(tr);
+    });
+  });
+  const y = document.getElementById('xnm').value;
+  const h = document.getElementById('xqm').value;
+  document.getElementById('kbTerm').textContent =
+    document.getElementById('xnm').selectedOptions[0].textContent + ' 学年 ' +
+    document.getElementById('xqm').selectedOptions[0].textContent +
+    (/^\d{4}$/.test(y) ? '' : '');
+  window.__kbReady = key;
+}
+
+document.getElementById('btn_cx').addEventListener('click', function () {
+  const key = document.getElementById('xnm').value + '|' + document.getElementById('xqm').value;
+  const mask = document.getElementById('mask');
+  mask.classList.add('on');
+  document.getElementById('kbTerm').textContent = '查询中…';
+  setTimeout(function () {
+    /* 换学期前先清空，模拟真实页面的“查询还会改表格” */
+    document.getElementById('kbBody').innerHTML = '';
+    render(key);
+    mask.classList.remove('on');
+  }, 900);
+});
+['xnm', 'xqm'].forEach(function (id) {
+  document.getElementById(id).addEventListener('change', function () {
+    document.getElementById('kbTerm').textContent = '条件已改，还没查询';
+  });
+});
+document.getElementById('btn_grid').addEventListener('click', function () {
+  alert('样例页只有列表视图；真实页面请切到「列表」');
+});
+document.getElementById('btn_list').addEventListener('click', function () {});
+document.getElementById('btn_pdf').addEventListener('click', function () {
+  alert('真实页面这里会输出 PDF（手动备用）');
+});
+render('2026|3');
+</script>
+</body>
+</html>

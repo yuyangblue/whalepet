@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>武汉大学本科教务系统 · 学生课表查询（脱敏模拟页）</title>
+<style>
+  body{margin:0;font:13px/1.6 "Microsoft YaHei",system-ui,sans-serif;background:#f3f6fa;color:#22303c}
+  .bar{background:#1f6f5c;color:#fff;padding:12px 20px;font-size:15px;font-weight:600}
+  .box{max-width:1080px;margin:18px auto;background:#fff;border-radius:10px;box-shadow:0 8px 26px rgba(30,50,70,.08);padding:16px 18px}
+  .filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  select,button{height:32px;border:1px solid #cfdae5;border-radius:7px;padding:0 10px;background:#fff;font-size:13px}
+  #btn_cx{background:#1f6f5c;color:#fff;border-color:#1f6f5c;cursor:pointer;font-weight:600}
+  #kbTerm{color:#5b6b7a;margin:6px 0 12px}
+  table{width:100%;border-collapse:collapse;table-layout:fixed}
+  th,td{border:1px solid #dce5ee;padding:8px 10px;text-align:left;vertical-align:middle;font-size:13px}
+  th{background:#f3f7fb;color:#4d6072;font-weight:600}
+  td.day{text-align:center;font-weight:600;color:#31505f;background:#fafcfe}
+  .empty{color:#8a99a8;text-align:center;padding:26px 0}
+  .hint{margin-top:12px;color:#8a99a8;font-size:12px}
+</style>
+</head>
+<body>
+<div class="bar">本科教务管理系统 · 学生课表查询（脱敏模拟页）</div>
+<div class="box">
+  <div class="filters">
+    <label>学年
+      <select id="xnm">
+        <option value="2026" selected>2026-2027</option>
+        <option value="2025">2025-2026</option>
+      </select>
+    </label>
+    <label>学期
+      <select id="xqm">
+        <option value="3" selected>第 1 学期</option>
+        <option value="12">第 2 学期</option>
+      </select>
+    </label>
+    <button id="btn_cx">查询</button>
+    <span id="status" class="hint"></span>
+  </div>
+  <div id="kbTerm"></div>
+  <div id="kbWrap"><div class="empty">点「查询」后显示课表</div></div>
+  <div class="hint">本页只用于「鲸鱼娘」登录导入的自测：课程、教师、地点均为虚构，不含任何真实学号或姓名。</div>
+</div>
+<script>
+  var TERMS = {
+    '2026-3': {
+      label: '2026-2027 学年 第 1 学期',
+      days: [
+        [1, [
+          ['1-2节', '离散数学', '张三', '教5-301', '1-4周,6-8周'],
+          ['3-4节', '大学物理', '李四', '未排地点', '第3周'],
+          ['11-12节', '程序设计', '王五', '机房A', '1-8周']
+        ]],
+        [2, [
+          ['1-2节', '程序设计', '王五', '机房B', '9-16周'],
+          ['3-4节', '离散数学', '张三', '教5-301', '1-4周,6-8周']
+        ]],
+        [3, [
+          ['3-4节', '离散数学', '张三', '教5-301', '1-4周,6-8周']
+        ]],
+        [4, [
+          ['', '其它课程', '—', '', '']
+        ]],
+        [5, [
+          ['1-2节', '【调】体育', '赵六', '工学部操场', '第15周']
+        ]],
+        [7, [
+          ['3-4节', '形势与政策', '孙七', '教1-101', '2-16周(双)'],
+          ['3-4节', '形势与政策', '孙七', '教1-101', '2-16周(双)']
+        ]]
+      ]
+    },
+    '2026-12': {
+      label: '2026-2027 学年 第 2 学期',
+      days: [
+        [1, [
+          ['1-2节', '离散数学', '张三', '教5-301', '1-16周'],
+          ['3-4节', '线性代数', '周八', '教3-201', '1-16周']
+        ]],
+        [4, [['', '其它课程', '—', '', '']]],
+        [7, [['3-4节', '形势与政策', '孙七', '教1-101', '2-16周(双)']]]
+      ]
+    }
+  };
+  var WD = {1: '星期一', 2: '星期二', 3: '星期三', 4: '星期四', 5: '星期五', 6: '星期六', 7: '星期日'};
+
+  function render() {
+    if (/empty=1/.test(location.search)) {
+      document.getElementById('kbTerm').textContent = '2026-2027 学年 第 1 学期';
+      document.getElementById('kbWrap').innerHTML = '<div class="empty">没有查询到课表数据</div>';
+      return;
+    }
+    var key = document.getElementById('xnm').value + '-' + document.getElementById('xqm').value;
+    var t = TERMS[key];
+    document.getElementById('kbTerm').textContent = t ? t.label : '这个学期没有数据';
+    if (!t) { document.getElementById('kbWrap').innerHTML = '<div class="empty">这个学期没有课表</div>'; return; }
+    var html = '<table id="kbtable"><thead><tr><th style="width:92px">节次</th><th>课程名称</th><th style="width:90px">教师</th><th style="width:130px">上课地点</th><th style="width:150px">周次</th></tr></thead><tbody>';
+    t.days.forEach(function (d) {
+      d[1].forEach(function (c, i) {
+        html += '<tr>';
+        if (i === 0) html += '<td class="day" rowspan="' + d[1].length + '">' + WD[d[0]] + '</td>';
+        html += '<td>' + (c[0] || '') + '</td><td>' + c[1] + '</td><td>' + c[2] + '</td><td>' + c[3] + '</td><td>' + c[4] + '</td></tr>';
+      });
+    });
+    html += '</tbody></table>';
+    document.getElementById('kbWrap').innerHTML = html;
+  }
+
+  document.getElementById('btn_cx').addEventListener('click', function () {
+    var b = this;
+    b.disabled = true;
+    document.getElementById('status').textContent = '正在查询…';
+    setTimeout(function () {
+      render();
+      b.disabled = false;
+      document.getElementById('status').textContent = '查询完成';
+    }, 900);
+  });
+  /* 模拟「上次查过」：带 preset=1 进来就直接有表，方便测免登录复用 */
+  if (/preset=1/.test(location.search)) { render(); document.getElementById('status').textContent = '查询完成'; }
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# 构建产物与事故恢复工作区，不进版本库
+dist/
+build/
+_extract/
+__pycache__/
+*.pyc
+*.zip
+_backup_v79/
+release/

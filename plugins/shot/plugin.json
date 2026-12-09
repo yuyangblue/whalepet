@@ -1,0 +1,13 @@
+{
+  "id": "shot",
+  "name": "截图识字",
+  "version": "1.0",
+  "kind": "tool",
+  "desc": "截当前屏幕或某个窗口存成 PNG，再用 Windows 自带 OCR 把文字读出来。朋友圈、QQ 空间这类没有接口的地方，截一张图它就能看见字。默认关着，你自己勾。",
+  "config": [
+    {"key": "dir", "label": "截图存哪", "default": "",
+     "hint": "留空 = 用户图片目录\\WhalePetShots"},
+    {"key": "keep", "label": "最多留几张", "type": "number", "default": 30,
+     "hint": "超过就删最旧的，免得占满硬盘"}
+  ]
+}

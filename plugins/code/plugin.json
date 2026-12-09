@@ -1,0 +1,13 @@
+{
+  "id": "code",
+  "name": "跑代码",
+  "version": "1.0",
+  "kind": "tool",
+  "desc": "让鲸鱼娘在本机跑一小段 Python 并看输出，思路来自 Open Interpreter。默认关着，打开后才会真的执行；限时 20 秒、只在临时目录里跑。",
+  "config": [
+    {"key": "allowRun", "label": "允许真的执行", "type": "bool", "default": false,
+     "hint": "打开后模型写出的代码会在你电脑上跑。算个数、验个正则可以，别让它跑来源不明的脚本"},
+    {"key": "python", "label": "用哪个 Python（可空）", "default": "",
+     "hint": "留空就自动找 python / py 命令"}
+  ]
+}

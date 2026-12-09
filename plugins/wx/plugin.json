@@ -1,0 +1,22 @@
+{
+  "id": "wx",
+  "name": "微信（只读 + 转发口）",
+  "version": "1.1",
+  "kind": "im",
+  "defaultOn": false,
+  "desc": "微信 4.2.x 没有能用的登录态读库：chatlog 只能在 4.0.3.36 以下提密钥，WeChatFerry 只钩 3.9.12，wxauto4 也只到 4.1.x。所以这里两条路：① 零注入只读——抓微信窗口截图 + 系统 OCR 读文字，不注入、不发；② 转发口——你有 wechaty / 适配器之类能 POST 消息的机器人，就接进来，她也能回。",
+  "config": [
+    {"key": "title", "label": "窗口标题关键词", "default": "微信",
+     "hint": "只读模式抓标题里带「微信」的窗口；同时开多个微信时可改具体一点"},
+    {"key": "max", "label": "一次最多返回多少字", "type": "number", "default": 1200,
+     "hint": "OCR 全文可能很长，给模型的那次只截前一段"},
+    {"key": "port", "label": "转发口监听端口", "type": "number", "default": 8730,
+     "hint": "机器人把消息 POST 到 http://127.0.0.1:8730/in；不用转发口就随便它占着"},
+    {"key": "replyUrl", "label": "回话地址", "default": "",
+     "hint": "机器人提供的发消息接口；留空 = 只在桌面气泡里回，不发微信"},
+    {"key": "token", "label": "Token（可空）", "default": "",
+     "hint": "会同时用于校验进来的请求和回话请求（Authorization: Bearer）"},
+    {"key": "autoReply", "label": "收到就回", "type": "bool", "default": false,
+     "hint": "默认关：消息先攒进信箱，由值守判断要不要叫醒你；开了就每条都自动回"}
+  ]
+}

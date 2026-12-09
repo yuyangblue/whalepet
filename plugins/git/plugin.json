@@ -1,0 +1,9 @@
+{
+  "id": "git",
+  "name": "Git 仓库",
+  "version": "1.0",
+  "kind": "tool",
+  "defaultOn": true,
+  "desc": "看仓库状态、最近提交、某个文件的改动。参考 MCP 的 server-git，只读不写，不替你 commit。",
+  "config": []
+}

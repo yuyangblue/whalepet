@@ -1,0 +1,12 @@
+{
+  "id": "clip",
+  "name": "剪贴板",
+  "version": "1.0",
+  "kind": "system",
+  "defaultOn": true,
+  "desc": "读你现在复制的东西，或者把一段话放进剪贴板让你直接 Ctrl+V。省得复制粘贴来回切窗口。",
+  "config": [
+    {"key": "maxChars", "label": "最多读多少字", "type": "number", "default": 2000,
+     "hint": "剪贴板里可能是几千行日志，读的时候会截断"}
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "sys",
+  "name": "电脑状态",
+  "version": "1.0",
+  "kind": "system",
+  "defaultOn": true,
+  "desc": "电量、内存、CPU、磁盘、开机多久、谁在吃内存。都是本机现成的接口，不发任何数据出去。",
+  "config": []
+}

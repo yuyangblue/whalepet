@@ -1,0 +1,12 @@
+{
+  "id": "web",
+  "name": "网页读取",
+  "version": "1.0",
+  "kind": "tool",
+  "defaultOn": true,
+  "desc": "给个网址就把正文抓回来（自动去标签），或者拿一句话去搜几条结果。参考 MCP 的 server-fetch，但只抓文本、不执行页面脚本。",
+  "config": [
+    {"key": "maxChars", "label": "单次最多返回多少字", "type": "number", "default": 3000,
+     "hint": "太长模型读不完，默认 3000 字"}
+  ]
+}

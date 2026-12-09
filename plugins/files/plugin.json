@@ -1,0 +1,14 @@
+{
+  "id": "files",
+  "name": "本地文件",
+  "version": "1.0",
+  "kind": "tool",
+  "defaultOn": true,
+  "desc": "看目录、读文件、找文件、写文本、把不要的扔进回收站。只在自己的用户目录里动手，系统盘和 Program Files 一律不碰。",
+  "config": [
+    {"key": "readLimit", "label": "单次最多读多少字", "type": "number", "default": 4000,
+     "hint": "超出部分只返回提示，不把整本书塞进对话"},
+    {"key": "writeOn", "label": "允许写文件", "type": "bool", "default": true,
+     "hint": "关掉后只能读和看，写/删一律拒绝"}
+  ]
+}
