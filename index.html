@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=225">
+<link rel="stylesheet" href="style.css?b=226">
 </head>
 <body>
 
@@ -463,107 +463,128 @@
       <div class="view" data-view="chat">
         <div id="chatBox">
           <div id="chatHead">
-            <span id="chatWho">和鲸鱼娘说话</span>
-            <button id="chatZoomOut" title="字小一点">A-</button>
-            <button id="chatZoomIn" title="字大一点">A+</button>
-            <span id="chatZoomVal">100%</span>
-            <button id="chatBackPet" title="关掉这个窗口，桌宠还在">回桌宠</button>
-            <button id="chatPop" title="开一个单独的聊天窗口">⤢</button>
-            <button id="chatCfgBtn" title="设置接口">⚙</button>
+            <span class="ch-av" aria-hidden="true">🐋</span>
+            <div class="ch-id">
+              <b id="chatWho">鲸鱼娘</b>
+              <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
+            </div>
+            <div class="ch-acts">
+              <button id="chatZoomOut" title="字小一点">A-</button>
+              <button id="chatZoomIn" title="字大一点">A+</button>
+              <span id="chatZoomVal">100%</span>
+              <button id="chatBackPet" title="关掉这个窗口，桌宠还在">回桌宠</button>
+              <button id="chatPop" title="开一个单独的聊天窗口">⤢</button>
+              <button id="chatCfgBtn" title="设置">⚙</button>
+            </div>
           </div>
-          <div id="chatLog"></div>
+          <div id="chatWrap">
+            <div id="chatLog"></div>
+            <button id="chatNewMsg" hidden>有新消息 ↓</button>
+          </div>
           <div id="chatChips">
             <button class="chip" data-say="今天该干什么好">今天做什么</button>
             <button class="chip" data-say="夸夸我">夸夸我</button>
             <button class="chip" data-say="我有点累">我有点累</button>
             <button class="chip" data-say="陪我聊两句">随便聊聊</button>
           </div>
-          <!-- v138：放大聊天窗底部状态栏。心情四维现读，思考/压缩两个开关，压缩进度在右边。
-               桌宠那页太窄，CSS 里只在 body.chatonly 显示 -->
-          <div id="chatStatus" hidden>
-            <div class="stmood" id="stMoodBox" title="点一下看四维数值">
-              <i class="stdot" id="stDot"></i>
-              <span id="stMoodText">平静</span>
-              <span class="stmini" id="stMini"></span>
-            </div>
-            <div class="stchips">
-              <button class="stchip" id="stThink" type="button" title="让她先想清楚再答（模型支持才有思考过程）">思考模式</button>
-              <button class="stchip on" id="stComp" type="button" title="聊长了自动把旧对话压成摘要，不丢事实">自动压缩</button>
-            </div>
-            <div class="stctx" id="stCtx">上下文 0 条</div>
-          </div>
           <div id="chatInputRow">
-            <input id="chatInput" placeholder="说点什么…" maxlength="200">
-            <button id="chatSend">发送</button>
+            <textarea id="chatInput" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" maxlength="400"></textarea>
+            <div class="ci-btns">
+              <button id="chatStop" class="ghostb" hidden>停止</button>
+              <button id="chatSend">发送</button>
+            </div>
           </div>
           <div id="chatCfg" hidden>
-            <label class="cfgrow">接口地址<input id="cfgBase" placeholder="https://api.deepseek.com/v1"></label>
-            <label class="cfgrow">API Key<input id="cfgKey" type="password" placeholder="sk-..."></label>
-            <div class="cfghint" id="cfgKeyHint">密钥用 Windows 凭据加密单独存，不写进 data.json</div>
-            <label class="cfgrow">模型<input id="cfgModel" placeholder="deepseek-chat"></label>
-            <div class="cfgbtns">
-              <button id="cfgSave">保存</button>
-              <button id="cfgTest" class="ghostb">测一下</button>
-              <button id="cfgKeyClear" class="ghostb">清除密钥</button>
-              <button id="cfgClose" class="ghostb">收起</button>
+            <div class="cfg-nav">
+              <button type="button" data-cg="look" class="on">外观与角色</button>
+              <button type="button" data-cg="model">模型与连接</button>
+              <button type="button" data-cg="tool">记忆与工具</button>
+              <button id="cfgClose" class="ghostb" type="button">收起</button>
             </div>
-            <!-- v131：桌宠「更多」里那套设置，这里也有一份（两处都能进） -->
-            <div class="cfgsec-h">更多设置<em>和桌宠那边是同一套</em></div>
-            <div class="drz-list cfgmore" id="cfgMoreList">
-              <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
-              <button class="drz-row" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em data-stat="mind">—</em></button>
-              <button class="drz-row" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em data-stat="tasks">—</em></button>
-              <button class="drz-row" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em data-stat="files">—</em></button>
-              <button class="drz-row" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em data-stat="plugins">—</em></button>
-              <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em data-stat="rest">开</em></button>
-              <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em data-stat="startup">—</em></button>
-              <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em data-stat="update">—</em></button>
+            <div class="cfg-body">
+              <section class="cfg-g on" id="cfgGLook" data-g="look">
+                <div class="cfgsec-h">外观<em>只影响这个聊天窗口</em></div>
+                <div class="cfgrow zoomline"><span>字号</span><div class="zoomrow">
+                  <button id="chatZoomOut2" type="button">A-</button>
+                  <span id="chatZoomVal2">100%</span>
+                  <button id="chatZoomIn2" type="button">A+</button>
+                </div></div>
+                <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
+                <div class="perso" id="persoBox">
+                  <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
+                  <label class="cfgrow">语气<select id="persoTone">
+                    <option value="warm">黏人一点</option>
+                    <option value="calm">平和不卖萌</option>
+                    <option value="cool">干脆少废话</option>
+                  </select></label>
+                  <label class="cfgrow">撒娇程度<select id="persoCling">
+                    <option value="2">常常</option>
+                    <option value="1">偶尔</option>
+                    <option value="0">从不</option>
+                  </select></label>
+                  <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
+                  <div class="cfgbtns">
+                    <button id="persoSave" type="button">保存</button>
+                    <button id="persoReset" class="ghostb" type="button">恢复默认</button>
+                  </div>
+                  <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
+                </div>
+              </section>
+              <section class="cfg-g" id="cfgGModel" data-g="model">
+                <div class="cfgsec-h">模型与连接<em>任何 OpenAI 兼容接口</em></div>
+                <label class="cfgrow">接口地址<input id="cfgBase" placeholder="https://api.deepseek.com/v1"></label>
+                <label class="cfgrow">API Key<input id="cfgKey" type="password" placeholder="sk-..."></label>
+                <div class="cfghint" id="cfgKeyHint">密钥用 Windows 凭据加密单独存，不写进 data.json</div>
+                <label class="cfgrow">模型<input id="cfgModel" placeholder="deepseek-chat"></label>
+                <div class="cfgbtns">
+                  <button id="cfgSave">保存</button>
+                  <button id="cfgTest" class="ghostb">测一下</button>
+                  <button id="cfgKeyClear" class="ghostb">清除密钥</button>
+                </div>
+                <div class="cfgsec-h">对话</div>
+                <div class="cfg-toggles">
+                  <button class="stchip" id="stThink" type="button">思考模式</button>
+                  <button class="stchip on" id="stComp" type="button">自动压缩</button>
+                  <span class="stctx" id="stCtx">上下文 0 条</span>
+                </div>
+                <div class="cfghint">思考模式会让模型先想过程再答；自动压缩把旧对话压成摘要后仍能查原文。</div>
+              </section>
+              <section class="cfg-g" id="cfgGTool" data-g="tool">
+                <div class="cfgsec-h">记忆与工具<em>和桌宠那边是同一套</em></div>
+                <div class="drz-list cfgmore" id="cfgMoreList">
+                  <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
+                  <button class="drz-row" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em data-stat="mind">—</em></button>
+                  <button class="drz-row" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em data-stat="tasks">—</em></button>
+                  <button class="drz-row" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em data-stat="files">—</em></button>
+                  <button class="drz-row" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em data-stat="plugins">—</em></button>
+                  <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em data-stat="rest">开</em></button>
+                  <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em data-stat="startup">—</em></button>
+                  <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em data-stat="update">—</em></button>
+                </div>
+                <div class="memobox">
+                  <div class="memohead">
+                    <span>它记得的事</span>
+                    <em id="memCount">空</em>
+                    <button id="memAddBtn" class="memadd" type="button">+ 记一条</button>
+                  </div>
+                  <div id="memList" class="memlist"></div>
+                  <div id="memAddRow" class="memaddrow" hidden>
+                    <input id="memAddInput" maxlength="60" placeholder="例如：我不吃香菜">
+                    <button id="memAddSave" type="button">保存</button>
+                    <button id="memAddCancel" class="ghostb" type="button">取消</button>
+                  </div>
+                  <div id="memStatus" class="memstatus"></div>
+                  <div class="membtns">
+                    <button id="cfgClear" class="ghostb">清空对话</button>
+                    <button id="cfgForget" class="ghostb">忘掉记忆</button>
+                  </div>
+                </div>
+                <div class="hint">密钥只存在本机，不上传；插件、文件、更新这些和桌宠共用一份设置。</div>
+              </section>
             </div>
-            <!-- v136：性格。骨架（身份 + 情绪标签格式）写死，这四项可改；
-                 不改这里也行，直接跟她说「以后叫我老板 / 别撒娇了」，她自己调 -->
-            <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
-            <div class="perso" id="persoBox">
-              <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
-              <label class="cfgrow">语气<select id="persoTone">
-                <option value="warm">黏人一点</option>
-                <option value="calm">平和不卖萌</option>
-                <option value="cool">干脆少废话</option>
-              </select></label>
-              <label class="cfgrow">撒娇程度<select id="persoCling">
-                <option value="2">常常</option>
-                <option value="1">偶尔</option>
-                <option value="0">从不</option>
-              </select></label>
-              <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
-              <div class="cfgbtns">
-                <button id="persoSave" type="button">保存</button>
-                <button id="persoReset" class="ghostb" type="button">恢复默认</button>
-              </div>
-              <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
-            </div>
-            <div class="memobox">
-              <div class="memohead">
-                <span>它记得的事</span>
-                <em id="memCount">空</em>
-                <button id="memAddBtn" class="memadd" type="button">+ 记一条</button>
-              </div>
-              <div id="memList" class="memlist"></div>
-              <div id="memAddRow" class="memaddrow" hidden>
-                <input id="memAddInput" maxlength="60" placeholder="例如：我不吃香菜">
-                <button id="memAddSave" type="button">保存</button>
-                <button id="memAddCancel" class="ghostb" type="button">取消</button>
-              </div>
-              <div id="memStatus" class="memstatus"></div>
-              <div class="membtns">
-                <button id="cfgClear" class="ghostb">清空对话</button>
-                <button id="cfgForget" class="ghostb">忘掉记忆</button>
-              </div>
-            </div>
-            <div class="hint">任何 OpenAI 兼容接口都行（DeepSeek / 通义 / Kimi / 本地 Ollama）。密钥只存在本机 data.json，不上传到别处。</div>
           </div>
         </div>
       </div>
-
       <div class="view" data-view="todo">
         <div id="todoList"></div>
         <div class="addrow">
@@ -572,6 +593,8 @@
           <button class="mini" id="tdAdd">＋</button>
         </div>
         <div class="hint" id="todoHint">提醒时间可选 · 填了才会到点提醒</div>
+        <div class="todo-clear"><button class="ghostb" id="tdClearDone" hidden>清除已完成</button>
+          <span id="tdDoneHint" class="hint"></span></div>
       </div>
     </div>
     <div id="dayTip" hidden></div>
@@ -620,7 +643,13 @@
       </div>
       <div class="tp-t">今天要做<span id="tpTodoN"></span></div>
       <div id="tpTodos"></div>
-      <div class="tp-tip">点一条待办就开始专注，做完回来写一句回顾</div>
+      <div class="tp-t">今天要打卡<span id="tpCkN"></span></div>
+      <div id="tpCks"></div>
+      <div class="tp-add">
+        <input id="tpCkInput" maxlength="12" placeholder="加一个打卡，比如 背单词">
+        <button id="tpCkAdd" title="加打卡">＋</button>
+      </div>
+      <div class="tp-tip">点待办 / 打卡就能开始专注，做完回来写一句回顾</div>
     </div>
 
     <!-- 专注结束后的小窗回顾（v140）：在收起态也能留一句话 -->
@@ -642,7 +671,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=1"></script>
-<script src="app.js?b=202"></script>
+<script src="app.js?b=203"></script>
 </body>
 </html>
 

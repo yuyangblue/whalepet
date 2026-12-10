@@ -4,6 +4,9 @@
 托盘：pystray
 素材：CC BY-NC-SA 4.0，仅限非商业自用，署名见 AUTHORS.md
 
+v141：待办清得及时——今天勾掉的留一天（点错能取消），过夜/旧日期的自动归档成「完成数」
+（周报照样算得出来），待办页给一个「清除已完成」；今天卡片加打卡区，
+打卡任务列出连续天数，点一条就先打卡再开专注，也能顺手加一个打卡；
 v140：学习搭子第一版——小窗「今天」列出下节课/最近截止/今天要做，点待办直接开始专注，
 做完在小窗写一句回顾；周报按轮列出做了哪件事、花了多久、记了什么；
 稳定性：定时任务重试沿用同一把钥匙（不再跨分钟重复计数），退出改成只走一次（关窗/托盘不再重复 destroy），
@@ -166,7 +169,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v140'
+APP_VERSION = 'v141'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1843,7 +1846,7 @@ class Api:
                     y=int(os.environ.get('WHALEPET_CHAT_Y',
                                          int(self.py / (SCALE or 1)) + 20)),
                     frameless=False, easy_drag=False, resizable=True, on_top=False,
-                    background_color='#F4F8FA')
+                    background_color='#FBF8F2')
                 box['w'] = cw
                 self._chat_win = cw
 
@@ -3083,6 +3086,12 @@ class Api:
             return {'ok': False, 'err': '还没填接口地址'}
         if not key:
             return {'ok': False, 'err': '还没填 API Key'}
+        try:
+            _slow = int(os.environ.get('WHALEPET_SLOW_BG_MS', '0') or 0)
+        except Exception:
+            _slow = 0
+        if _slow > 0:           # 验收用：把这次后台调用拖住，模拟模型慢响应
+            time.sleep(min(_slow, 5000) / 1000.0)
         if getattr(self, '_bg_busy', False):
             return {'ok': False, 'err': '另一个定时任务还在跑'}
         self._bg_busy = True
@@ -3474,6 +3483,21 @@ class Api:
             pass
         if from_closed:
             os._exit(0)
+        # v141：独立聊天窗开着时只销毁主窗，pywebview 会等它一起关，进程就吊在那儿。
+        # 先把聊天窗收掉，再兜一个 3 秒的硬退出，避免任何一路卡住。
+        cw = getattr(self, '_chat_win', None)
+        if cw is not None:
+            try:
+                cw.destroy()
+            except Exception:
+                pass
+            self._chat_win = None
+        try:
+            t = threading.Timer(3.0, lambda: os._exit(0))
+            t.daemon = True
+            t.start()
+        except Exception:
+            pass
         try:
             self._window.destroy()
         except Exception:

@@ -59,6 +59,7 @@
     d.courses = d.courses || [];// 课程表
     d.week1 = d.week1 || '';    // 第 1 周周一日期，用来把「周次」换算成真实日期
     d.focus = d.focus || [];    // 专注记录 { d:'YYYY-MM-DD', min, at }
+    d.doneDays = d.doneDays || {}; // v141：已归档的完成待办按天计数（清掉以后周报还能算）
     d.chat = d.chat || [];      // 聊天记录（只留最近 60 条）
     d.rest = d.rest || {};      // 提醒开关
     d.chatCfg = d.chatCfg || {}; // LLM 接口配置（本机明文存储）
@@ -180,6 +181,7 @@
         const d = normalizeDB(JSON.parse(s));
         DB = d;
         localStorage.setItem(KEY, JSON.stringify(DB));
+        archiveDone(false);        // 权威存档读进来后再清昨天的，别用 localStorage 的旧副本判断
         renderCalendar(); renderDue(); renderTodo(); renderCheckin();
         applySkin();
         applyTheme();   // 配色也存在 DB 里，读回后必须重挂 CSS filter
@@ -233,6 +235,7 @@
   const api = () => (window.pywebview && window.pywebview.api) || null;
 
   /* ================= 时钟 ================= */
+  let lastDayKey = '';
   function tick() {
     const n = new Date();
     $('hh').textContent = pad(n.getHours());
@@ -245,7 +248,13 @@
       mc.querySelector('b').textContent = pad(n.getHours()) + ':' + pad(n.getMinutes());
       mc.querySelector('span').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日 ' + WD[n.getDay()].slice(2);
     }
-    if (n.getSeconds() === 0) renderCalendar();
+    if (n.getSeconds() === 0) {
+      renderCalendar();
+      // 跨天：昨天勾掉的待办自动归档，今天勾掉的还留着
+      const dk = todayKey();
+      if (lastDayKey && lastDayKey !== dk) archiveDone(false);
+      lastDayKey = dk;
+    }
     // 收起时也让人知道今天还有几件事没做；v140 起这个数字挪到「今天」按钮上，
     // 时间框旁边不再叠一个同样的角标
     const mb = $('miniBadge');
@@ -311,6 +320,7 @@
     saveDB();
     missedCache = missedDays();
     renderCalendar(); renderCheckin(); refreshHitRects();
+    if (typeof renderToday === 'function') renderToday();
     if (taskDone(t, key)) {
       petReact('done');
       bumpAffinity(5, 'checkin');
@@ -606,6 +616,13 @@
     const b = $('badge');
     b.hidden = undone === 0;
     b.textContent = undone;
+    const doneN = DB.todos.length - undone;
+    const clr = $('tdClearDone'), clrH = $('tdDoneHint');
+    if (clr) {
+      clr.hidden = doneN === 0;
+      clr.textContent = '清除已完成' + (doneN ? '（' + doneN + '）' : '');
+    }
+    if (clrH) clrH.textContent = doneN ? '今天勾掉的留到明天再清，点错还能改回来' : '';
     if (typeof renderToday === 'function') renderToday();
   }
 
@@ -731,13 +748,47 @@
       showBubble('撤销啦');
     } catch (e) { showBubble('撤销失败'); }
   }
+  /* v141：完成的待办及时清。
+     规则——今天勾掉的先在列表里留一天（点错了还能取消），过夜自动归档；
+     归档不是直接丢掉，会把「哪天完成了几件」记进 DB.doneDays，周报照样算得出来。
+     force=true 就是手动「清除已完成」，今天的也一起收走。 */
+  function todoDoneDay(t) {
+    if (t.doneAt) {
+      const d = new Date(t.doneAt);
+      if (!isNaN(d.getTime())) return ymd(d);
+    }
+    return (t.date || (t.at || '').slice(0, 10) || todayKey());
+  }
+  function archiveDone(force) {
+    const today = todayKey();
+    DB.doneDays = DB.doneDays || {};
+    DB.todos = DB.todos || [];
+    const gone = [];
+    const keep = DB.todos.filter(t => {
+      if (!t.done) return true;
+      const dk = todoDoneDay(t);
+      if (!force && dk >= today) return true;      // 今天的先留着
+      DB.doneDays[dk] = (DB.doneDays[dk] || 0) + 1;
+      gone.push(t);
+      return false;
+    });
+    if (!gone.length) return 0;
+    DB.todos = keep;
+    const cut = ymd(new Date(Date.now() - 90 * 86400000));
+    Object.keys(DB.doneDays).forEach(k => { if (k < cut) delete DB.doneDays[k]; });
+    saveDB();
+    renderTodo();
+    renderCalendar();
+    renderSelectedDay();
+    renderWeekly();
+    return gone.length;
+  }
   function clearDone() {
     const n = DB.todos.filter(t => t.done).length;
     if (!n) { showBubble('没有已完成的事'); return; }
     snapshot();
-    DB.todos = DB.todos.filter(t => !t.done);
-    saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
-    showBubble('清掉了 ' + n + ' 件已完成');
+    const moved = archiveDone(true);
+    showBubble('清掉了 ' + (moved || n) + ' 件已完成');
   }
   function gotoAdd() {
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.dataset.tab === 'todo'));
@@ -2714,7 +2765,7 @@
     if (wasWork) {
       const rec = recordFocus(mins, fxBind);
       const bound = fxBind && fxBind.text ? fxBind.text : '';
-      if (fxBind && fxBind.id) {
+      if (fxBind && fxBind.id && fxBind.kind !== 'ck') {
         const td = (DB.todos || []).filter(t => t.id === fxBind.id)[0];
         if (td && !td.done) {
           td.done = true;
@@ -3197,7 +3248,10 @@
     return getTasks().reduce((a, t) => a + ((t.days && t.days[ds]) ? 1 : 0), 0);
   }
   function todoDoneOn(ds) {
-    return (DB.todos || []).filter(t => t.done && (t.date === ds || (t.at && t.at.slice(0, 10) === ds))).length;
+    // v141 回归修复：按「实际完成日」算，不看待办当初写在哪天。
+    // 上周建、这周勾掉的一条，归档前后都应该算进这周。
+    const live = (DB.todos || []).filter(t => t.done && todoDoneDay(t) === ds).length;
+    return live + ((DB.doneDays || {})[ds] || 0);
   }
   function ckRateOn(mon) {
     const tasks = getTasks();
@@ -4847,21 +4901,12 @@
   }
 
   function stRefresh() {
-    const bar = $('chatStatus');
-    if (!bar) return;
-    if (!document.body.classList.contains('chatonly')) { bar.hidden = true; return; }
-    bar.hidden = false;
+    // v141：独立聊天窗把状态栏收进设置，顶栏只留一句状态；桌宠那页照旧
     const m = moodObj();
-    const dot = $('stDot');
-    if (dot) {
-      dot.className = 'stdot' + (m.joy >= 25 ? ' warm'
-        : (m.joy <= -20 ? ' low' : (m.arousal <= -40 ? ' cool' : '')));
+    const cs = $('chState');
+    if (cs && document.body.classList.contains('chatonly')) {
+      cs.textContent = (chatReady() ? '在线' : '还没接上模型') + ' · ' + moodLabel(m);
     }
-    const t = $('stMoodText');
-    if (t) t.textContent = moodLabel(m) + ' · ' + relStage();
-    const mini = $('stMini');
-    if (mini) mini.textContent = '开心 ' + Math.round(m.joy) + ' / 活跃 ' + Math.round(m.arousal)
-      + ' / 亲近 ' + Math.round(m.intimacy) + ' / 信任 ' + Math.round(m.trust);
     const c = ctxCfg(), th = $('stThink'), cp = $('stComp');
     if (th) th.classList.toggle('on', !!c.think);
     if (cp) cp.classList.toggle('on', !!c.comp);
@@ -4940,27 +4985,47 @@
     return null;
   }
 
+  function chatAtBottom(log) {
+    if (!log) return true;
+    return log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+  }
+  function chatNewMsgShow(on) {
+    const b = $('chatNewMsg');
+    if (b) b.hidden = !on;
+  }
   function chatRender() {
     const log = $('chatLog');
     chipsRefresh();
     stRefresh();
     if (!log) return;
     const arr = getChat();
+    const nearBottom = chatAtBottom(log);
+    const keepTop = log.scrollTop;
+    const chips = $('chatChips');
     if (!arr.length) {
-      log.innerHTML = '<div class="msg sys">和它说说话吧，它会记住聊过什么</div>';
+      if (chips) chips.classList.add('empty');
+      log.innerHTML = '<div class="chat-empty">'
+        + '<span class="ce-av" aria-hidden="true">🐋</span>'
+        + '<b>今天想从哪儿开始？</b>'
+        + '<p>问课表、记一件事，或者只是说说话。说过的事她会记住。</p></div>';
+      chatNewMsgShow(false);
       return;
     }
+    if (chips) chips.classList.remove('empty');
     const thinkHTML = m => {
       if (!m || !m.think) return '';
       const secs = Number(m.secs) || 0;
       return '<div class="think"><b>想过' + (secs ? ' ' + secs + ' 秒' : '') + ' ▸</b>'
         + '<div class="thx">' + esc(String(m.think).slice(0, 2000)) + '</div></div>';
     };
+    let prevRole = '';
     log.innerHTML = arr.map(m => {
-      if (m.role === 'user') return '<div class="msg me">' + esc(m.text) + '</div>';
-      if (m.role === 'err') return '<div class="msg err">' + esc(m.text) + '</div>';
-      if (m.role === 'act') return '<div class="msg act">' + esc(m.text) + '</div>';
-      if (m.role === 'in') return '<div class="msg in">' + esc(m.text) + '</div>';
+      const cont = prevRole === m.role ? ' cont' : '';
+      prevRole = m.role;
+      if (m.role === 'user') return '<div class="msg me' + cont + '">' + esc(m.text) + '</div>';
+      if (m.role === 'err') return '<div class="msg err' + cont + '">' + esc(m.text) + '</div>';
+      if (m.role === 'act') return '<div class="msg act' + cont + '">' + esc(m.text) + '</div>';
+      if (m.role === 'in') return '<div class="msg in' + cont + '">' + esc(m.text) + '</div>';
       if (m.role === 'approve') {
         let a = {};
         try { a = JSON.parse(m.text); } catch (e) { a = {}; }
@@ -4970,12 +5035,18 @@
         const body = a.done ? ''
           : '<div class="ap-b"><button class="ap-yes" data-ap="' + esc(a.token || '') + '">允许</button>'
             + '<button class="ap-no" data-ap="' + esc(a.token || '') + '">不了</button></div>';
-        return '<div class="msg approve' + (a.done === 'yes' ? ' ok' : a.done === 'no' ? ' no' : '') + '">'
+        return '<div class="msg approve' + (a.done === 'yes' ? ' ok' : a.done === 'no' ? ' no' : '') + cont + '">'
           + head + body + '</div>';
       }
-      return '<div class="msg pet">' + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
+      return '<div class="msg pet' + cont + '">' + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
     }).join('');
-    log.scrollTop = log.scrollHeight;
+    if (nearBottom) {
+      log.scrollTop = log.scrollHeight;
+      chatNewMsgShow(false);
+    } else {
+      log.scrollTop = keepTop;
+      chatNewMsgShow(true);
+    }
   }
 
   /* 把本地状态一并塞进系统提示，模型才能说出「你还有 3 条待办」这种话 */
@@ -6423,18 +6494,28 @@
     }
     return '';
   }
+  function todayCks() {
+    const ds = todayKey();
+    return getTasks().map(t => ({ t: t, done: taskDone(t, ds) }))
+      .sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0));
+  }
   function renderToday() {
     const list = todayTodos();
+    const cks = todayCks();
+    const ckOpen = cks.filter(x => !x.done).length;
     const nx = nextClassToday(), due = nextDueInfo();
     const nEl = $('todayBtnN'), sum = $('tpSummary'), todosEl = $('tpTodos');
     if (nEl) {
-      nEl.hidden = !list.length;
-      nEl.textContent = list.length;
+      const n = list.length + ckOpen;
+      nEl.hidden = !n;
+      nEl.textContent = n;
     }
     if (sum) {
       const bits = [];
       if (nx && nx.today) bits.push('下节课 ' + nx.meta.replace('今天 ', ''));
-      bits.push(list.length ? list.length + ' 件要做' : '没有待办');
+      if (list.length) bits.push(list.length + ' 件要做');
+      if (ckOpen) bits.push(ckOpen + ' 个打卡');
+      if (!list.length && !ckOpen) bits.push('没有待办');
       sum.textContent = bits.join(' · ');
     }
     const nxt = $('tpNext'), nxtM = $('tpNextMeta'), row = nxt && nxt.closest('.tp-row');
@@ -6459,6 +6540,45 @@
           + '<span class="tp-go">开始 ›</span></div>';
       }).join('') : '<div class="tp-none">今天没有待办，点「✎」加一条</div>';
     }
+    const ckN = $('tpCkN'), cksEl = $('tpCks');
+    if (ckN) ckN.textContent = cks.length ? ' ' + (cks.length - ckOpen) + '/' + cks.length : '';
+    if (cksEl) {
+      cksEl.innerHTML = cks.length ? cks.map(x => {
+        const t = x.t;
+        return '<div class="tp-todo' + (x.done ? ' done' : '') + '" data-tck="' + t.id + '"'
+          + ' title="' + (x.done ? '再来一轮专注' : '打卡并开始专注') + '">'
+          + '<b>' + esc(t.name) + '</b>'
+          + '<span class="tk">' + (x.done ? '✓ 已打卡' : '连续 ' + taskStreak(t) + ' 天') + '</span>'
+          + '<span class="tp-go">' + (x.done ? '再来一轮 ›' : '打卡 ›') + '</span></div>';
+      }).join('') : '<div class="tp-none">还没有打卡任务，下面加一个</div>';
+    }
+  }
+  function ckStartFocus(id) {
+    const ck = getTasks().find(x => x.id === id);
+    if (!ck) return false;
+    if (fx.running) { showBubble('这一轮还在走，等它结束再换任务', 2400); return false; }
+    const wasDone = taskDone(ck, todayKey());
+    if (!wasDone) toggleCheckin(todayKey(), id);      // 先打卡，再进专注
+    fxBind = { id: ck.id, text: ck.name, kind: 'ck' };
+    todayOpen(false);
+    miniMode(false);
+    fxSetMode('work', fxCfg.work);
+    fxStartStop();
+    showBubble((wasDone ? '再来一轮专注：' : '打卡成功，开始专注：') + ck.name
+      + '（' + fxCfg.work + ' 分钟）', 3400);
+    renderToday();
+    return true;
+  }
+  function addTodayCk() {
+    const inp = $('tpCkInput');
+    const name = String((inp && inp.value) || '').trim().slice(0, 12);
+    if (!name) return false;
+    snapshot();
+    getTasks().push({ id: uid(), name: name, since: todayKey(), days: {} });
+    if (inp) inp.value = '';
+    saveDB(); renderCheckin(); renderCalendar(); renderToday();
+    showBubble('加了打卡「' + name + '」，点它就能打卡并开始专注', 3000);
+    return true;
   }
   function todayOpen(open) {
     const pop = $('todayPop');
@@ -6521,9 +6641,18 @@
     const close = $('tpClose');
     if (close) close.addEventListener('click', () => todayOpen(false));
     if (pop) pop.addEventListener('click', e => {
+      const ck = e.target.closest('[data-tck]');
+      if (ck) { ckStartFocus(ck.dataset.tck); return; }
       const row = e.target.closest('[data-ttodo]');
       if (row) startFocusTodo(row.dataset.ttodo);
     });
+    const addBtn = $('tpCkAdd'), ckInp = $('tpCkInput');
+    if (addBtn) addBtn.addEventListener('click', addTodayCk);
+    if (ckInp) {
+      ckInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTodayCk(); }
+      });
+    }
     const save = $('miniRecallSave'), inp = $('miniRecallText');
     if (save) save.addEventListener('click', saveMiniRecall);
     if (inp) {
@@ -6538,6 +6667,7 @@
     const nx = nextClassToday(), due = nextDueInfo();
     return {
       todos: todayTodos().map(t => ({ id: t.id, text: t.text, when: todoWhen(t) })),
+      cks: todayCks().map(x => ({ id: x.t.id, name: x.t.name, done: x.done, streak: taskStreak(x.t) })),
       next: nx ? { name: nx.name, meta: nx.meta, today: nx.today } : null,
       due: due ? { name: due.name, diff: due.diff, date: due.date } : null,
       open: !document.getElementById('todayPop').hidden,
@@ -6546,6 +6676,8 @@
   };
   window.__todayOpen = todayOpen;
   window.__startFocusTodo = startFocusTodo;
+  window.__startFocusCk = ckStartFocus;
+  window.__addTodayCk = addTodayCk;
   window.__focusBind = function () { return fxBind ? { ...fxBind } : null; };
   window.__miniRecall = function (txt) {
     const inp = $('miniRecallText');
@@ -6729,7 +6861,9 @@
       catch (e) { return cb(false, '本地动作出错：' + String((e && e.message) || e).slice(0, 60)); }
     }
     const a = api();
-    if (!a || typeof a.agent_bg !== 'function') return cb(false, '这个版本没有后台任务接口');
+    const bg = (typeof window.__schedBg === 'function') ? window.__schedBg
+      : (a && typeof a.agent_bg === 'function' ? a.agent_bg.bind(a) : null);
+    if (!bg) return cb(false, '这个版本没有后台任务接口');
     if (chatBusy) return cb(false, '前台正聊着，等它说完再试');
     const task = String(r.prompt || '').trim() || '看看现在有什么值得提醒的，短短说一句。';
     const sys = personaText()
@@ -6748,7 +6882,7 @@
       else cb(true, '');
     };
     try {
-      const p = a.agent_bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet });
+      const p = bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet });
       if (p && typeof p.then === 'function') {
         p.then(finish, e => finish({ ok: false, err: String((e && e.message) || e) }));
       } else {
@@ -6769,6 +6903,9 @@
       const now = Date.now();
       schedList().forEach(r => {
         if (!r.enabled) return;
+        // v141 回归修复：后端慢响应时，下一次 20 秒扫描可能赶在上一轮回调之前到。
+        // 用一个 in-flight 时间戳锁住这次执行，等回调落地再放；5 分钟后视为僵死可重来。
+        if (r.inFlightAt && now - r.inFlightAt < 300000) return;
         if (r.retryAt && r.retryAt > now) return;
         // v140：重试沿用原来那把钥匙，不另起新钥匙。
         // 以前失败时删掉 lastKey，下一分钟 schedDue 又给出新钥匙，同一个任务
@@ -6783,7 +6920,10 @@
           if (!key || r.lastKey === key) return;
           r.lastKey = key;
         }
+        r.inFlightAt = Date.now();      // 先落锁，再发请求
+        saveDB();
         schedFire(r, (ok, err) => {
+          delete r.inFlightAt;
           if (ok) {
             r.count = (r.count || 0) + 1;
             r.lastAt = Date.now();
@@ -7386,13 +7526,15 @@
     streamText = '';
     const log = $('chatLog');
     if (!log) return;
+    const near = chatAtBottom(log);
     const t = log.querySelector('.typing');
     if (t) t.remove();
     streamEl = document.createElement('div');
     streamEl.className = 'msg pet streaming';
     streamEl.innerHTML = '<span class="stx"></span>';
     log.appendChild(streamEl);
-    log.scrollTop = log.scrollHeight;
+    if (near) log.scrollTop = log.scrollHeight;
+    else chatNewMsgShow(true);
   }
 
   function streamClear() {
@@ -7403,12 +7545,16 @@
 
   window.__chatChunk = function (t) {
     if (!streamEl) return;
+    const log = $('chatLog');
+    const near = chatAtBottom(log);
     streamText += String(t || '');
     const tx = streamEl.querySelector('.stx');
     // 开头那个【情绪】标签先藏起来，等结束时统一处理
     if (tx) tx.textContent = stripEmoteTag(streamText);
-    const log = $('chatLog');
-    if (log) log.scrollTop = log.scrollHeight;
+    if (log) {
+      if (near) log.scrollTop = log.scrollHeight;
+      else chatNewMsgShow(true);
+    }
   };
 
   window.__chatDone = function (full, think, secs) {
@@ -7433,6 +7579,27 @@
     chatRender();
     c.done();
   };
+
+  /* 停止：原生那边可能还在读流，但这一句不再往界面里写；
+     把 streamCtx 摘掉，随后到达的 __chatDone/__chatErr 会因为拿不到上下文直接返回。 */
+  function chatAbort() {
+    if (!chatBusy) return false;
+    const c = streamCtx;
+    streamCtx = null;
+    streamClear();
+    if (c && typeof c.done === 'function') c.done();
+    else {
+      chatBusy = false;
+      const b = $('chatSend'); if (b) b.disabled = false;
+      const s = $('chatStop'); if (s) s.hidden = true;
+    }
+    const l = $('chatLog');
+    const t = l && l.querySelector('.typing');
+    if (t) t.remove();
+    pushMsg('act', '这一句先停在这儿，没说完的下次接着说');
+    chatRender();
+    return true;
+  }
 
   /* 返回 true = 已经受理（调用方可以清空输入框）；false = 没受理，别清 */
   function chatSend(text, mini) {
@@ -7459,6 +7626,8 @@
     chatRender();
     const btn = $('chatSend');
     if (btn) btn.disabled = true;
+    const sb = $('chatStop');
+    if (sb) sb.hidden = false;
     const log = $('chatLog');
     const tip = document.createElement('div');
     tip.className = 'msg pet typing';
@@ -7485,6 +7654,8 @@
       chatBusy = false;
       if (inMini) miniBusy(false);
       if (btn) btn.disabled = false;
+      const sb2 = $('chatStop');
+      if (sb2) sb2.hidden = true;
       const t = log && log.querySelector('.typing');
       if (t) t.remove();
     };
@@ -7599,6 +7770,8 @@
     document.body.style.setProperty('--cz', String(z));
     const lab = $('chatZoomVal');
     if (lab) lab.textContent = Math.round(z * 100) + '%';
+    const lab2 = $('chatZoomVal2');
+    if (lab2) lab2.textContent = Math.round(z * 100) + '%';
     try { localStorage.setItem('whalepet.chatzoom', String(z)); } catch (e) { /* ignore */ }
     return z;
   }
@@ -7614,6 +7787,9 @@
     const zIn = $('chatZoomIn'), zOut = $('chatZoomOut');
     if (zIn) zIn.addEventListener('click', () => applyChatZoom(chatZoom + 0.1));
     if (zOut) zOut.addEventListener('click', () => applyChatZoom(chatZoom - 0.1));
+    const zIn2 = $('chatZoomIn2'), zOut2 = $('chatZoomOut2');
+    if (zIn2) zIn2.addEventListener('click', () => applyChatZoom(chatZoom + 0.1));
+    if (zOut2) zOut2.addEventListener('click', () => applyChatZoom(chatZoom - 0.1));
     const back = $('chatBackPet');
     if (back) back.addEventListener('click', () => {
       const a = api();
@@ -7634,11 +7810,35 @@
     });
     const fire = () => {
       const v = inp ? inp.value : '';
-      if (chatSend(v) && inp) inp.value = '';    // 没受理就留着字
+      if (chatSend(v) && inp) {
+        inp.value = '';                       // 没受理就留着字
+        inp.style.height = 'auto';
+        const lg = $('chatLog');
+        if (lg) lg.scrollTop = lg.scrollHeight;
+        chatNewMsgShow(false);
+      }
     };
     if (send) send.addEventListener('click', fire);
-    if (inp) inp.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fire(); }
+    if (inp) {
+      const grow = () => {
+        inp.style.height = 'auto';
+        inp.style.height = Math.min(inp.scrollHeight, 132) + 'px';
+      };
+      inp.addEventListener('input', grow);
+      inp.addEventListener('keydown', e => {
+        // 中文输入法选字时 keyCode 会是 229，这时回车是确认候选，不能当发送
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault(); fire();
+        }
+      });
+    }
+    const stop = $('chatStop');
+    if (stop) stop.addEventListener('click', () => chatAbort());
+    const nm = $('chatNewMsg');
+    if (nm) nm.addEventListener('click', () => {
+      const lg = $('chatLog');
+      if (lg) lg.scrollTop = lg.scrollHeight;
+      chatNewMsgShow(false);
     });
     document.querySelectorAll('#chatChips [data-say]').forEach(b => {
       b.addEventListener('click', () => chatSend(b.dataset.say));
@@ -7681,9 +7881,23 @@
     }
     if (cfgBtn && panel) cfgBtn.addEventListener('click', () => {
       panel.hidden = !panel.hidden;
-      if (!panel.hidden) { fillCfg(); renderMemo(); fillPerso(); }
+      if (!panel.hidden) { fillCfg(); renderMemo(); fillPerso(); setCfgGroup('look'); }
       setTimeout(refreshHitRects, 40);
     });
+    function setCfgGroup(g) {
+      if (!panel) return;
+      panel.querySelectorAll('.cfg-nav [data-cg]').forEach(b => b.classList.toggle('on', b.dataset.cg === g));
+      panel.querySelectorAll('.cfg-g').forEach(s => s.classList.toggle('on', s.dataset.g === g));
+      const body = panel.querySelector('.cfg-body');
+      if (body) body.scrollTop = 0;
+    }
+    if (panel) {
+      const nav = panel.querySelector('.cfg-nav');
+      if (nav) nav.addEventListener('click', e => {
+        const b = e.target.closest('[data-cg]');
+        if (b) setCfgGroup(b.dataset.cg);
+      });
+    }
     if ($('cfgClose') && panel) $('cfgClose').addEventListener('click', () => {
       panel.hidden = true;
       setTimeout(refreshHitRects, 40);
@@ -7860,6 +8074,7 @@
         if (t) {
           snapshot();
           t.done = !t.done;
+          if (t.done) t.doneAt = Date.now(); else delete t.doneAt;
           saveDB(); renderCalendar(); renderTodo();
           if (t.done) {
             petReact('done');
@@ -7922,6 +8137,9 @@
       showBubble('记下了');
       setExp('开心兴奋', 1600);
     });
+
+    const tdc = $('tdClearDone');
+    if (tdc) tdc.addEventListener('click', () => clearDone());
 
     $('todoList').addEventListener('click', e => {
       const ck = e.target.closest('[data-ck]');
