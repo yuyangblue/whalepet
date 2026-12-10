@@ -3589,28 +3589,78 @@
     showBubble(ok ? '周报导出好了，放 Obsidian 里吧' : '导出没成功', 2600);
     return ok;
   }
-  function backupText() {
+  /* v146：备份升到 v2——带上聊天原文的清单（条数、首尾时间、样本 id），
+     恢复前先把「将导入什么」摊开给人看，导完再核对条数。 */
+  function backupStats(o) {
+    const rows = (o && o.chat && Array.isArray(o.chat.rows)) ? o.chat.rows : [];
+    const ats = rows.map(m => String(m.at || '')).filter(Boolean).sort();
+    return {
+      version: Number((o && o.v) || 1),
+      at: String((o && o.at) || '').replace('T', ' ').slice(0, 16),
+      courses: (o.courses || []).length, todos: (o.todos || []).length,
+      focus: (o.focus || []).length, dues: (o.dues || []).length,
+      ck: (o.ckTasks || []).length,
+      chat: rows.length || Number((o.chat && o.chat.n) || o.chatN || 0) || 0,
+      from: ats.length ? ats[0].slice(0, 10) : '', to: ats.length ? ats[ats.length - 1].slice(0, 10) : ''
+    };
+  }
+  function backupPreview(o) {
+    const s = backupStats(o);
+    if (!s.at && !s.chat && !s.courses && !s.todos && !s.focus) return '';
+    const parts = ['备份于 ' + (s.at || '未知时间')];
+    if (s.courses) parts.push('课表 ' + s.courses + ' 门');
+    if (s.todos) parts.push('待办 ' + s.todos + ' 条');
+    if (s.focus) parts.push('专注 ' + s.focus + ' 轮');
+    if (s.dues) parts.push('倒数日 ' + s.dues + ' 条');
+    if (s.ck) parts.push('打卡任务 ' + s.ck + ' 个');
+    if (s.chat) parts.push('聊天 ' + s.chat + ' 条' + (s.from ? '（' + s.from + ' ~ ' + s.to + '）' : ''));
+    if (!s.chat && s.version < 2) parts.push('不含聊天记录（旧版备份）');
+    return parts.join(' · ');
+  }
+  function backupText(chatRows) {
+    /* 不传就用本地镜像（老钩子是同步的）；按钮走全库，传进来的是 500 条一页读出来的全量 */
+    const rows = Array.isArray(chatRows) ? chatRows : chatAll();
+    const ats = rows.map(m => String(m.at || '')).filter(Boolean).sort();
     const o = {
-      v: 1, at: new Date().toISOString(), app: '鲸鱼娘',
+      v: 2, at: new Date().toISOString(), app: '鲸鱼娘',
       week1: DB.week1 || '', courses: DB.courses || [], todos: DB.todos || [],
       dues: DB.dues || [], focus: DB.focus || [], ckTasks: DB.ckTasks || [],
       doneDays: DB.doneDays || {}, rest: DB.rest || {},
+      chat: {
+        n: rows.length, oldest: ats[0] || '', newest: ats[ats.length - 1] || '',
+        ids: rows.length ? rows.slice(0, 3).map(m => m.id || '').filter(Boolean) : [],
+        rows: rows.map(m => ({ id: m.id, role: m.role, text: m.text, at: m.at || '', think: m.think, secs: m.secs }))
+      },
+      counts: {
+        courses: (DB.courses || []).length, todos: (DB.todos || []).length,
+        focus: (DB.focus || []).length, dues: (DB.dues || []).length,
+        ckTasks: (DB.ckTasks || []).length, chat: rows.length
+      }
     };
     return JSON.stringify(o, null, 2);
   }
   function backupData() {
     const d = new Date(), stamp = ymd(d);
-    const ok = saveTextFile('鲸鱼娘-数据备份-' + stamp + '.json', backupText(), 'application/json');
-    const msg = $('wkMsg');
-    if (msg) msg.textContent = ok ? '备份好了：课程 ' + (DB.courses || []).length + ' 门 · 待办 '
-      + (DB.todos || []).length + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮' : '备份没成功';
-    showBubble(ok ? '数据备份好了' : '备份没成功', 2400);
-    return ok;
+    const done = rows => {
+      const txt = backupText(rows);
+      const ok = saveTextFile('鲸鱼娘-数据备份-' + stamp + '.json', txt, 'application/json');
+      const n = rows ? rows.length : chatAll().length;
+      const s = '备份好了：课程 ' + (DB.courses || []).length + ' 门 · 待办 '
+        + (DB.todos || []).length + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮 · 聊天 ' + n + ' 条';
+      const msg = $('wkMsg');
+      if (msg) msg.textContent = ok ? s : '备份没成功';
+      showBubble(ok ? '数据备份好了（含 ' + n + ' 条聊天）' : '备份没成功', 2400);
+      return ok;
+    };
+    if (!chatStoreOn) return done(null);
+    chatStoreAll().then(rows => done(rows || null));
+    return true;
   }
   function applyBackup(o) {
     if (!o || typeof o !== 'object') return { ok: false, err: '不是备份文件' };
     const has = ['courses', 'todos', 'focus', 'dues', 'ckTasks'].some(k => Array.isArray(o[k]));
-    if (!has) return { ok: false, err: '文件里没有课表/待办/专注记录' };
+    const rows = (o.chat && Array.isArray(o.chat.rows)) ? o.chat.rows : [];
+    if (!has && !rows.length) return { ok: false, err: '文件里没有课表/待办/专注记录' };
     snapshot();
     if (typeof o.week1 === 'string') DB.week1 = o.week1;
     if (Array.isArray(o.courses)) DB.courses = o.courses;
@@ -3622,12 +3672,23 @@
     if (o.rest && typeof o.rest === 'object') DB.rest = o.rest;
     saveDB();
     renderTodo(); renderDue(); renderCheckin(); renderCalendar(); renderWeekly(); renderToday();
-    const msg = $('wkMsg');
+    /* 聊天只并入、不删除：同 id 会被库挡掉，所以重复恢复同一份不会翻倍 */
+    if (rows.length) chatStorePush(rows);
+    /* 核对：数量对不上就说出来，别默默当成功 */
+    const bad = [];
+    if (Array.isArray(o.courses) && (DB.courses || []).length !== o.courses.length) bad.push('课表');
+    if (Array.isArray(o.todos) && (DB.todos || []).length !== o.todos.length) bad.push('待办');
+    if (Array.isArray(o.focus) && (DB.focus || []).length !== o.focus.length) bad.push('专注');
+    if (Array.isArray(o.dues) && (DB.dues || []).length !== o.dues.length) bad.push('倒数日');
     const s = '已恢复：课程 ' + (DB.courses || []).length + ' 门 · 待办 ' + (DB.todos || []).length
-      + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮';
+      + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮'
+      + (rows.length ? ' · 聊天并入 ' + rows.length + ' 条' : '')
+      + (bad.length ? '（核对不上：' + bad.join('/') + '）' : '');
+    const msg = $('wkMsg');
     if (msg) msg.textContent = s;
-    showBubble('恢复好了，课表待办都回来了', 2600);
-    return { ok: true, msg: s };
+    showBubble(bad.length ? '恢复完成，但 ' + bad.join('/') + ' 数量对不上' : '恢复好了，课表待办都回来了', 2600);
+    if (rows.length) renderChatHist();
+    return { ok: true, msg: s, chatRows: rows.length, mismatch: bad };
   }
   let restorePending = null;
   function bindWeekly() {
@@ -3663,10 +3724,12 @@
           try {
             const o = JSON.parse(String(reader.result || ''));
             const has = ['courses', 'todos', 'focus', 'dues', 'ckTasks'].some(k => Array.isArray(o[k]));
-            if (!has) { if (msg) msg.textContent = '这个文件里没有课表/待办/专注记录'; return; }
+            const rows = (o.chat && Array.isArray(o.chat.rows)) ? o.chat.rows : [];
+            if (!has && !rows.length) { if (msg) msg.textContent = '这个文件里没有课表/待办/专注记录'; return; }
             restorePending = o;
             res.textContent = '确认恢复（会覆盖）';
-            if (msg) msg.textContent = '读到了备份。再点一次「确认恢复」才会写入；当前数据会先存一份撤销点。';
+            if (msg) msg.textContent = backupPreview(o)
+              + '。再点一次「确认恢复」才会写入：课表/待办/专注会覆盖，聊天只并入不删除，当前数据先存一份撤销点。';
           } catch (e) { if (msg) msg.textContent = '读不懂这个 JSON：' + String(e.message || e).slice(0, 60); }
         };
         reader.readAsText(f, 'utf-8');
@@ -3679,6 +3742,8 @@
   };
   window.__weekMd = function (off) { return weekMarkdown(typeof off === 'number' ? off : wkOffset); };
   window.__backupText = backupText;
+  window.__backupPreview = backupPreview;      // v146：恢复前先摊开要导入什么
+  window.__backupStats = backupStats;
   window.__restoreBackup = function (json) {
     let o = json;
     if (typeof json === 'string') { try { o = JSON.parse(json); } catch (e) { return { ok: false, err: 'JSON 坏了' }; } }
