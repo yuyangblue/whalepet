@@ -741,9 +741,16 @@
     saveDB();
     return true;
   }
+  /* v150：改了提醒时间要允许它再响一次，把这一条从台账上擦掉 */
+  function saidForget(k) {
+    const s = saidStore();
+    if (s.keys[k]) { delete s.keys[k]; saveDB(); return true; }
+    return false;
+  }
   /* 第一次说返回 true 并记账，之后一律 false */
   function sayOnce(k) { return saidHas(k) ? false : saidMark(k); }
   window.__saidState = function () { return { day: saidStore().day, keys: Object.keys(saidStore().keys) }; };
+  window.__saidMark = function (k) { return saidMark(String(k || '')); };
   window.__saidReset = function () { DB.said = { day: todayKey(), keys: {} }; saveDB(); return 1; };
 
   const notified = new Set();
@@ -6676,10 +6683,13 @@
      全在页面的 DB 里，只要一份真相，不做来回同步。 */
   const TOOL_LABEL = {
     todo_add: '记待办', todo_list: '看待办', todo_done: '划掉待办',
-    todo_delete: '删待办', due_add: '加倒数日', day_brief: '理今天的安排',
-    checkin_list: '看打卡', checkin_mark: '打卡', focus_start: '开专注',
+    todo_delete: '删待办', todo_update: '改待办', due_add: '加倒数日', day_brief: '理今天的安排',
+    due_update: '改倒数日', due_delete: '删倒数日',
+    course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
+    checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
     schedule_add: '定了个定时任务', schedule_list: '看定时任务', schedule_delete: '撤掉定时任务',
+    schedule_update: '改了定时任务',
     memory_add: '记进记事本', memory_list: '翻了翻记事本',
     goal_add: '记下一个目标', goal_list: '看目标', goal_update: '更新目标',
     web_search: '上网查', file_read: '读文件', dir_list: '看目录',
@@ -6728,10 +6738,20 @@
       if (!text) return { ok: false, summary: '要记什么？内容空着' };
       snapshot();
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) ? a.date : '';
-      DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, done: false });
+      const item = { id: uid(), text: text.slice(0, 120), date: date, done: false };
+      // v150：能带提醒时刻了，不用非得再转成一条定时规则
+      const hm = String(a.at || '').trim();
+      if (/^\d{1,2}:\d{2}$/.test(hm)) {
+        const p = hm.split(':');
+        item.at = (date || todayKey()) + 'T' + pad(+p[0]) + ':' + p[1];
+        if (!item.date) item.date = item.at.slice(0, 10);
+      }
+      DB.todos.push(item);
       saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
-      return { ok: true, summary: '记下了「' + text.slice(0, 24) + '」' + (date ? '（' + date.slice(5) + '）' : ''),
-               data: { date: date } };
+      return { ok: true, summary: '记下了「' + text.slice(0, 24) + '」'
+                 + (item.at ? '（' + item.at.slice(5, 10).replace('-', '/') + ' ' + item.at.slice(11) + ' 提醒）'
+                   : (date ? '（' + date.slice(5) + '）' : '')),
+               data: { date: item.date || '', at: item.at || '' } };
     },
     todo_list(a) {
       const scope = a.scope || 'undone';
@@ -6765,6 +6785,122 @@
       saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
       return { ok: true, summary: '删掉了「' + r.hit.text.slice(0, 24) + '」' };
     },
+    todo_update(a) {
+      const r = toolFind(DB.todos, a.keyword);
+      if (!r.hit) {
+        return { ok: false, summary: r.many ? '有好几条都对得上，你是哪一条：' + (r.cands || []).join('、')
+          : '没找到这条待办' };
+      }
+      const t = r.hit, changed = [];
+      snapshot();
+      const text = String(a.text || '').trim();
+      if (text && text !== t.text) { t.text = text.slice(0, 120); changed.push('内容'); }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || ''))) { t.date = a.date; changed.push('日期'); }
+      if (a.clear_at) {
+        if (t.at) { delete t.at; changed.push('取消提醒'); }
+      } else {
+        let s = String(a.at || '').trim();
+        if (/^\d{1,2}:\d{2}$/.test(s)) {
+          const p = s.split(':');
+          s = (t.date || todayKey()) + 'T' + pad(+p[0]) + ':' + p[1];
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) {
+          t.at = s;
+          if (!t.date) t.date = s.slice(0, 10);
+          changed.push('提醒 ' + s.slice(11));
+        }
+      }
+      if (typeof a.done === 'boolean' && !!t.done !== a.done) {
+        t.done = a.done; changed.push(a.done ? '标完成' : '撤销完成');
+      }
+      if (!changed.length) return { ok: false, summary: '要改什么？内容、日期、提醒时间都没给' };
+      // 改了时刻就把「今天已经提醒过」擦掉，不然新时间不会再响
+      notified.delete(t.id);
+      saidForget('todo:' + t.id);
+      saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
+      return { ok: true, summary: '「' + t.text.slice(0, 20) + '」改了' + changed.join('、'),
+               data: { text: t.text, date: t.date || '', at: t.at || '', done: !!t.done } };
+    },
+    due_update(a) {
+      const r = toolFind(DB.dues || [], a.keyword, 'name');
+      if (!r.hit) {
+        return { ok: false, summary: r.many ? '有好几个都对得上：' + (r.cands || []).join('、') : '没这个倒数日' };
+      }
+      const d = r.hit, changed = [];
+      const name = String(a.name || '').trim();
+      if (name && name !== d.name) { d.name = name.slice(0, 40); changed.push('名字'); }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || ''))) { d.date = a.date; changed.push('日期'); }
+      if (!changed.length) return { ok: false, summary: '要改名字还是改日期？' };
+      saveDB(); renderDue(); renderCalendar();
+      return { ok: true, summary: '「' + d.name + '」改了' + changed.join('、') + '（' + d.date.slice(5) + '）' };
+    },
+    due_delete(a) {
+      const r = toolFind(DB.dues || [], a.keyword, 'name');
+      if (!r.hit) {
+        return { ok: false, summary: r.many ? '有好几个都对得上：' + (r.cands || []).join('、') : '没这个倒数日' };
+      }
+      DB.dues = (DB.dues || []).filter(d => d.id !== r.hit.id);
+      saveDB(); renderDue(); renderCalendar();
+      return { ok: true, summary: '删掉了倒数日「' + r.hit.name + '」' };
+    },
+    course_add(a) {
+      const name = String(a.name || '').trim();
+      if (!name) return { ok: false, summary: '这门课/这件事叫什么？' };
+      const day = Math.round(Number(a.day) || 0);
+      if (!(day >= 1 && day <= 7)) return { ok: false, summary: '周几？1=周一 … 7=周日' };
+      const start = String(a.start || '').trim();
+      if (!/^\d{1,2}:\d{2}$/.test(start)) return { ok: false, summary: '几点开始？给个 HH:MM' };
+      const pad2 = s => { const p = s.split(':'); return pad(+p[0]) + ':' + p[1]; };
+      const end = /^\d{1,2}:\d{2}$/.test(String(a.end || '')) ? pad2(String(a.end).trim()) : '';
+      const weeks = (Array.isArray(a.weeks) ? a.weeks : []).map(Number).filter(n => n >= 1 && n <= 30);
+      snapshot();
+      const c = { id: uid(), name: name.slice(0, 40), day: day, start: pad2(start), end: end,
+                  place: String(a.place || '').slice(0, 40), weeks: weeks, from: 'agent' };
+      getCourses().push(c);
+      saveDB(); renderCourse(); renderCalendar(); renderSelectedDay();
+      const wd = ['', '一', '二', '三', '四', '五', '六', '日'][day];
+      return { ok: true,
+               summary: '课表加了「' + c.name + '」周' + wd + ' ' + c.start
+                 + (c.end ? '–' + c.end : '') + (c.place ? ' · ' + c.place : ''),
+               data: { id: c.id } };
+    },
+    course_update(a) {
+      const r = toolFind(getCourses(), a.keyword, 'name');
+      if (!r.hit) {
+        return { ok: false, summary: r.many ? '有好几门都对得上：' + (r.cands || []).join('、') : '课表里没这门' };
+      }
+      const c = r.hit, changed = [];
+      const pad2 = s => { const p = s.split(':'); return pad(+p[0]) + ':' + p[1]; };
+      const name = String(a.name || '').trim();
+      if (name && name !== c.name) { c.name = name.slice(0, 40); changed.push('名字'); }
+      const day = Math.round(Number(a.day) || 0);
+      if (day >= 1 && day <= 7 && day !== c.day) { c.day = day; changed.push('周几'); }
+      if (/^\d{1,2}:\d{2}$/.test(String(a.start || '').trim())) {
+        c.start = pad2(String(a.start).trim()); delete c.tba; changed.push('开始');
+      }
+      if (/^\d{1,2}:\d{2}$/.test(String(a.end || '').trim())) {
+        c.end = pad2(String(a.end).trim()); changed.push('结束');
+      }
+      if (typeof a.place === 'string' && a.place !== c.place) { c.place = a.place.slice(0, 40); changed.push('地点'); }
+      if (Array.isArray(a.weeks)) {
+        c.weeks = a.weeks.map(Number).filter(n => n >= 1 && n <= 30); changed.push('周次');
+      }
+      if (!changed.length) return { ok: false, summary: '要改哪一项？' };
+      saveDB(); renderCourse(); renderCalendar(); renderSelectedDay();
+      return { ok: true, summary: '「' + c.name + '」改了' + changed.join('、') };
+    },
+    course_delete(a) {
+      const r = toolFind(getCourses(), a.keyword, 'name');
+      if (!r.hit) {
+        return { ok: false, summary: r.many ? '有好几门都对得上：' + (r.cands || []).join('、') : '课表里没这门' };
+      }
+      const name = r.hit.name;
+      snapshot();
+      DB.courses = getCourses().filter(c => c.id !== r.hit.id);
+      saveDB(); renderCourse(); renderCalendar(); renderSelectedDay();
+      return { ok: true, summary: '把「' + name + '」从课表删了' };
+    },
+
     due_add(a) {
       const name = String(a.name || '').trim();
       const date = String(a.date || '').trim();
@@ -6801,8 +6937,23 @@
       if (!r.hit) {
         return { ok: false, summary: r.many ? '有好几个打卡任务像：' + (r.cands || []).join('、') : '没这个打卡任务' };
       }
-      toggleCheckin(todayKey(), r.hit.id);
+      const tk = todayKey();
+      // v150：以前这里调的是「切换」，重复打卡会把已经打上的卡取消，嘴上还说打上了
+      if (taskDone(r.hit, tk)) {
+        return { ok: true, summary: '「' + r.hit.name + '」今天已经打过了', data: { already: true } };
+      }
+      toggleCheckin(tk, r.hit.id);
       return { ok: true, summary: '「' + r.hit.name + '」今天打上了' };
+    },
+    checkin_add(a) {
+      const name = String(a.name || '').trim();
+      if (!name) return { ok: false, summary: '这个打卡任务叫什么？' };
+      if (getTasks().some(t => t.name === name)) return { ok: false, summary: '已经有「' + name + '」这个打卡了' };
+      snapshot();
+      getTasks().push({ id: uid(), name: name.slice(0, 30), since: todayKey(), days: {} });
+      saveDB(); renderCheckin(); renderCalendar();
+      if (typeof renderToday === 'function') renderToday();
+      return { ok: true, summary: '加了打卡「' + name + '」，今天就能打' };
     },
     focus_start(a) {
       const m = Math.max(1, Math.min(120, Math.round(Number(a.minutes) || 25)));
@@ -6858,6 +7009,39 @@
       DB.sched = schedList().filter(r => r.id !== hits[0].id);
       saveDB();
       return { ok: true, summary: '撤掉了「' + hits[0].title + '」' };
+    },
+    schedule_update(a) {
+      const kw = String(a.keyword || '').trim();
+      if (!kw) return { ok: false, summary: '改哪一条？给个关键词' };
+      const hits = schedList().filter(r => r.title.indexOf(kw) >= 0);
+      if (!hits.length) return { ok: false, summary: '没有叫「' + kw + '」的定时任务' };
+      if (hits.length > 1) {
+        return { ok: false, summary: '有好几条都对得上：' + hits.slice(0, 4).map(r => r.title).join('、') };
+      }
+      const r = hits[0], changed = [];
+      const title = String(a.title || '').trim();
+      if (title && title !== r.title) { r.title = title.slice(0, 30); changed.push('名字'); }
+      if (/^\d{1,2}:\d{2}$/.test(String(a.time || '').trim())) {
+        const p = String(a.time).trim().split(':');
+        r.time = pad(+p[0]) + ':' + p[1]; changed.push('时间 ' + r.time);
+      }
+      if (Array.isArray(a.days)) {
+        r.days = a.days.map(Number).filter(n => n >= 1 && n <= 7); changed.push('星期');
+      }
+      if (Number(a.every) > 0) { r.every = Math.max(15, Math.round(Number(a.every))); changed.push('间隔'); }
+      if (typeof a.prompt === 'string' && a.prompt.trim()) {
+        r.prompt = a.prompt.trim().slice(0, 300); changed.push('要做的事');
+      }
+      if (typeof a.enabled === 'boolean' && !!r.enabled !== a.enabled) {
+        r.enabled = a.enabled; changed.push(a.enabled ? '恢复' : '停用');
+      }
+      if (!changed.length) return { ok: false, summary: '要改什么？时间、星期、内容都没给' };
+      // 时间类改动要重新给机会：否则今天这把钥匙已经用掉，新时间不会再触发
+      delete r.lastKey;
+      delete r.retryPending; delete r.retryKey; delete r.retryTries; delete r.retryAt;
+      delete r.inFlightAt;
+      saveDB(); renderTasks();
+      return { ok: true, summary: '「' + r.title + '」改了' + changed.join('、'), data: { id: r.id, when: schedWhen(r) } };
     },
     memory_add(a) {
       const text = String(a.text || '').trim();

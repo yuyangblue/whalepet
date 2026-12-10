@@ -176,11 +176,11 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v149'
+APP_VERSION = 'v150'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
-AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟」时用。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（走本机自建的 SearXNG）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}]
+AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}, 'at': {'type': 'string', 'description': '要几点响就填 HH:MM（配 date），不需要到点提醒就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟」时用。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（走本机自建的 SearXNG）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}]
 
 # v131：值守用的三个口子——判不判断、要不要吵醒人，交给模型，不写死在代码里
 AGENT_TOOLS += [
@@ -225,6 +225,83 @@ AGENT_TOOLS += [
             'extra': {'type': 'string', 'description': '自定义人设补充，最多 200 字，和默认设定冲突时以这段为准'},
         }}}},
 ]
+
+# v150：能改才叫真的能管——待办改期/改提醒、课表增删改、倒数日与定时规则可改，
+# 打卡补成「加任务 + 幂等打卡」。以前只能增删，改一个字就得删了重建。
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'todo_update',
+        'description': ('改一条已有待办：换内容、改日期、加或改提醒时间、撤销完成。按关键词定位。'
+                        '用户说「改成明天」「挪到九点提醒我」「这条其实是……」时用。'),
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string', 'description': '用来定位待办的关键词'},
+            'text': {'type': 'string', 'description': '新的内容，不改就不填'},
+            'date': {'type': 'string', 'description': '新的归属日期 YYYY-MM-DD'},
+            'at': {'type': 'string', 'description': '提醒时刻：HH:MM（今天或这条的日期）或 YYYY-MM-DDTHH:MM'},
+            'clear_at': {'type': 'boolean', 'description': 'true 表示取消这条的提醒时刻'},
+            'done': {'type': 'boolean', 'description': 'true 标完成，false 撤销完成'},
+        }, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'course_add',
+        'description': ('往课表里加一门课（用户说「周五下午三点组会」「周二加一节实验课」时用，'
+                        '一次性的事也用这个，它会出现在日历和上课前提醒里）。'),
+        'parameters': {'type': 'object', 'properties': {
+            'name': {'type': 'string', 'description': '课/事由，比如「组会」'},
+            'day': {'type': 'integer', 'description': '周几：1=周一 … 7=周日'},
+            'start': {'type': 'string', 'description': '开始 HH:MM'},
+            'end': {'type': 'string', 'description': '结束 HH:MM，可空'},
+            'place': {'type': 'string', 'description': '地点，可空'},
+            'weeks': {'type': 'array', 'items': {'type': 'integer'},
+                      'description': '只在第几周上（1-30），不填表示每周都上'},
+        }, 'required': ['name', 'day', 'start']}}},
+    {'type': 'function', 'function': {
+        'name': 'course_update',
+        'description': '改课表里的一门课（换时间、换教室、改周次、改名）。按名字关键词定位。',
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string'},
+            'name': {'type': 'string'}, 'day': {'type': 'integer'},
+            'start': {'type': 'string'}, 'end': {'type': 'string'}, 'place': {'type': 'string'},
+            'weeks': {'type': 'array', 'items': {'type': 'integer'}},
+        }, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'course_delete',
+        'description': '删掉课表里的一门课。只有用户明确说「这门不上了/删掉」才用。',
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string'}}, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'due_update',
+        'description': '改一个倒数日（改名或改日期）。按名字关键词定位。',
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string'},
+            'name': {'type': 'string'},
+            'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+        }, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'due_delete',
+        'description': '删掉一个倒数日。只有用户明确说要删才用。',
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string'}}, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'schedule_update',
+        'description': ('改一条已有的定时规则：换时间、换星期、改要它做的事、临时停用。'
+                        '用户说「改到十点」「周末别提醒了」时用，不用删了重建。'),
+        'parameters': {'type': 'object', 'properties': {
+            'keyword': {'type': 'string', 'description': '规则名里的关键词'},
+            'title': {'type': 'string'},
+            'time': {'type': 'string', 'description': 'HH:MM'},
+            'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': '1=周一 … 7=周日'},
+            'every': {'type': 'integer', 'description': '间隔分钟，最少 15'},
+            'prompt': {'type': 'string'},
+            'enabled': {'type': 'boolean', 'description': 'false 临时停用，true 恢复'},
+        }, 'required': ['keyword']}}},
+    {'type': 'function', 'function': {
+        'name': 'checkin_add',
+        'description': ('加一个打卡任务（用户说「帮我加个每天背单词打卡」时用），'
+                        '加完今天就能打。'),
+        'parameters': {'type': 'object', 'properties': {
+            'name': {'type': 'string', 'description': '打卡任务名，短一点'}}, 'required': ['name']}}},
+]
+
 UPD_DIR = _app_dir() / 'update'
 UPD_STAGE = UPD_DIR / 'staging'
 
