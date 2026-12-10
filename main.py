@@ -4,6 +4,9 @@
 托盘：pystray
 素材：CC BY-NC-SA 4.0，仅限非商业自用，署名见 AUTHORS.md
 
+v143：修小窗底栏重叠（输入气泡不再压住「今天」，窄窗自动换行）、今天/本周卡片可正常滚轮
+翻页且不再触发角色缩放（缩放在打开面板后才生效）；独立聊天窗写回时合并 chatOld，
+两个窗口交替发言也不再丢归档，清空后旧消息不会被合并复活；
 v142：独立窗模型设置真正落盘（两个窗口同步接口地址/模型），专注结束交给主人选
 「完成 / 再来一轮 / 稍后继续」不再自动勾待办；小窗加「本周」七天视图和「移到明天」；
 聊天原文不再只留 60 条（旧记录留在本地，可搜可导出 Markdown）；周报能翻往期、
@@ -173,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v142'
+APP_VERSION = 'v143'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None

@@ -2393,3 +2393,16 @@ body.collapsed #miniChat.on{flex:0 0 30px;min-width:30px}
 
 /* 底栏只有一条：时间只留数字，日期和「展开」在窄窗里放不下 */
 #miniBar #miniClock span,#miniBar #miniClock i{display:none}
+
+/* v143：窄窗底栏允许换行，输入气泡不再压住「今天」
+   —— 输入态 flex:1 会把「今天/本周」挤出去，这里用 wrap 让它们落到第二行；
+   同时把底栏真实高度写进 --miniBarH，今天/本周卡片跟着上移，不会盖住底栏。 */
+#miniBar{flex-wrap:wrap;justify-content:flex-start;row-gap:4px;column-gap:4px}
+#miniSay{flex:0 0 30px;width:30px;height:30px}
+#miniBar #miniClock{margin-left:auto}
+#todayPop,#weekPop,#miniRecall{bottom:calc(var(--miniBarH, 30px) + 14px)}
+
+/* v143：输入行独占一整排。v142 的 body.collapsed #miniChat.on{flex:0 0 30px} 优先级比
+   .open 那条高，展开后输入框只有 30px 宽，圈出来的光环还会压到「今天」上。 */
+body.collapsed #miniBar #miniChat.open{flex:1 1 100%;min-width:0}
+#miniBar.open #miniChat .row{flex:1 1 auto;min-width:0}

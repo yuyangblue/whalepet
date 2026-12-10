@@ -62,6 +62,11 @@
     d.doneDays = d.doneDays || {}; // v141：已归档的完成待办按天计数（清掉以后周报还能算）
     d.chat = d.chat || [];      // 聊天记录（窗口里只留最近 60 条，旧的在 chatOld）
     d.chatOld = Array.isArray(d.chatOld) ? d.chatOld.slice(-5000) : [];  // v142：被挤出窗口的原文，留着查和导出
+    d.chatResetAt = typeof d.chatResetAt === 'string' ? d.chatResetAt : '';  // v143：清空时的时间点，早于它的消息不再合并回来
+    if (d.chatResetAt) {        // 清空后落盘的旧副本（另一窗还留着）读进来也要挡掉
+      d.chat = keepAfterReset(d.chat, d.chatResetAt);
+      d.chatOld = keepAfterReset(d.chatOld, d.chatResetAt);
+    }
     if (d.chat.length > 60) {   // 老存档可能还留着 60 条以上：读进来时也搬进 chatOld，别等到下次发消息才搬
       d.chatOld = d.chatOld.concat(d.chat.slice(0, d.chat.length - 60)).slice(-5000);
       d.chat = d.chat.slice(-60);
@@ -96,6 +101,60 @@
     d.ckTasks.forEach(t => { t.days = t.days || {}; t.since = t.since || Object.keys(t.days)[0] || todayKey(); });
     return d;
   }
+  function msgKey(m) {
+    return [m && m.role || '', m && m.at || '', m && m.text || ''].join('\u0001');
+  }
+  /* 时间统一按毫秒比：老存档里有的带时区（…Z）、有的是本地时分，字符串直接比会错位 */
+  function atMs(v) {
+    if (v && typeof v === 'object') v = v.at;
+    const n = Date.parse(String(v || ''));
+    return isNaN(n) ? 0 : n;
+  }
+  function keepAfterReset(list, reset) {
+    const r = atMs(reset);
+    if (!r) return list || [];
+    return (list || []).filter(m => !m || !m.at || atMs(m) >= r);
+  }
+  /* 两个窗口各自存整份状态，合并聊天时要保留双方新增的原文。
+     同一句话按 id 认：审批卡点了「允许」只是给同一 id 的条目补 done/summary，
+     不能因为文本变了就当成两条（否则旧的那份还会把「允许」按钮重新画出来）。
+     没有 id 的老消息退回 role|at|text 当身份。 */
+  function unionMsgs(a, b) {
+    const out = [], at = Object.create(null);
+    const keyOf = m => (m && m.id) ? ('id:' + m.id) : msgKey(m);
+    const put = m => {
+      if (!m || !m.text) return;
+      const k = keyOf(m), i = at[k];
+      if (i === undefined) { at[k] = out.length; out.push(m); return; }
+      // 同一 id 的两份：留字段更全的（补过 done/summary/think 的那份）；
+      // 字段一样多时留后读到的这份——它来自当前窗口的内存状态，才是刚点完「允许」的版本
+      if (Object.keys(m).length >= Object.keys(out[i]).length) out[i] = m;
+    };
+    (a || []).forEach(put);
+    (b || []).forEach(put);
+    out.sort((x, y) => atMs(x) - atMs(y));
+    return out;
+  }
+  /* v143：独立窗写回时把 chatOld 一起并回来（原来漏了这步，归档会整段消失）。
+     顺便处理「两边各发一条」的并线：并完全部原文再按最近 60 条切开。
+     清空后用 chatResetAt 砍掉清空前的内容，避免合并把已清掉的旧话复活。 */
+  function mergeChatHist(a, b) {
+    const reset = atMs(a && a.chatResetAt) >= atMs(b && b.chatResetAt)
+      ? String((a && a.chatResetAt) || '') : String((b && b.chatResetAt) || '');
+    const leftOld = (a && a.chatOld) || [], leftChat = (a && a.chat) || [];
+    const rightOld = (b && b.chatOld) || [], rightChat = (b && b.chat) || [];
+    let all = unionMsgs(leftOld.concat(leftChat), rightOld.concat(rightChat));
+    all = keepAfterReset(all, reset);
+    if (all.length > 5000) all = all.slice(-5000);
+    const over = Math.max(0, all.length - 60);
+    return {
+      chat: all.slice(over),
+      chatOld: over ? all.slice(0, over).slice(-5000) : [],
+      chatResetAt: reset,
+      total: all.length
+    };
+  }
+
   function loadDB() {
     try {
       const s = localStorage.getItem(KEY);
@@ -138,7 +197,10 @@
       try {
         const cur = JSON.parse(localStorage.getItem(KEY) || 'null');
         if (cur) {
-          cur.chat = DB.chat;
+          const hist = mergeChatHist(cur, DB);
+          cur.chat = hist.chat;
+          cur.chatOld = hist.chatOld;
+          cur.chatResetAt = hist.chatResetAt;
           cur.chatMemo = DB.chatMemo;
           // 这两处也能在这个窗口里改：性格面板、思考/压缩开关。不并回去就被下一条覆盖掉
           cur.persona = DB.persona;
@@ -148,6 +210,19 @@
           cur.chatCfg = DB.chatCfg;
           cur.companion = DB.companion;   // 陪伴档位也在这个窗口的「外观与角色」里改
           DB = normalizeDB(cur);
+        }
+      } catch (e) { /* ignore */ }
+    } else if (DB.chat || DB.chatOld) {
+      /* v143：桌宠这边也会整份写回，若另一窗刚清空（chatResetAt 更新）而这边还留着旧副本，
+         写出去就把清掉的对话又带回来了。所以写之前同样跟 localStorage 的最新一份并一次，
+         清空时间点较早的一方不占上风。 */
+      try {
+        const cur = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (cur) {
+          const hist = mergeChatHist(cur, DB);
+          DB.chat = hist.chat;
+          DB.chatOld = hist.chatOld;
+          DB.chatResetAt = hist.chatResetAt;
         }
       } catch (e) { /* ignore */ }
     }
@@ -2294,6 +2369,21 @@
 
     // 菜单内部的滚轮：自己处理，滚到边界才交出去
     area.addEventListener('wheel', e => {
+      // v143：今天 / 本周卡片自己滚，滚到顶/底也不交给缩放——否则在卡片里滑一下就变成角色放大缩小
+      const pop = e.target.closest('#todayPop, #weekPop, #miniRecall');
+      if (pop) {
+        const pmax = pop.scrollHeight - pop.clientHeight;
+        if (pmax > 1) pop.scrollTop += e.deltaY;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      // v143：收起小窗里滚轮不缩放。缩放在「打开面板」后才生效，小窗只留给当天/本周卡片滚动
+      if (collapsed) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       // 浮层内滚动：先给菜单处理
       const inMenu = e.target.closest('.view, #panel');
       if (inMenu) {
@@ -5192,9 +5282,15 @@
   };
   function getChat() { DB.chat = DB.chat || []; return DB.chat; }
 
+  let msgSeq = 0;
+  function newMsgId() {
+    msgSeq = (msgSeq + 1) % 1296;
+    return 'm' + Date.now().toString(36) + msgSeq.toString(36) +
+      Math.floor(Math.random() * 1296).toString(36);   // v143：跨窗口合并靠它认同一句话
+  }
   function pushMsg(role, text, extra) {
     const arr = getChat();
-    const m = { role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
+    const m = { id: newMsgId(), role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
     if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
     arr.push(m);
     if (arr.length > 60) {
@@ -6788,9 +6884,20 @@
       if (lb) lb.textContent = (!open && inp && inp.value.trim()) ? inp.value.trim() : '说一句…';
     }
     if (open) setTimeout(() => { try { inp.focus(); } catch (e) { /* ignore */ } }, 60);
+    syncMiniBarH();
     setTimeout(refreshHitRects, 30);
     setTimeout(refreshHitRects, 200);
   }
+  /* 底栏窄了会换行（v143）：把实际高度写进 CSS 变量，今天/本周卡片据此上移，别压住底栏 */
+    // 底栏窄了会换行（v143）：把实际高度写进 CSS 变量，今天/本周卡片据此上移，别压住底栏
+  function syncMiniBarH() {
+    const bar = $('miniBar');
+    const h = (bar && !bar.hidden) ? Math.round(bar.getBoundingClientRect().height) : 0;
+    try { document.documentElement.style.setProperty('--miniBarH', h + 'px'); } catch (e) { /* ignore */ }
+    return h;
+  }
+  window.__miniBarH = syncMiniBarH;
+  window.__miniMode = miniMode;      // v143：验收要稳定打开输入行，不靠焦点
   function miniBusy(on) {
     const box = $('miniChat'), inp = $('miniInput'), btn = $('miniSend');
     if (box) box.classList.toggle('busy', !!on);
@@ -6805,6 +6912,10 @@
     };
     if (say) say.addEventListener('click', () => miniMode(true));
     if (btn) btn.addEventListener('click', fire);
+    const bar = $('miniBar');
+    if (bar && window.ResizeObserver) {
+      try { new ResizeObserver(syncMiniBarH).observe(bar); } catch (e) { /* ignore */ }
+    }
     if (inp) {
       inp.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); fire(); }
@@ -8012,7 +8123,8 @@
 
   /* v142：聊天原文可查、可导出。窗口里仍只渲染最近 60 条，旧的在 chatOld 里按需翻。 */
   function chatAll() {
-    return (DB.chatOld || []).concat(getChat()).filter(m => m && m.text);
+    const reset = DB.chatResetAt || '';
+    return keepAfterReset((DB.chatOld || []).concat(getChat()), reset).filter(m => m && m.text);
   }
   function chatRoleLabel(m) {
     return m.role === 'user' ? '我' : (m.role === 'err' ? '系统' : '鲸鱼娘');
@@ -8077,6 +8189,8 @@
   window.__chatHistRender = renderChatHist;
   window.__chatHistMd = chatHistoryMarkdown;
   window.__chatHistExport = exportChatHistory;
+  window.__clearChat = clearChat;            // v143：验收要能清空，看看两窗合并会不会把旧话捞回来
+  window.__mergeChatHist = mergeChatHist;
 
   /* 清空聊天记录（两步确认，防手滑） */
 
@@ -8085,6 +8199,7 @@
     const n = getChat().length + (DB.chatOld || []).length;
     DB.chat = [];
     DB.chatOld = [];
+    DB.chatResetAt = new Date().toISOString();   // v143：两边合并时不再把清掉的话捞回来
     saveDB();
     chatRender();
     renderChatHist();
@@ -8808,6 +8923,7 @@
     }
     const bar = $('miniBar');
     if (bar) { bar.hidden = !collapsed; bar.classList.toggle('on', collapsed); }
+    setTimeout(syncMiniBarH, 30);
     const mc = $('miniChat');
     if (mc) {                                          // 小窗才有那颗气泡
       mc.classList.toggle('on', collapsed);
@@ -8904,7 +9020,13 @@
       if (streamCtx) return;                 // 正在说话，别把半截回复顶掉
       try {
         const d = JSON.parse(e.newValue);
-        if (d && Array.isArray(d.chat)) { DB.chat = d.chat; chatRender(); }
+        if (d && Array.isArray(d.chat)) DB.chat = d.chat;
+        if (d && Array.isArray(d.chatOld)) DB.chatOld = d.chatOld;
+        if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
+        if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {
+          chatRender();
+          if (typeof renderChatHist === 'function') renderChatHist();
+        }
         if (d && d.chatCfg) syncChatCfgFromStore();
       } catch (err) { /* ignore */ }
     });
@@ -8954,7 +9076,13 @@
       if (!e || e.key !== KEY || !e.newValue || streamCtx) return;
       try {
         const d = JSON.parse(e.newValue);
-        if (d && Array.isArray(d.chat)) { DB.chat = d.chat; chatRender(); }
+        if (d && Array.isArray(d.chat)) DB.chat = d.chat;
+        if (d && Array.isArray(d.chatOld)) DB.chatOld = d.chatOld;
+        if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
+        if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {
+          chatRender();
+          if (typeof renderChatHist === 'function') renderChatHist();
+        }
         if (d && d.chatCfg) syncChatCfgFromStore();
       } catch (err) { /* ignore */ }
     });
