@@ -6686,6 +6686,7 @@
     todo_delete: '删待办', todo_update: '改待办', due_add: '加倒数日', day_brief: '理今天的安排',
     due_update: '改倒数日', due_delete: '删倒数日',
     plan_draft: '排了排今晚', plan_apply: '把安排写进待办',
+    week_digest: '翻了翻本周', week_markdown: '写了周复盘', week_save: '导出了周复盘',
     course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
     checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
@@ -6786,6 +6787,31 @@
       saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
       return { ok: true, summary: '删掉了「' + r.hit.text.slice(0, 24) + '」' };
     },
+    week_digest(a) {
+      const d = window.__wkDigest(a && a.offset);
+      const ck = d.checkin || {};
+      const head = d.empty
+        ? '这周本地还没记下专注、待办或打卡'
+        : '专注 ' + d.focusMin + ' 分钟 / ' + d.focusRounds + ' 轮 · 完成 ' + d.done + ' 件 · 打卡 '
+          + (ck.hit || 0) + '/' + (ck.all || 0) + (ck.rate === null ? '' : '（' + ck.rate + '%）');
+      return { ok: true, summary: head + (d.bestDay ? '；最能坐住的是 ' + d.bestDay.date.slice(5) : ''),
+               data: d };
+    },
+    week_markdown(a) {
+      const off = a && a.offset;
+      const d = window.__wkDigest(off);
+      const md = window.__wkReviewMd(off, (a && a.progress) || '', (a && a.advice) || '');
+      return { ok: true,
+               summary: '周报写好了：' + String(d.weekStart || '').slice(5) + '~' + String(d.weekEnd || '').slice(5)
+                 + '，' + md.length + ' 字' + ((a && a.advice) ? '，带下周建议' : ''),
+               data: { md: md, digest: d } };
+    },
+    week_save(a) {
+      const r = window.__wkReviewSave(a && a.offset, (a && a.progress) || '', (a && a.advice) || '');
+      return { ok: !!r.ok, summary: r.ok ? '导出好了（' + r.bytes + ' 字），下载里找「鲸鱼娘-周复盘-…md」'
+        : '导出没成功，稍后再试', data: { bytes: r.bytes } };
+    },
+
     plan_draft(a) {
       const d = window.__planDraft(a || {});
       if (!d.ok) return { ok: false, summary: d.reason || '这段时间排不出来' };
@@ -8217,6 +8243,57 @@
   window.__planDraft = function (a) {
     const d = PURE.planEvening ? PURE.planEvening(planCtx(a)) : null;
     return d || { ok: false, reason: '这个版本没有排课函数', blocks: [], conflicts: [] };
+  };
+
+  /* v152：本周复盘。数字只从本地记录算，模型不许改；它只写进展和建议。 */
+  function weekCtxData(off) {
+    const mon = weekStartAt(Number(off) || 0);
+    const end = new Date(mon); end.setDate(mon.getDate() + 6);
+    const ds0 = ymd(mon), ds1 = ymd(end);
+    const tasks = getTasks();
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(mon); dt.setDate(mon.getDate() + i);
+      const ds = ymd(dt);
+      const live = tasks.filter(t => !t.since || ds >= t.since);
+      days.push({ date: ds, dow: i + 1,
+                  focusMin: focusMinsOn(ds), focusRounds: focusRoundsOn(ds),
+                  done: todoDoneOn(ds),
+                  ckDone: live.filter(t => taskDone(t, ds)).length,
+                  ckTotal: live.length });
+    }
+    const todos = [];
+    (DB.todos || []).forEach(t => {
+      if (!t.done) return;
+      const d = todoDoneDay(t) || '';
+      if (d >= ds0 && d <= ds1) todos.push({ text: t.text, date: d });
+    });
+    const taskRows = tasks.map(t => {
+      let hit = 0, all = 0;
+      days.forEach(x => {
+        if (t.since && x.date < t.since) return;
+        all++;
+        if (taskDone(t, x.date)) hit++;
+      });
+      return { name: t.name, hit: hit, all: all };
+    });
+    return { weekStart: ds0, weekEnd: ds1, days: days, todos: todos, tasks: taskRows,
+             reviews: (DB.reviews || []).slice(-6) };
+  }
+  window.__weekCtx = weekCtxData;
+  window.__wkDigest = function (off) {
+    const c = weekCtxData(off);
+    return PURE.weekDigest ? PURE.weekDigest(c) : { ok: false, days: c.days };
+  };
+  window.__wkReviewMd = function (off, progress, advice) {
+    const d = window.__wkDigest(off);
+    return PURE.weekMarkdown ? PURE.weekMarkdown(d, { progress: progress, advice: advice }) : '';
+  };
+  window.__wkReviewSave = function (off, progress, advice) {
+    const d = window.__wkDigest(off);
+    const md = window.__wkReviewMd(off, progress, advice);
+    const ok = saveTextFile('鲸鱼娘-周复盘-' + String(d.weekStart || todayKey()) + '.md', md, 'text/markdown');
+    return { ok: ok, bytes: md.length, md: md };
   };
 
   /* v147：开机看一眼台账——上次没跑完/没跑成的任务捞出来说一句，

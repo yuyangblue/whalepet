@@ -221,12 +221,91 @@
              blocks: blocks, conflicts: conflicts, left: spare.slice(0, 4) };
   }
 
+  /* v152：本周复盘。数字全部由本地记录算出来（专注、完成、打卡、每天分布），
+     模型只在后面的「进展 / 下周建议」里写字，不许改数字。 */
+  function weekDigest(ctx) {
+    var c = ctx || {}, days = c.days || [];
+    var focus = 0, rounds = 0, done = 0, hit = 0, all = 0, best = null;
+    days.forEach(function (d) {
+      var f = Number(d.focusMin) || 0;
+      focus += f;
+      rounds += Number(d.focusRounds) || 0;
+      done += Number(d.done) || 0;
+      hit += Number(d.ckDone) || 0;
+      all += Number(d.ckTotal) || 0;
+      if (f > 0 && (!best || f > (Number(best.focusMin) || 0))) best = d;
+    });
+    return {
+      ok: true,
+      weekStart: String(c.weekStart || ''),
+      weekEnd: String(c.weekEnd || ''),
+      focusMin: focus, focusRounds: rounds, done: done,
+      checkin: { hit: hit, all: all, rate: all ? Math.round(hit / all * 100) : null },
+      bestDay: best ? { date: best.date, focusMin: Number(best.focusMin) || 0 } : null,
+      days: days, todos: c.todos || [], tasks: c.tasks || [], reviews: c.reviews || [],
+      empty: !(focus || done || all)
+    };
+  }
+
+  var WD_CN = ['', '一', '二', '三', '四', '五', '六', '日'];
+  function weekMarkdown(d, extra) {
+    d = d || {}; extra = extra || {};
+    var md = [], ds = String(d.weekStart || ''), de = String(d.weekEnd || '');
+    md.push('# 本周复盘（' + (ds ? ds.slice(5) : '') + ' ~ ' + (de ? de.slice(5) : '') + '）', '');
+    md.push('## 数字', '');
+    if (d.empty) {
+      md.push('- 这周本地还没记下专注、待办或打卡，先过一周再来看', '');
+    } else {
+      md.push('- 专注 ' + d.focusMin + ' 分钟 / ' + d.focusRounds + ' 轮');
+      md.push('- 完成待办 ' + d.done + ' 件');
+      md.push('- 打卡 ' + (d.checkin ? (d.checkin.hit + '/' + d.checkin.all
+        + (d.checkin.rate === null ? '' : '（' + d.checkin.rate + '%）')) : '0/0'));
+      if (d.bestDay) md.push('- 最能坐住的一天：' + d.bestDay.date.slice(5) + '（' + d.bestDay.focusMin + ' 分钟）');
+      md.push('');
+    }
+    if (ds) md.push('> 数字来自本地记录：' + ds + ' 至 ' + de + '，模型只写下面的进展和建议。', '');
+    if ((d.days || []).length) {
+      md.push('## 每天', '');
+      md.push('| 日期 | 专注 | 完成 | 打卡 |');
+      md.push('| --- | --- | --- | --- |');
+      (d.days || []).forEach(function (x) {
+        var dow = WD_CN[Number(x.dow) || 0] || '';
+        md.push('| ' + String(x.date || '').slice(5) + ' 周' + dow + ' | '
+          + (Number(x.focusMin) || 0) + ' 分钟 | ' + (Number(x.done) || 0) + ' 件 | '
+          + (Number(x.ckDone) || 0) + '/' + (Number(x.ckTotal) || 0) + ' |');
+      });
+      md.push('');
+    }
+    if ((d.todos || []).length) {
+      md.push('## 做完的事', '');
+      (d.todos || []).slice(0, 20).forEach(function (t) {
+        md.push('- ' + String(t.text || '') + (t.date ? '（' + String(t.date).slice(5) + '）' : ''));
+      });
+      md.push('');
+    }
+    if ((d.tasks || []).length) {
+      md.push('## 打卡', '');
+      (d.tasks || []).forEach(function (t) {
+        md.push('- ' + String(t.name || '') + ' ' + (Number(t.hit) || 0) + '/' + (Number(t.all) || 0));
+      });
+      md.push('');
+    }
+    if (extra.progress) { md.push('## 这周的进展', '', String(extra.progress), ''); }
+    if ((d.reviews || []).length) {
+      md.push('## 回顾', '');
+      (d.reviews || []).slice(-6).forEach(function (r) { md.push('- ' + String(r.text || '')); });
+      md.push('');
+    }
+    if (extra.advice) { md.push('## 下周建议', '', String(extra.advice), ''); }
+    return md.join('\n');
+  }
+
   return {
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,
     trimText: trimText, fmtSize: fmtSize, offlineBrief: offlineBrief,
-    planEvening: planEvening
+    planEvening: planEvening, weekDigest: weekDigest, weekMarkdown: weekMarkdown
   };
 });

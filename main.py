@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v151'
+APP_VERSION = 'v152'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -326,6 +326,30 @@ AGENT_TOOLS += [
                 'todo_id': {'type': 'string', 'description': '草案里带的待办 id，有就改这一条'},
             }, 'required': ['start', 'text']}},
         }, 'required': ['blocks']}}},
+]
+
+# v152：复盘本周——数字从本地周报取，模型只写进展与建议，最后能导出 Markdown
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'week_digest',
+        'description': ('看本周的数字：专注分钟、完成待办、打卡完成率、每天分布、做完的事。'
+                        '用户问「这周怎么样」「复盘一下」时先调这个，数字别自己猜。'),
+        'parameters': {'type': 'object', 'properties': {
+            'offset': {'type': 'integer', 'description': '0=本周（默认），1=上一周，2=上上周'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'week_markdown',
+        'description': ('生成一份周复盘 Markdown：数字部分由本地记录算好，你只填「这周的进展」和'
+                        '「下周建议」两段。用户要导出/存下来的周报时用。'),
+        'parameters': {'type': 'object', 'properties': {
+            'offset': {'type': 'integer'},
+            'progress': {'type': 'string', 'description': '这周的进展，两三句话，基于上面的数字和完成的事'},
+            'advice': {'type': 'string', 'description': '下周建议，一到三条，具体能动手'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'week_save',
+        'description': '把周复盘导出成 .md 文件（下载到本机）。用户说「导出」「存下来」时用。',
+        'parameters': {'type': 'object', 'properties': {
+            'offset': {'type': 'integer'},
+            'progress': {'type': 'string'}, 'advice': {'type': 'string'}}}}},
 ]
 
 UPD_DIR = _app_dir() / 'update'
