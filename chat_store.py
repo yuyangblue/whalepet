@@ -233,6 +233,29 @@ class ChatStore:
             r = db.execute("SELECT v FROM meta WHERE k='migrated_at'").fetchone()
         return bool(r and r['v'])
 
+    def reset_before(self, at):
+        """清空：删掉早于 at 的原文，返回删了几条。
+
+        不整库删是因为清空那一刻可能还有正在传输的回复要落地，
+        按时间点切线比「清空整张表」稳：切线之后的照样能追加进来。
+        """
+
+        cut = _at_ms(at)
+        if not cut:
+            return {'ok': False, 'err': '清空时间点认不出来：%r' % (at,), 'code': E_BAD_ARG}
+        with self._lock:
+            db = self._conn()
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                cur = db.execute('DELETE FROM msgs WHERE at_ms < ?', (cut,))
+                n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                db.execute('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', ('reset_at', str(int(time.time() * 1000))))
+                db.commit()
+            except Exception as ex:
+                db.rollback()
+                return {'ok': False, 'err': '清空失败：%s' % ex, 'code': E_DB}
+        return {'ok': True, 'deleted': n}
+
 
 def default_path(app_dir):
     return Path(app_dir) / 'chat.db'

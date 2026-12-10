@@ -274,6 +274,7 @@
         saveDB();   // 把读到的数据写回，确保下次仍在
         // 规则表要等权威数据落地后再种，否则会被这份 data.json 覆盖掉
         if (window.__schedBoot) window.__schedBoot();
+        chatStoreBoot();   // v144：聊天原文库开起来，第一次会把 data.json 的 chat + chatOld 搬进去
         const a0 = api();
         if (a0 && a0.log) a0.log('native data loaded: todos=' + DB.todos.length + ' tasks=' + DB.ckTasks.length);
       } catch (e) { /* ignore corrupt file */ }
@@ -5302,6 +5303,78 @@
       DB.chat = arr.slice(-60);
     }
     saveDB();
+    chatStorePush([m]);   // v144：原文同时追加进 chat.db，data.json 只当镜像
+  }
+
+  /* ================= 聊天原文库（v144 · 第 1 阶段第一步） =================
+     data.json 是整份状态，两窗整份写回就得靠合并猜哪条是新的。这里把原文先追加
+     进 chat.db：写一条就是一条，读可以按页翻、按词搜。本地 DB.chat 仍照旧维护
+     （界面渲染、上下文、合并都靠它），库只多不少——库不可用时一切都退回原样。 */
+  let chatStoreOn = false, chatQueue = Promise.resolve(), chatStoreN = 0;
+  function chatNative() {
+    const a = api();
+    return a && typeof a.chat_append === 'function' ? a : null;
+  }
+  function chatStoreBoot() {
+    const a = chatNative();
+    if (!a || typeof a.chat_boot !== 'function') return Promise.resolve(false);
+    return Promise.resolve(a.chat_boot()).then(r => {
+      if (!r || !r.ok) return false;
+      chatStoreOn = true;
+      chatStoreN = Number(r.n) || 0;
+      const local = chatAll();
+      // 库里比本地少：之前有几次追加没送出去（原生接口没起来就发了消息），补一次；
+      // 同 id 会被跳过，所以补不会重复
+      if (chatStoreN < local.length) {
+        chatStorePush(local).then(() => { chatStoreN = Math.max(chatStoreN, local.length); });
+      }
+      return true;
+    }).catch(() => false);
+  }
+  function chatStorePush(msgs) {
+    const a = chatNative();
+    const list = (msgs || []).filter(m => m && m.id && String(m.text || '').trim());
+    if (!a || !list.length) return Promise.resolve(null);
+    const one = () => Promise.resolve(a.chat_append(list.map(m => ({
+      id: m.id, role: m.role, text: m.text, at: m.at || '', think: m.think, secs: m.secs
+    })))).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+    chatQueue = chatQueue.then(one, one).then(r => {
+      if (r && r.ok) {
+        chatStoreOn = true;
+        chatStoreN += Number(r.added) || 0;
+      } else if (r && r.err && window.console) {
+        console.warn('[chatdb] append', r.err);
+      }
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreReset(at) {
+    const a = chatNative();
+    if (!a || typeof a.chat_reset !== 'function') return Promise.resolve(null);
+    const step = () => Promise.resolve(a.chat_reset(at || '')).catch(() => null);
+    chatQueue = chatQueue.then(step, step).then(r => {
+      if (r && r.ok) chatStoreN = Number(r.n) || 0;
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreSearch(q, limit) {
+    const a = chatNative();
+    const key = String(q || '').trim();
+    if (!a || typeof a.chat_search !== 'function') return Promise.resolve(null);
+    if (!key) return Promise.resolve(null);
+    return Promise.resolve(a.chat_search(key, limit || 40)).then(r => {
+      if (!r || !r.ok) return null;
+      chatStoreN = Math.max(chatStoreN, Number(r.n) || 0);
+      return Array.isArray(r.rows) ? r.rows : null;
+    }).catch(() => null);
+  }
+  function chatStorePage(limit, beforeId) {
+    const a = chatNative();
+    if (!a || typeof a.chat_page !== 'function') return Promise.resolve(null);
+    return Promise.resolve(a.chat_page(limit || 60, beforeId || '')).then(r => (r && r.ok) ? r : null)
+      .catch(() => null);
   }
 
   /* 旧聊天压成编年史：只留用户说过的话，四句一行，最多十六行。
@@ -8135,19 +8208,34 @@
     if (!key) return all.slice(-24).reverse();
     return all.filter(m => String(m.text || '').toLowerCase().indexOf(key) >= 0).slice(-40).reverse();
   }
-  function renderChatHist() {
-    const box = $('chatHistList'), n = $('chatHistN'), q = $('chatHistQ');
-    if (!box) return false;
-    const rows = chatHistRows(q ? q.value : '');
-    if (n) n.textContent = chatAll().length ? '共 ' + chatAll().length + ' 条' : '还没有记录';
+  function paintChatHist(box, rows, total) {
+    const n = $('chatHistN');
+    if (n) n.textContent = total ? '共 ' + total + ' 条' : '还没有记录';
     if (!rows.length) {
       box.innerHTML = '<div class="hint" style="font-size:10px">没找到。换个词试试，或者直接导出来看。</div>';
-    } else {
-      box.innerHTML = rows.map(m => {
-        const at = String(m.at || '').replace('T', ' ').slice(5, 16);
-        const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-        return '<div class="hist-row"><em>' + at + ' · ' + chatRoleLabel(m) + '</em><span>' + esc(t) + '</span></div>';
-      }).join('');
+      return;
+    }
+    box.innerHTML = rows.map(m => {
+      const at = String(m.at || '').replace('T', ' ').slice(5, 16);
+      const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+      return '<div class="hist-row"><em>' + at + ' · ' + chatRoleLabel(m) + '</em><span>' + esc(t) + '</span></div>';
+    }).join('');
+  }
+  function renderChatHist() {
+    const box = $('chatHistList'), q = $('chatHistQ');
+    if (!box) return false;
+    const key = q ? String(q.value || '').trim() : '';
+    const rows = chatHistRows(key);
+    paintChatHist(box, rows, chatAll().length);
+    /* 库起来了就用库再刷一遍：搜索走全文、条数用真实总数。
+       查询词在这期间被改过就不覆盖，免得把新结果打成旧的。 */
+    if (chatStoreOn) {
+      chatStoreSearch(key, key ? 40 : 24).then(hit => {
+        if (!hit) return;
+        if (!q || String(q.value || '').trim() !== key) return;
+        if (!box.isConnected) return;
+        paintChatHist(box, key ? hit.slice().reverse() : hit, chatStoreN);
+      });
     }
     return true;
   }
@@ -8191,6 +8279,11 @@
   window.__chatHistExport = exportChatHistory;
   window.__clearChat = clearChat;            // v143：验收要能清空，看看两窗合并会不会把旧话捞回来
   window.__mergeChatHist = mergeChatHist;
+  window.__chatStore = {                     // v144：库的调试口（追加 / 翻页 / 搜索 / 清空）
+    boot: chatStoreBoot, push: chatStorePush, reset: chatStoreReset,
+    search: chatStoreSearch, page: chatStorePage,
+    state: () => ({ on: chatStoreOn, n: chatStoreN })
+  };
 
   /* 清空聊天记录（两步确认，防手滑） */
 
@@ -8201,6 +8294,7 @@
     DB.chatOld = [];
     DB.chatResetAt = new Date().toISOString();   // v143：两边合并时不再把清掉的话捞回来
     saveDB();
+    chatStoreReset(DB.chatResetAt);              // v144：库里也切一刀，不然搜旧话还能翻出来
     chatRender();
     renderChatHist();
     showBubble(n ? '清空了 ' + n + ' 条对话' : '本来就是空的', 1800);

@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v143'
+APP_VERSION = 'v144'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1993,6 +1993,100 @@ class Api:
                 except Exception:
                     pass
             return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
+
+    # ---------- 聊天原文存储（v144 · 第 1 阶段第一步） ----------
+    # data.json 是整份状态，两个窗口各自读进内存再整份写回，聊天只能靠合并猜。
+    # 这里把聊天原文先落进 chat.db：写是追加一条，读是翻页/搜索，不再整份覆盖。
+    def _chat_store(self):
+        '''按存档目录取聊天库；第一次打开时把 data.json 里的 chat + chatOld 搬一次。'''
+
+        st = getattr(self, '_chats', None)
+        if st is None:
+            import chat_store
+            st = chat_store.ChatStore(_app_dir() / 'chat.db')
+            self._chats = st
+        return st
+
+    def chat_boot(self):
+        '''js_api：开库、必要时搬迁老档。返回现有条数、是否刚搬过、搬了几条。'''
+
+        try:
+            st = self._chat_store()
+            added = 0
+            if not st.migrated():
+                chat, old = [], []
+                p = _app_dir() / 'data.json'
+                if p.exists():
+                    try:
+                        d = json.loads(p.read_text('utf-8-sig') or '{}')
+                        if isinstance(d.get('chat'), list):
+                            chat = d['chat']
+                        if isinstance(d.get('chatOld'), list):
+                            old = d['chatOld']
+                    except Exception as e:
+                        _dbg('[chatdb] data.json 读不动：%r' % (e,))
+                r = st.migrate(chat, old)
+                if not r.get('ok'):
+                    return r
+                added = r.get('added') or 0
+                _dbg('[chatdb] 搬迁 chat=%d old=%d → added=%d total=%d'
+                     % (len(chat), len(old), added, r.get('total') or 0))
+            return {'ok': True, 'n': st.count()['n'], 'migrated': st.migrated(), 'added': added}
+        except Exception as e:
+            _dbg('[chatdb] boot fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_append(self, msgs):
+        '''js_api：追加聊天原文。同 id 重发只留一条（重发不会变成两条）。'''
+
+        try:
+            return self._chat_store().append(msgs)
+        except Exception as e:
+            _dbg('[chatdb] append fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_page(self, limit=60, before_id=''):
+        '''js_api：从最新往前取一页，带更早的游标。'''
+
+        try:
+            return self._chat_store().page(limit, before_id or None)
+        except Exception as e:
+            _dbg('[chatdb] page fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_search(self, q, limit=40):
+        '''js_api：全文搜索（大小写不敏感，% 和 _ 按普通字符查）。'''
+
+        try:
+            return self._chat_store().search(q, limit)
+        except Exception as e:
+            _dbg('[chatdb] search fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_count(self):
+        '''js_api：库里一共多少条。'''
+
+        try:
+            return self._chat_store().count()
+        except Exception as e:
+            _dbg('[chatdb] count fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_reset(self, at=''):
+        '''js_api：清空聊天。不是删库，是把早于这个时间点的原文删掉，之后的留着。
+
+        只写一个用于合并的 chatResetAt 挡不住搜索：库里还留着清掉的原文，
+        「搜一下旧话」照样能翻出来。所以清空必须同时落到库上。
+        '''
+
+        try:
+            st = self._chat_store()
+            cut = str(at or '')
+            n = st.reset_before(cut)
+            return {'ok': True, 'deleted': n.get('deleted', 0), 'n': st.count()['n'], 'at': cut}
+        except Exception as e:
+            _dbg('[chatdb] reset fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
 
     def _key_file(self):
         return _app_dir() / 'chatkey.bin'

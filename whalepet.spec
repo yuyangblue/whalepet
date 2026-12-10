@@ -40,6 +40,7 @@ a = Analysis(
         "webview.platforms.edgechromium",
         "webview.platforms.winforms",
         "schedule_import",
+        "chat_store",
         "plugins",
         "whu_import",
         "pystray._win32",
@@ -115,3 +116,4 @@ coll = COLLECT(
     upx_exclude=[],
     name="鲸鱼娘",
 )
+
