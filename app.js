@@ -8208,45 +8208,92 @@
     if (!key) return all.slice(-24).reverse();
     return all.filter(m => String(m.text || '').toLowerCase().indexOf(key) >= 0).slice(-40).reverse();
   }
-  function paintChatHist(box, rows, total) {
-    const n = $('chatHistN');
+  /* ---- v145：面板改成向库按页要数据 ----
+     原来面板一次把 chatOld + chat 全并起来（上限 5000）再截 24 条，聊得久了就得整份读。
+     现在只读一页（24 条），点「更早」或滚到底再取下一页；搜索走库的全文检索。
+     库没起来（网页版/接口缺失）就退回本地合并的老路，界面不空。 */
+  const HIST_PAGE = 24;
+  let histRows = [], histMore = false, histCursor = '', histKey = '', histSeq = 0;
+
+  function histRowHtml(m) {
+    const at = String(m.at || '').replace('T', ' ').slice(5, 16);
+    const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    return '<div class="hist-row"><em>' + at + ' · ' + chatRoleLabel(m) + '</em><span>' + esc(t) + '</span></div>';
+  }
+  function paintChatHist(box, rows, total, more) {
+    const n = $('chatHistN'), mb = $('chatHistMore');
     if (n) n.textContent = total ? '共 ' + total + ' 条' : '还没有记录';
+    if (mb) { mb.hidden = !more; mb.textContent = more ? '更早' : '到头了'; }
     if (!rows.length) {
-      box.innerHTML = '<div class="hint" style="font-size:10px">没找到。换个词试试，或者直接导出来看。</div>';
+      box.innerHTML = '<div class="hint" style="font-size:10px">' +
+        (histKey ? '没找到。换个词试试，或者直接导出来看。' : '还没有记录') + '</div>';
       return;
     }
-    box.innerHTML = rows.map(m => {
-      const at = String(m.at || '').replace('T', ' ').slice(5, 16);
-      const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-      return '<div class="hist-row"><em>' + at + ' · ' + chatRoleLabel(m) + '</em><span>' + esc(t) + '</span></div>';
-    }).join('');
+    box.innerHTML = rows.map(histRowHtml).join('');
   }
   function renderChatHist() {
     const box = $('chatHistList'), q = $('chatHistQ');
     if (!box) return false;
     const key = q ? String(q.value || '').trim() : '';
-    const rows = chatHistRows(key);
-    paintChatHist(box, rows, chatAll().length);
-    /* 库起来了就用库再刷一遍：搜索走全文、条数用真实总数。
-       查询词在这期间被改过就不覆盖，免得把新结果打成旧的。 */
-    if (chatStoreOn) {
-      chatStoreSearch(key, key ? 40 : 24).then(hit => {
-        if (!hit) return;
-        if (!q || String(q.value || '').trim() !== key) return;
-        if (!box.isConnected) return;
-        paintChatHist(box, key ? hit.slice().reverse() : hit, chatStoreN);
-      });
+    const seq = ++histSeq;
+    histKey = key;
+    histMore = false;
+    if (!chatStoreOn) {
+      histRows = chatHistRows(key);
+      paintChatHist(box, histRows, chatAll().length, false);
+      return true;
     }
+    if (key) {
+      chatStoreSearch(key, 40).then(hit => {
+        if (seq !== histSeq) return;
+        histRows = (hit || []).slice().reverse();      // 新的在上，跟原来的排法一致
+        paintChatHist(box, histRows, chatStoreN, false);
+      });
+      return true;
+    }
+    histRows = []; histCursor = '';
+    chatStorePage(HIST_PAGE, '').then(r => {
+      if (seq !== histSeq || !r) return;
+      histRows = r.rows.slice().reverse();
+      histMore = !!r.hasMore;
+      histCursor = r.oldest || '';
+      paintChatHist(box, histRows, chatStoreN, histMore);
+    });
     return true;
   }
-  function chatHistoryMarkdown() {
-    const all = chatAll().slice().sort((a, b) => String(a.at || '') < String(b.at || '') ? -1 : 1);
+  function histLoadMore() {
+    if (!chatStoreOn || !histMore || !histCursor) return Promise.resolve(false);
+    const seq = histSeq;
+    return chatStorePage(HIST_PAGE, histCursor).then(r => {
+      if (!r || seq !== histSeq) return false;
+      histRows = histRows.concat(r.rows.slice().reverse());
+      histMore = !!r.hasMore;
+      histCursor = r.oldest || histCursor;
+      paintChatHist($('chatHistList'), histRows, chatStoreN, histMore);
+      return true;
+    }).catch(() => false);
+  }
+  /* 全库一次读完：只在导出时用，平时绝不整份读 */
+  function chatStoreAll() {
+    const a = chatNative();
+    if (!a || typeof a.chat_page !== 'function') return Promise.resolve(null);
+    const out = [];
+    const step = before => chatStorePage(500, before).then(r => {
+      if (!r || !r.rows) return out.length ? out : null;
+      out.unshift.apply(out, r.rows);
+      if (!r.hasMore || !r.oldest || out.length >= 40000) return out;
+      return step(r.oldest);
+    });
+    return Promise.resolve(step('')).catch(() => (out.length ? out : null));
+  }
+  function chatMdFrom(all) {
+    const list = (all || []).slice().sort((a, b) => String(a.at || '') < String(b.at || '') ? -1 : 1);
     const now = new Date();
     const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
     const lines = ['---', 'title: 鲸鱼娘聊天记录', 'date: ' + stamp, 'tags: [鲸鱼娘, 聊天记录]', '---', '',
       '# 鲸鱼娘 · 聊天记录', '', '导出时间：' + stamp, ''];
     let day = '';
-    all.forEach(m => {
+    list.forEach(m => {
       const at = String(m.at || '');
       const d = at.slice(0, 10);
       if (d && d !== day) { day = d; lines.push('', '## ' + d, ''); }
@@ -8255,6 +8302,9 @@
       if (m.think) lines.push('<details><summary>想过一会儿</summary>', '', String(m.think).trim(), '', '</details>', '');
     });
     return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+  }
+  function chatHistoryMarkdown() {
+    return chatMdFrom(chatAll());
   }
   function saveTextFile(name, text, mime) {
     try {
@@ -8269,9 +8319,15 @@
   }
   function exportChatHistory() {
     const stamp = todayKey();
-    const ok = saveTextFile('鲸鱼娘-聊天记录-' + stamp + '.md', chatHistoryMarkdown(), 'text/markdown');
-    showBubble(ok ? '导出好了，放到 Obsidian 库里就能看' : '导出没成功，稍后再试', 2400);
-    return ok;
+    /* 导出给全库：屏幕上只摆了一页，导出的不该只有一页 */
+    const go = all => {
+      const ok = saveTextFile('鲸鱼娘-聊天记录-' + stamp + '.md', chatMdFrom(all || chatAll()), 'text/markdown');
+      showBubble(ok ? '导出好了，放到 Obsidian 库里就能看' : '导出没成功，稍后再试', 2400);
+      return ok;
+    };
+    if (!chatStoreOn) return go(null);
+    chatStoreAll().then(all => go(all || chatAll()));
+    return true;
   }
   window.__chatHist = function (q) { return chatHistRows(q).map(m => ({ role: m.role, at: m.at, text: m.text })); };
   window.__chatHistRender = renderChatHist;
@@ -8284,6 +8340,8 @@
     search: chatStoreSearch, page: chatStorePage,
     state: () => ({ on: chatStoreOn, n: chatStoreN })
   };
+  window.__chatHistMore = histLoadMore;      // v145：面板翻下一屏
+  window.__chatStoreAll = chatStoreAll;      // v145：导出用的全库读法
 
   /* 清空聊天记录（两步确认，防手滑） */
 
@@ -8744,6 +8802,14 @@
     });
     if ($('chatHistQ')) $('chatHistQ').addEventListener('input', renderChatHist);
     if ($('chatHistExp')) $('chatHistExp').addEventListener('click', exportChatHistory);
+    if ($('chatHistMore')) $('chatHistMore').addEventListener('click', histLoadMore);
+    if ($('chatHistList')) {
+      // 滚到底自动续一屏：面板只有 150px 高，点按钮不如直接往下滑
+      $('chatHistList').addEventListener('scroll', e => {
+        const el = e.currentTarget;
+        if (histMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) histLoadMore();
+      });
+    }
     if ($('cfgForget')) $('cfgForget').addEventListener('click', () => {
       DB.mem = memNorm({ core: {}, items: [], legacyMigrated: true }, '');
       DB.chatMemo = '';

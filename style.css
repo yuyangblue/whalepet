@@ -2406,3 +2406,9 @@ body.collapsed #miniChat.on{flex:0 0 30px;min-width:30px}
    .open 那条高，展开后输入框只有 30px 宽，圈出来的光环还会压到「今天」上。 */
 body.collapsed #miniBar #miniChat.open{flex:1 1 100%;min-width:0}
 #miniBar.open #miniChat .row{flex:1 1 auto;min-width:0}
+
+/* v145：聊天记录面板的「更早」按钮——只在一页没读完时露出来 */
+#chatHistMore{border:1px solid #CDDCE6;background:#F7FBFD;color:#4A6C85;font-size:9px;
+  padding:2px 6px;border-radius:7px;cursor:pointer;line-height:1.5}
+#chatHistMore:hover{background:#EAF4F9;border-color:#A9C6D8}
+#chatHistMore:disabled{opacity:.5;cursor:default}
