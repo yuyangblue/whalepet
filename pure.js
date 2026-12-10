@@ -152,11 +152,81 @@
     return out || String(parts[0] || '').slice(0, 45);
   }
 
+  /* v151：把「今晚怎么排」算出来——纯函数，不碰模型也不写数据。
+     输入今天的课表、还没做的待办、快到的截止；输出几个 45 分钟的学习块，
+     撞上上课就往后挪，装不下就少排几块，绝不硬塞。确认前只是草案。 */
+  function planEvening(ctx) {
+    var c = ctx || {}, now = c.now || {};
+    var today = String(now.date || '');
+    var win = c.window || {};
+    function toMin(s) {
+      var p = String(s == null ? '' : s).split(':');
+      if (p.length < 2) return -1;
+      var h = parseInt(p[0], 10), m = parseInt(p[1], 10);
+      if (isNaN(h) || isNaN(m)) return -1;
+      return h * 60 + m;
+    }
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function toHm(n) { return pad2(Math.floor(n / 60)) + ':' + pad2(Math.round(n % 60)); }
+    var from = toMin(win.from || '19:30'), to = toMin(win.to || '22:30');
+    if (from < 0 || to < 0 || to - from < 45) {
+      return { ok: false, reason: '这段时间太短，排不进一个 45 分钟', blocks: [], conflicts: [] };
+    }
+    var BLOCK = 45, GAP = 10, MAX = 4;
+    /* 今天还剩的课：整段占住，块要绕开 */
+    var busy = [];
+    (c.courses || []).forEach(function (x) {
+      if (!x || Number(x.day) !== Number(now.dow) || !x.start) return;
+      var a = toMin(x.start);
+      if (a < 0) return;
+      var b = x.end ? toMin(x.end) : a + 95;
+      if (b <= a) b = a + 95;
+      if (b > from) busy.push({ a: a, b: b, name: x.name || '' });
+    });
+    /* 候选：过期的最急，其次今天带提醒的，其次今天没提醒的 */
+    var cands = [];
+    (c.todos || []).forEach(function (t) {
+      if (!t || t.done) return;
+      var d = String(t.date || '');
+      var overdue = d && d < today;
+      var isToday = !d || d === today;
+      if (!overdue && !isToday) return;
+      cands.push({ id: t.id || '', text: trimText(t.text, 24),
+                   w: overdue ? 0 : (t.at ? 1 : 2), date: d });
+    });
+    cands.sort(function (x, y) { return x.w - y.w || (x.date < y.date ? -1 : 1); });
+
+    var blocks = [], used = {}, cur = from;
+    while (cur + BLOCK <= to && blocks.length < MAX) {
+      var hit = null;
+      busy.forEach(function (b) {
+        if (cur + BLOCK > b.a && cur < b.b) hit = b;
+      });
+      if (hit) { cur = hit.b + GAP; continue; }
+      var pick = null;
+      for (var i = 0; i < cands.length; i++) {
+        if (!used[cands[i].text]) { pick = cands[i]; break; }
+      }
+      if (!pick) break;
+      used[pick.text] = 1;
+      blocks.push({ start: toHm(cur), end: toHm(cur + BLOCK), text: pick.text,
+                    todo_id: pick.id, source: pick.w === 0 ? 'overdue' : (pick.w === 1 ? 'today' : 'today' ) });
+      cur += BLOCK + GAP;
+    }
+    var conflicts = busy.filter(function (b) { return b.b > from && b.a < to; })
+      .map(function (b) { return { name: b.name, start: toHm(b.a), end: toHm(b.b) }; });
+    var spare = cands.filter(function (x) { return !used[x.text]; }).map(function (x) { return x.text; });
+    return { ok: true, reason: blocks.length ? '' : (cands.length ? '时间被课和课间占满了' : '今天没有要补的事'),
+             window: { from: toHm(from), to: toHm(to) },
+             blocks: blocks, conflicts: conflicts, left: spare.slice(0, 4) };
+  }
+
   return {
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,
-    trimText: trimText, fmtSize: fmtSize, offlineBrief: offlineBrief
+    trimText: trimText, fmtSize: fmtSize, offlineBrief: offlineBrief,
+    planEvening: planEvening
   };
 });

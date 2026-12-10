@@ -6685,6 +6685,7 @@
     todo_add: '记待办', todo_list: '看待办', todo_done: '划掉待办',
     todo_delete: '删待办', todo_update: '改待办', due_add: '加倒数日', day_brief: '理今天的安排',
     due_update: '改倒数日', due_delete: '删倒数日',
+    plan_draft: '排了排今晚', plan_apply: '把安排写进待办',
     course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
     checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
@@ -6785,6 +6786,50 @@
       saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
       return { ok: true, summary: '删掉了「' + r.hit.text.slice(0, 24) + '」' };
     },
+    plan_draft(a) {
+      const d = window.__planDraft(a || {});
+      if (!d.ok) return { ok: false, summary: d.reason || '这段时间排不出来' };
+      const head = d.blocks.length
+        ? '排了 ' + d.blocks.length + ' 块：' + d.blocks.map(b => b.start + ' ' + b.text).join('，')
+        : (d.reason || '今晚不用补什么');
+      const tail = d.conflicts.length ? '（要让开：' + d.conflicts.map(x => x.start + ' ' + x.name).join('、') + '）' : '';
+      return { ok: true, summary: head + tail, data: d };
+    },
+    plan_apply(a) {
+      const blocks = (a && Array.isArray(a.blocks)) ? a.blocks : [];
+      if (!blocks.length) return { ok: false, summary: '没有要写的块，先把草案拿出来' };
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) ? a.date : todayKey();
+      const applied = [], skipped = [];
+      blocks.forEach(b => {
+        const s = String((b && b.start) || '').trim();
+        if (!/^\d{1,2}:\d{2}$/.test(s)) { skipped.push('时间不是 HH:MM'); return; }
+        const p = s.split(':');
+        const at = date + 'T' + pad(+p[0]) + ':' + p[1];
+        const text = String((b && b.text) || '').trim();
+        const hit = b && b.todo_id ? (DB.todos || []).filter(t => t.id === b.todo_id)[0] : null;
+        if (hit) {
+          hit.date = date; hit.at = at; hit.done = false;
+          notified.delete(hit.id); saidForget('todo:' + hit.id);   // 挪到新时间，允许再响
+          applied.push({ text: hit.text, at: at, updated: true });
+          return;
+        }
+        if (!text) { skipped.push('空条目'); return; }
+        // 同一句话同一个时刻已经有了就不重复加，重复确认等于没按
+        if ((DB.todos || []).some(t => t.text === text && t.at === at && !t.done)) {
+          applied.push({ text: text, at: at, existed: true });
+          return;
+        }
+        DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, at: at, done: false, plan: true });
+        applied.push({ text: text, at: at });
+      });
+      if (!applied.length) return { ok: false, summary: '一条都没写进去：' + (skipped.join('、') || '参数不对') };
+      saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
+      return { ok: true,
+               summary: '写进待办 ' + applied.length + ' 条（' + date.slice(5) + '），到点会提醒'
+                 + (skipped.length ? '；跳过 ' + skipped.length + ' 条' : ''),
+               data: { date: date, applied: applied, skipped: skipped } };
+    },
+
     todo_update(a) {
       const r = toolFind(DB.todos, a.keyword);
       if (!r.hit) {
@@ -8148,6 +8193,31 @@
     return body ? '网没通，我先自己看一眼：' + body : '网没通，手头也没查出什么要说的，你忙你的';
   }
   window.__offlineBrief = localBrief;
+
+  /* v151：安排今晚。草案全在本地算（课表占位、过期优先），模型只负责把它讲成人话；
+     确认之前一个字节都不写，确认后按稳定 id 落到待办上。 */
+  function planCtx(a) {
+    a = a || {};
+    const now = new Date();
+    const dow = (now.getDay() + 6) % 7 + 1;
+    const today = ymd(now);
+    const isToday = !a.date || a.date === today;
+    const wk = currentWeek();
+    return {
+      now: { date: isToday ? today : String(a.date), dow: dow,
+             hm: pad(now.getHours()) + ':' + pad(now.getMinutes()) },
+      window: { from: a.from || '19:30', to: a.to || '22:30' },
+      todos: (DB.todos || []).map(t => ({ id: t.id, text: t.text, date: t.date || '',
+                                          at: t.at || '', done: !!t.done })),
+      courses: (getCourses() || [])
+        .filter(c => !c.tba && c.start && courseActive(c, wk, today))
+        .map(c => ({ name: c.name, day: c.day, start: c.start, end: c.end || '' }))
+    };
+  }
+  window.__planDraft = function (a) {
+    const d = PURE.planEvening ? PURE.planEvening(planCtx(a)) : null;
+    return d || { ok: false, reason: '这个版本没有排课函数', blocks: [], conflicts: [] };
+  };
 
   /* v147：开机看一眼台账——上次没跑完/没跑成的任务捞出来说一句，
      免得人以为它跑了（关窗那会儿的结果全在 bg_runs.json 里）。 */

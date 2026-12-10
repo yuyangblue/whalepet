@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v150'
+APP_VERSION = 'v151'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -300,6 +300,32 @@ AGENT_TOOLS += [
                         '加完今天就能打。'),
         'parameters': {'type': 'object', 'properties': {
             'name': {'type': 'string', 'description': '打卡任务名，短一点'}}, 'required': ['name']}}},
+]
+
+# v151：安排今晚——先出草案（本地算，带来源和让开的课），确认后才写进待办
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'plan_draft',
+        'description': ('给今晚排几个 45 分钟的学习块。用户说「今晚怎么安排」「帮我排一下晚上」时先用这个。'
+                        '它只出草案：每块带时间段和对应待办，撞课的会标出来。先说给人听，别直接写。'),
+        'parameters': {'type': 'object', 'properties': {
+            'from': {'type': 'string', 'description': '从几点开始 HH:MM，默认 19:30'},
+            'to': {'type': 'string', 'description': '到几点 HH:MM，默认 22:30'},
+            'date': {'type': 'string', 'description': '排哪天 YYYY-MM-DD，不填就是今天'},
+        }}}},
+    {'type': 'function', 'function': {
+        'name': 'plan_apply',
+        'description': ('把用户点头后的安排写进待办（到点会提醒）。只传他同意的那几块，'
+                        '可以删掉或改时间；带 todo_id 的会改原来那条，不带的新建。'),
+        'parameters': {'type': 'object', 'properties': {
+            'date': {'type': 'string', 'description': 'YYYY-MM-DD，默认今天'},
+            'blocks': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'start': {'type': 'string', 'description': 'HH:MM'},
+                'end': {'type': 'string', 'description': 'HH:MM，可空'},
+                'text': {'type': 'string', 'description': '这一块做什么'},
+                'todo_id': {'type': 'string', 'description': '草案里带的待办 id，有就改这一条'},
+            }, 'required': ['start', 'text']}},
+        }, 'required': ['blocks']}}},
 ]
 
 UPD_DIR = _app_dir() / 'update'
