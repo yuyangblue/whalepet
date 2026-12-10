@@ -275,6 +275,7 @@
         // 规则表要等权威数据落地后再种，否则会被这份 data.json 覆盖掉
         if (window.__schedBoot) window.__schedBoot();
         chatStoreBoot();   // v144：聊天原文库开起来，第一次会把 data.json 的 chat + chatOld 搬进去
+        bgBoot();          // v147：上次没跑完的后台任务，开机说一句
         const a0 = api();
         if (a0 && a0.log) a0.log('native data loaded: todos=' + DB.todos.length + ' tasks=' + DB.ckTasks.length);
       } catch (e) { /* ignore corrupt file */ }
@@ -5356,7 +5357,7 @@
   }
   function pushMsg(role, text, extra) {
     const arr = getChat();
-    const m = { id: newMsgId(), role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
+    const m = { id: (extra && extra.id) || newMsgId(), role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
     if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
     arr.push(m);
     if (arr.length > 60) {
@@ -7603,8 +7604,9 @@
   /* 跑一条规则。后端是异步的，cb(ok, err) 才是真结果——
      v139 修：以前把返回的 Promise 当「成功」，后端拒绝（没密钥 / 已有任务在跑）也照样记一次执行，
      一次性任务还被停用。 */
-  function schedFire(r, cb) {
+  function schedFire(r, cb, opt) {
     cb = cb || function () {};
+    opt = opt || {};
     if (r.action === 'local') {
       const fn = SCHED_OPS[r.op];
       if (!fn) return cb(false, '这条规则的本地动作不认识：' + (r.op || '（空）'));
@@ -7633,7 +7635,8 @@
       else cb(true, '');
     };
     try {
-      const p = bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet });
+      const p = bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet,
+                                      run_id: opt.runId || '', retry: !!opt.retry });
       if (p && typeof p.then === 'function') {
         p.then(finish, e => finish({ ok: false, err: String((e && e.message) || e) }));
       } else {
@@ -7707,7 +7710,7 @@
           }
           saveDB();
           if (typeof renderTasks === 'function') renderTasks();
-        });
+        }, { runId: 'rule:' + r.id + ':' + key, retry: isRetry });
       });
       if (n) saveDB();
     } finally {
@@ -7798,12 +7801,18 @@
     return schedTick() + n;
   };
 
-  /* 后台任务的结果：不抢前台的流式气泡，直接落一条消息 + 冒个泡 */
+  /* 后台任务的结果：不抢前台的流式气泡，直接落一条消息 + 冒个泡。
+     v147：带 run_id/attempt 的，消息 id 固定成 bg:<运行ID>:<尝试号>——
+     同一件事重发或迟到重投都只留一条，不会把同一句话说两遍。 */
   window.__agentSay = function (text, meta) {
     const raw = String(text || '').trim();
     if (!raw) return;
     const plain = stripEmoteTag(raw);
-    pushMsg('pet', raw);
+    const rid = meta && meta.run_id ? String(meta.run_id) : '';
+    const att = Number((meta && meta.attempt) || 0) || 1;
+    const mid = rid ? 'bg:' + rid + ':' + att : '';
+    if (mid && getChat().some(m => m && m.id === mid)) return;
+    pushMsg('pet', raw, mid ? { id: mid } : null);
     chatRender();
     const em = emoteOf(raw);
     if (em) setExp(em, 4200);
@@ -7814,6 +7823,33 @@
     }
     bumpAffinity(1, 'sched');
   };
+
+  /* v147：开机看一眼台账——上次没跑完/没跑成的任务捞出来说一句，
+     免得人以为它跑了（关窗那会儿的结果全在 bg_runs.json 里）。 */
+  function bgBoot() {
+    const a = api();
+    if (!a || typeof a.bg_runs !== 'function') return Promise.resolve(false);
+    return Promise.resolve(a.bg_runs(12)).then(r => {
+      const rows = (r && r.rows) || [];
+      const bad = rows.filter(x => x && (x.status === 'interrupted' || x.status === 'error'));
+      if (!bad.length) return false;
+      const seen = new Set(getChat().map(m => m && m.id));
+      const lines = [];
+      bad.slice(0, 3).forEach(x => {
+        const mid = 'bg:' + x.run_id + ':i';
+        if (seen.has(mid)) return;
+        const when = x.started ? new Date(x.started).toTimeString().slice(0, 5) : '';
+        const why = x.status === 'interrupted' ? '没跑完就退出了' : '没跑成';
+        lines.push({ id: mid, text: '上次「' + (x.title || '定时任务') + '」'
+          + (when ? when + ' ' : '') + why + '，要我重跑一遍吗' });
+      });
+      if (!lines.length) return false;
+      lines.forEach(l => pushMsg('sys', l.text, { id: l.id }));
+      chatRender();
+      showBubble(lines[0].text, 6000);
+      return true;
+    }).catch(() => false);
+  }
 
   /* ================= 记忆文件 / 目标（v120） =================
      以前「记忆」只活在 data.json 的字段里，用户看不见也改不了。
@@ -8407,6 +8443,17 @@
   };
   window.__chatHistMore = histLoadMore;      // v145：面板翻下一屏
   window.__chatStoreAll = chatStoreAll;      // v145：导出用的全库读法
+  window.__bgBoot = bgBoot;                  // v147：后台任务台账
+  window.__bgRuns = function (n) {
+    const a = api();
+    if (!a || typeof a.bg_runs !== 'function') return Promise.resolve(null);
+    return Promise.resolve(a.bg_runs(n || 12)).then(r => (r && r.rows) || []).catch(() => null);
+  };
+  window.__bgRun = function (rid) {
+    const a = api();
+    if (!a || typeof a.bg_run !== 'function') return Promise.resolve(null);
+    return Promise.resolve(a.bg_run(rid)).then(r => (r && r.run) || null).catch(() => null);
+  };
 
   /* 清空聊天记录（两步确认，防手滑） */
 

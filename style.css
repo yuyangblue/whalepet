@@ -2397,9 +2397,9 @@ body.collapsed #miniChat.on{flex:0 0 30px;min-width:30px}
 /* v143：窄窗底栏允许换行，输入气泡不再压住「今天」
    —— 输入态 flex:1 会把「今天/本周」挤出去，这里用 wrap 让它们落到第二行；
    同时把底栏真实高度写进 --miniBarH，今天/本周卡片跟着上移，不会盖住底栏。 */
-#miniBar{flex-wrap:wrap;justify-content:flex-start;row-gap:4px;column-gap:4px}
+#miniBar{flex-wrap:wrap;justify-content:flex-start;row-gap:4px;column-gap:6px}
 #miniSay{flex:0 0 30px;width:30px;height:30px}
-#miniBar #miniClock{margin-left:auto}
+#miniBar #miniClock{margin-left:0}
 #todayPop,#weekPop,#miniRecall{bottom:calc(var(--miniBarH, 30px) + 14px)}
 
 /* v143：输入行独占一整排。v142 的 body.collapsed #miniChat.on{flex:0 0 30px} 优先级比

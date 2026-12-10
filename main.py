@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v146'
+APP_VERSION = 'v147'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1804,6 +1804,13 @@ def _bing_search(q, n):
         return out
     return out
 
+def _new_run_id():
+    '''给一次后台任务起个能追的名字。同一件事重发时前端会带原来的 ID 过来。'''
+
+    raw = '%f|%d|%d|%f' % (time.time(), os.getpid(), threading.get_ident(), time.perf_counter())
+    return 'r' + hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -1820,6 +1827,7 @@ class Api:
         self._chat_win = None
         self._port = 0
         self._chat_url = ''
+        self._bg_cache = None      # 后台任务台账（v147）：运行 ID / 尝试 ID / 最终状态
 
     def _win_of(self, tag):
         """按窗口标签取 pywebview 窗口：'chat' 是独立聊天窗，其余都算桌宠主窗。"""
@@ -2087,6 +2095,102 @@ class Api:
         except Exception as e:
             _dbg('[chatdb] reset fail %r' % (e,))
             return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    # ---------- 后台任务的运行 ID / 尝试 ID（v147 · 第 2 阶段） ----------
+    # 以前后台任务跑完只在页面里说一句：关掉窗口就不知道成没成，重发还会重复插一条。
+    # 现在每次任务有个运行 ID，每次重发是一次尝试；结果落 bg_runs.json，
+    # 前端重发同一个 ID 直接拿原结果，重启后还能查到「到底成了没有」。
+    def _bg_runs_file(self):
+        return _app_dir() / 'bg_runs.json'
+
+    def _bg_load(self):
+        if getattr(self, '_bg_cache', None) is not None:
+            return self._bg_cache
+        runs = []
+        try:
+            d = json.loads(self._bg_runs_file().read_text('utf-8'))
+            if isinstance(d, list):
+                runs = [r for r in d if isinstance(r, dict) and r.get('run_id')]
+        except Exception:
+            runs = []
+        # 上次进程退出时还在跑：标成中断，否则重启后永远显示「在跑」
+        dirty = False
+        for r in runs:
+            if r.get('status') == 'running':
+                r['status'] = 'interrupted'
+                r['note'] = '进程退出时还没跑完'
+                r['ended'] = int(time.time() * 1000)
+                for a in (r.get('attempts') or []):
+                    if a.get('status') == 'running':
+                        a['status'] = 'interrupted'
+                dirty = True
+        self._bg_cache = runs
+        if dirty:
+            self._bg_save()
+        return runs
+
+    def _bg_save(self):
+        runs = getattr(self, '_bg_cache', None) or []
+        try:
+            p = self._bg_runs_file()
+            tmp = p.with_name('bg_runs.tmp')
+            tmp.write_text(json.dumps(runs[-60:], ensure_ascii=False), 'utf-8')
+            os.replace(tmp, p)
+        except Exception as e:
+            _dbg('[bg] save fail %r' % (e,))
+
+    def _bg_record(self, run_id):
+        rid = str(run_id or '').strip()
+        if not rid:
+            return None
+        return next((r for r in self._bg_load() if r.get('run_id') == rid), None)
+
+    def _bg_begin(self, run_id, title=''):
+        runs = self._bg_load()
+        rid = str(run_id or '').strip() or _new_run_id()
+        rec = next((r for r in runs if r.get('run_id') == rid), None)
+        if rec is None:
+            rec = {'run_id': rid, 'at': int(time.time() * 1000), 'attempt': 0,
+                   'status': 'new', 'title': str(title or '')[:60], 'attempts': []}
+            runs.append(rec)
+        elif title and not rec.get('title'):
+            rec['title'] = str(title)[:60]
+        return rid, rec
+
+    def _bg_start(self, rec):
+        n = int(rec.get('attempt') or 0) + 1
+        rec.update(status='running', attempt=n, started=int(time.time() * 1000), ended=0, text='', err='')
+        att = rec.setdefault('attempts', [])
+        att.append({'n': n, 'at': int(time.time() * 1000), 'status': 'running'})
+        rec['attempts'] = att[-8:]
+        self._bg_save()
+        return n
+
+    def _bg_finish(self, run_id, attempt, ok, text='', err=''):
+        rec = self._bg_record(run_id)
+        if not rec:
+            return
+        rec.update(status='done' if ok else 'error', ended=int(time.time() * 1000),
+                   text=str(text or '')[:2000], err=str(err or '')[:400])
+        for a in (rec.get('attempts') or []):
+            if a.get('n') == attempt:
+                a['status'] = 'done' if ok else 'error'
+                a['ended'] = rec['ended']
+        self._bg_save()
+
+    def bg_run(self, run_id):
+        '''js_api：按运行 ID 查一次任务（重发、重启后都靠它兜底）。'''
+
+        rec = self._bg_record(run_id)
+        if not rec:
+            return {'ok': False, 'err': '没有这个运行 ID', 'code': 'E_NO_RUN', 'run_id': str(run_id or '')}
+        return {'ok': True, 'run': rec}
+
+    def bg_runs(self, limit=10):
+        '''js_api：最近几次后台任务，最新的在前。'''
+
+        runs = sorted(self._bg_load(), key=lambda r: r.get('at') or 0, reverse=True)
+        return {'ok': True, 'rows': runs[:max(1, min(int(limit or 10), 40))]}
 
     def _key_file(self):
         return _app_dir() / 'chatkey.bin'
@@ -3176,10 +3280,15 @@ class Api:
         self._agent_cancel = True
         return {'ok': True}
 
-    def agent_bg(self, messages, cfg=None, meta=None):
-        '''js_api：调度器点着的后台任务。结果走 __agentSay，不抢前台的流式气泡。'''
+    def agent_bg(self, messages, cfg=None, meta=None, run_id=None):
+        '''js_api：调度器点着的后台任务。结果走 __agentSay，不抢前台的流式气泡。
+
+        run_id 由前端给（同一件事重发用同一个）：在跑就直接回「在跑」，跑完过就直接回原结果，
+        都不再请求模型、也不再往聊天里插第二条。
+        '''
 
         cfg = cfg or {}
+        meta = meta or {}
         base = str(cfg.get('base') or '').strip()
         key = str(cfg.get('key') or '').strip() or self._secret_key()
         model = str(cfg.get('model') or '').strip() or 'gpt-4o-mini'
@@ -3187,17 +3296,31 @@ class Api:
             return {'ok': False, 'err': '还没填接口地址'}
         if not key:
             return {'ok': False, 'err': '还没填 API Key'}
+        rid, rec = self._bg_begin(run_id or meta.get('run_id'), meta.get('title') or '')
+        if rec.get('status') == 'running':
+            return {'ok': False, 'err': '这个任务已经在跑了', 'code': 'E_RUNNING',
+                    'run_id': rid, 'attempt': rec.get('attempt')}
+        if rec.get('status') in ('done', 'error') and not meta.get('retry'):
+            # 重发同一个运行 ID：把原结果原样交回去（带 dedup 标记，前端据此不再插消息）
+            return {'ok': True, 'dedup': True, 'run_id': rid, 'attempt': rec.get('attempt'),
+                    'status': rec.get('status'), 'text': rec.get('text') or '',
+                    'cache': rec.get('status') == 'done'}
+        if getattr(self, '_bg_busy', False):
+            return {'ok': False, 'err': '另一个定时任务还在跑', 'code': 'E_BUSY', 'run_id': rid}
+        # 先占位再拖时间：慢响应期间同一个运行 ID 再来一次，看到的是「在跑」而不是又发一次
+        attempt = self._bg_start(rec)
+        meta2 = dict(meta)
+        meta2['run_id'] = rid
+        meta2['attempt'] = attempt
+        self._bg_busy = True
         try:
             _slow = int(os.environ.get('WHALEPET_SLOW_BG_MS', '0') or 0)
         except Exception:
             _slow = 0
         if _slow > 0:           # 验收用：把这次后台调用拖住，模拟模型慢响应
             time.sleep(min(_slow, 5000) / 1000.0)
-        if getattr(self, '_bg_busy', False):
-            return {'ok': False, 'err': '另一个定时任务还在跑'}
-        self._bg_busy = True
-        threading.Thread(target=self._agent_worker, args=(messages or [], base, key, model, cfg, True, meta or {}), daemon=True).start()
-        return {'ok': True}
+        threading.Thread(target=self._agent_worker, args=(messages or [], base, key, model, cfg, True, meta2), daemon=True).start()
+        return {'ok': True, 'run_id': rid, 'attempt': attempt}
 
     def _post_chat(self, url, key, payload, timeout=90):
         import urllib.request
@@ -3417,10 +3540,16 @@ class Api:
             time.sleep(0.02)
         self._emit('window.__chatDone && window.__chatDone(%s)' % json.dumps(text), win)
 
-    def _agent_bg_say(self, text, meta=None, win=None):
-        '''后台任务的结果：不走 typing/流式，直接落一条宠物消息 + 气泡。'''
+    def _agent_bg_say(self, text, meta=None, win=None, ok=True):
+        '''后台任务的结果：不走 typing/流式，直接落一条宠物消息 + 气泡。
+
+        先把最终状态写进台账再发页面：页面没开也能查到这次到底成了没有。'''
 
         text = str(text or '').strip()
+        meta = meta or {}
+        if meta.get('run_id'):
+            self._bg_finish(meta['run_id'], meta.get('attempt'), ok,
+                            text if ok else '', '' if ok else text)
         if not text:
             return
         self._emit(f'window.__agentSay && window.__agentSay({json.dumps(text, ensure_ascii=False)!s}, {json.dumps(meta or {}, ensure_ascii=False)!s})', win)
@@ -3449,7 +3578,11 @@ class Api:
                     payload['tools'] = AGENT_TOOLS + extra
                     payload['tool_choice'] = 'auto'
                 try:
+                    if bg:
+                        _dbg('[agent] bg POST %s run=%s' % (url, (meta or {}).get('run_id')))
                     data = self._post_chat(url, key, payload)
+                    if bg:
+                        _dbg('[agent] bg resp %d' % len(json.dumps(data, ensure_ascii=False)))
                 except Exception as e:
                     import urllib.error
                     if (not no_tools and isinstance(e, urllib.error.HTTPError)
@@ -3497,7 +3630,7 @@ class Api:
                 msg = str(e)[:200]
             _dbg(f'[agent] fail {msg!r}')
             if bg:
-                self._agent_bg_say('（定时任务没跑成：%s）' % msg[:80], meta)
+                self._agent_bg_say('（定时任务没跑成：%s）' % msg[:80], meta, ok=False)
             else:
                 self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(msg), target)
         finally:
