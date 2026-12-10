@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v147'
+APP_VERSION = 'v148'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -3630,7 +3630,10 @@ class Api:
                 msg = str(e)[:200]
             _dbg(f'[agent] fail {msg!r}')
             if bg:
-                self._agent_bg_say('（定时任务没跑成：%s）' % msg[:80], meta, ok=False)
+                m2 = dict(meta or {})
+                m2['failed'] = 1
+                m2['err'] = msg[:120]
+                self._agent_bg_say('（定时任务没跑成：%s）' % msg[:80], m2, ok=False)
             else:
                 self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(msg), target)
         finally:

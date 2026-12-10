@@ -113,11 +113,50 @@
     return (n / 1024 / 1024).toFixed(1) + ' MB';
   }
 
+  /* 断网也能自己说一句：不猜、不编，只把今天还欠着的事摊开。
+     输入全是本地已经有的状态（待办/课表/倒数日/专注/打卡），
+     输出压在一句半以内，给「模型没回话」兜底用。 */
+  function offlineBrief(ctx) {
+    var c = ctx || {}, now = c.now || {};
+    var today = String(now.date || ''), hm = String(now.hm || '23:59');
+    var pend = (c.todos || []).filter(function (t) {
+      return t && !t.done && (!t.date || String(t.date) <= today);
+    });
+    var names = pend.slice(0, 2).map(function (t) { return trimText(t.text, 8); }).filter(Boolean);
+    var best = null;
+    (c.courses || []).forEach(function (x) {
+      if (!x || !x.start || Number(x.day) !== Number(now.dow)) return;
+      if (String(x.start) < hm) return;
+      if (!best || String(x.start) < String(best.start)) best = x;
+    });
+    var due = (c.dues || []).filter(function (d) {
+      return d && d.date && String(d.date) <= String(now.tomorrow || today);
+    });
+    var parts = [];
+    if (pend.length) {
+      parts.push('还剩 ' + pend.length + ' 件' + (names.length ? '（' + names.join('、') + '）' : ''));
+    }
+    if (due.length) parts.push(trimText(due[0].name || '', 8) + ' 快到了');
+    if (best) parts.push(String(best.start) + ' 有' + trimText(best.name || '', 10));
+    if (!parts.length) {
+      if (Number(c.focusMin) > 0) parts.push('专心了 ' + Number(c.focusMin) + ' 分钟，别的没欠');
+      else parts.push('今天没欠什么');
+    }
+    if (Number(c.ckTotal) > 0) parts.push('打卡 ' + (Number(c.ckDone) || 0) + '/' + Number(c.ckTotal));
+    /* 一句半以内：装不下的整段丢掉，别把「打卡 1/」这种半截话留在外面 */
+    var out = '';
+    parts.forEach(function (p) {
+      var next = out ? out + '，' + p : p;
+      if (next.length <= 46) out = next;
+    });
+    return out || String(parts[0] || '').slice(0, 45);
+  }
+
   return {
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,
-    trimText: trimText, fmtSize: fmtSize
+    trimText: trimText, fmtSize: fmtSize, offlineBrief: offlineBrief
   };
 });

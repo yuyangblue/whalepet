@@ -7811,6 +7811,17 @@
     const rid = meta && meta.run_id ? String(meta.run_id) : '';
     const att = Number((meta && meta.attempt) || 0) || 1;
     const mid = rid ? 'bg:' + rid + ':' + att : '';
+    /* 模型没回话：换成本地的一句实话（还欠几件、下一节课、打卡进度），
+       失败原因只写进 debug.log，不往聊天里丢 HTTP 码。也不涨好感、不弹系统通知。 */
+    if (meta && meta.failed) {
+      const line = localBrief();
+      try { const a0 = api(); if (a0 && a0.log) a0.log('[offline] ' + raw.slice(0, 140)); } catch (e) { /* ignore */ }
+      if (mid && getChat().some(m => m && m.id === mid)) return;
+      pushMsg('sys', line, mid ? { id: mid } : null);
+      chatRender();
+      if (!(meta && meta.quiet)) showBubble(line, 7000);
+      return;
+    }
     if (mid && getChat().some(m => m && m.id === mid)) return;
     pushMsg('pet', raw, mid ? { id: mid } : null);
     chatRender();
@@ -7823,6 +7834,29 @@
     }
     bumpAffinity(1, 'sched');
   };
+
+  /* v148：模型不通的时候别只说「没跑成」——用手上已经有的状态说一句人话 */
+  function localBrief() {
+    const now = new Date();
+    const tom = new Date(now); tom.setDate(tom.getDate() + 1);
+    const today = ymd(now);
+    const dow = (now.getDay() + 6) % 7 + 1;      // 课表里 1=周一
+    const ctx = {
+      now: { date: today, tomorrow: ymd(tom),
+             hm: pad(now.getHours()) + ':' + pad(now.getMinutes()), dow: dow },
+      todos: (DB.todos || []).map(t => ({ text: t.text, date: t.date, done: !!t.done })),
+      courses: (DB.courses || []).map(c => ({ name: c.name, day: c.day, start: c.start })),
+      dues: (DB.dues || []).map(d => ({ name: d.name, date: d.date })),
+      focusMin: focusMinsOn(today),
+      ckDone: ckDoneOn(today),
+      ckTotal: getTasks().length
+    };
+    window.__lastBriefCtx = ctx;
+    let body = '';
+    try { body = (PURE.offlineBrief ? PURE.offlineBrief(ctx) : ''); } catch (e) { body = ''; }
+    return body ? '网没通，我先自己看一眼：' + body : '网没通，手头也没查出什么要说的，你忙你的';
+  }
+  window.__offlineBrief = localBrief;
 
   /* v147：开机看一眼台账——上次没跑完/没跑成的任务捞出来说一句，
      免得人以为它跑了（关窗那会儿的结果全在 bg_runs.json 里）。 */
