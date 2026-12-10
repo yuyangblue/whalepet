@@ -60,8 +60,14 @@
     d.week1 = d.week1 || '';    // 第 1 周周一日期，用来把「周次」换算成真实日期
     d.focus = d.focus || [];    // 专注记录 { d:'YYYY-MM-DD', min, at }
     d.doneDays = d.doneDays || {}; // v141：已归档的完成待办按天计数（清掉以后周报还能算）
-    d.chat = d.chat || [];      // 聊天记录（只留最近 60 条）
+    d.chat = d.chat || [];      // 聊天记录（窗口里只留最近 60 条，旧的在 chatOld）
+    d.chatOld = Array.isArray(d.chatOld) ? d.chatOld.slice(-5000) : [];  // v142：被挤出窗口的原文，留着查和导出
+    if (d.chat.length > 60) {   // 老存档可能还留着 60 条以上：读进来时也搬进 chatOld，别等到下次发消息才搬
+      d.chatOld = d.chatOld.concat(d.chat.slice(0, d.chat.length - 60)).slice(-5000);
+      d.chat = d.chat.slice(-60);
+    }
     d.rest = d.rest || {};      // 提醒开关
+    d.companion = (d.companion && typeof d.companion === 'object') ? d.companion : {}; // v142：陪伴档位 / 免打扰时段
     d.chatCfg = d.chatCfg || {}; // LLM 接口配置（本机明文存储）
     d.persona = (d.persona && typeof d.persona === 'object') ? d.persona : {};  // 性格（v136）：称呼/语气/撒娇/自定义设定
     d.ctxcfg = (d.ctxcfg && typeof d.ctxcfg === 'object') ? d.ctxcfg : {};      // v138：思考模式 / 自动压缩开关
@@ -138,6 +144,9 @@
           cur.persona = DB.persona;
           cur.ctxcfg = DB.ctxcfg;
           cur.ctx = DB.ctx;
+          // v142：接口地址/模型也是这个窗口能改的。不并回去，保存会被开窗时的旧值盖掉
+          cur.chatCfg = DB.chatCfg;
+          cur.companion = DB.companion;   // 陪伴档位也在这个窗口的「外观与角色」里改
           DB = normalizeDB(cur);
         }
       } catch (e) { /* ignore */ }
@@ -183,6 +192,8 @@
         localStorage.setItem(KEY, JSON.stringify(DB));
         archiveDone(false);        // 权威存档读进来后再清昨天的，别用 localStorage 的旧副本判断
         renderCalendar(); renderDue(); renderTodo(); renderCheckin();
+        if (typeof renderToday === 'function') renderToday();
+        if (typeof renderWeekly === 'function') renderWeekly();
         applySkin();
         applyTheme();   // 配色也存在 DB 里，读回后必须重挂 CSS filter
         saveDB();   // 把读到的数据写回，确保下次仍在
@@ -1350,7 +1361,7 @@
     }
     // 按需渲染，避免开机就画全部（面板小、数据多时明显掉帧）
     if (name === 'ck') renderCheckin();
-    if (name === 'focus') fxRender();
+    if (name === 'focus') { fxRender(); if (typeof renderFxEnd === 'function') renderFxEnd(); }
     if (name === 'todo') renderTodo();
     if (name === 'more') { subShow(''); refreshMoreCounts(); }
     if (name === 'chat') chatRender();
@@ -2093,6 +2104,7 @@
     if (!model) return;
     if (isFocusing()) return;                  // 专注时安静陪着，不表演
     if (!restCfg().idle) return;               // 用户在「更多 → 休息提醒」里关了
+    if (!companionAllow('idle')) return;       // v142：安静档 / 免打扰时段不轮播动作
     if (act && act.name !== 'idle') return;    // 正在表演，别打断
     const name = nextShow();
     playMotion(name, { onEnd: () => { if (!act) playMotion('idle'); } });
@@ -2607,6 +2619,7 @@
   let fx = { running: false, left: 25 * 60, total: 25 * 60, mode: 'work', endsAt: 0 };
   let fxTimer = 0;
   let fxBind = null;      // v140：从「今天」点进来的待办，本轮专注算在它头上
+  let fxEnd = null;       // v142：本轮结束后等主人决定「完成 / 再来 / 稍后」
 
   function fxSetMode(mode, mins) {
     if (fx.running) { fx.running = false; clearInterval(fxTimer); fxTimer = 0; }
@@ -2720,8 +2733,10 @@
     fx.running = true;
     fx.endsAt = Date.now() + fx.left * 1000;
     if (!fxTimer) fxTimer = setInterval(fxTick, 500);
+    fxEnd = null;
+    renderFxEnd();
     fxRender();
-    showBubble(fx.mode === 'break' ? '好好休息一下' : '我安静陪着你，加油', 2000);
+    companionSay('focus', fx.mode === 'break' ? '好好休息一下' : '我安静陪着你，加油', 2000);
     setExp('闭眼口水', 2600);
   }
 
@@ -2764,36 +2779,36 @@
     const mins = Math.round(fx.total / 60);
     if (wasWork) {
       const rec = recordFocus(mins, fxBind);
-      const bound = fxBind && fxBind.text ? fxBind.text : '';
-      if (fxBind && fxBind.id && fxBind.kind !== 'ck') {
-        const td = (DB.todos || []).filter(t => t.id === fxBind.id)[0];
-        if (td && !td.done) {
-          td.done = true;
-          td.doneAt = Date.now();
-          td.focusAt = rec.at;
-          saveDB();
-          renderTodo();
-        }
-      }
+      const bind = fxBind ? Object.assign({}, fxBind) : null;
+      const bound = bind && bind.text ? bind.text : '';
+      // v142：不再替主人自动勾待办。记完这一轮先问一句：完成 / 再来一轮 / 稍后继续
+      fxEnd = bind ? { bind: bind, rec: rec, mins: mins } : null;
       bumpAffinity(3, 'focus');
       petReact('done');
       setExp('开心兴奋', 5000);
       fxCelebrate();
       fxChime('focus');
       const label = bound
-        ? '「' + bound + '」这轮走完了' + (mins >= 1 ? '，' + mins + ' 分钟' : '') + '，起来动动吧'
+        ? '「' + bound + '」这轮走完了' + (mins >= 1 ? '，' + mins + ' 分钟' : '') + '，这件事算完成了吗？'
         : (mins >= 1 ? '专注 ' + mins + ' 分钟完成！起来动动吧' : '这一小轮完成，起来动动吧');
       showBubble(label, 6000);
       sysNotify('专注完成 🎉', (bound ? bound + ' · ' : '') + (mins >= 1 ? mins + ' 分钟' : '') + '，起来动动');
       moodApply({ joy: 8, trust: 1 });
-      // 收起态不方便翻到专注页：直接在小窗问一句回顾
+      // 收起态不方便翻到专注页：直接在小窗问一句回顾，顺带给出三选一
       if (typeof askMiniRecall === 'function' && document.body.classList.contains('collapsed')) {
         askMiniRecall(rec);
       }
       fxBind = null;
+      renderFxEnd();
       if (typeof renderToday === 'function') renderToday();
     } else {
-      setExp('星星眼', 3000);
+      // v142：休息时按陪伴档位换个反应，别每次都是同一张脸
+      const mode = companionCfg().mode;
+      if (mode === 'quiet') setExp('闭眼口水', 3200);
+      else {
+        setExp(mode === 'active' ? '星星眼' : '开心兴奋', 3000);
+        try { playMotion('nod', { onEnd: () => { if (!act) playMotion('idle'); } }); } catch (e) { /* ignore */ }
+      }
       showBubble('休息结束，继续？', 3000);
       fxChime('break');
       sysNotify('休息结束', '准备好了就再来一轮');
@@ -2802,12 +2817,96 @@
     fxRender();
     renderWeekly();
   }
+
+  /* v142 专注结束三选一：只改待办状态，时长和回顾在上面的 recordFocus 里已经落盘 */
+  function markTodoDone(id, at) {
+    if (!id) return false;
+    const td = (DB.todos || []).filter(t => t.id === id)[0];
+    if (!td || td.done) return false;
+    td.done = true;
+    td.doneAt = Date.now();
+    if (at) td.focusAt = at;
+    saveDB();
+    if (typeof renderTodo === 'function') renderTodo();
+    if (typeof renderToday === 'function') renderToday();
+    return true;
+  }
+  function renderFxEnd() {
+    const card = $('fxEndCard');
+    if (!card) return;
+    const collapsedNow = document.body.classList.contains('collapsed');
+    const show = !!(fxEnd && !collapsedNow);
+    card.hidden = !show;
+    if (show) {
+      const b = fxEnd.bind || {};
+      const hasTodo = !!(b.id && b.kind !== 'ck');
+      const t = $('fxEndTitle'), task = $('fxEndTask'), done = card.querySelector('[data-fxend="done"]');
+      if (t) t.textContent = '这轮 ' + (fxEnd.mins || 0) + ' 分钟，结束了';
+      if (task) task.textContent = b.text ? '「' + b.text + '」' : '自由专注';
+      if (done) done.hidden = !hasTodo;
+      // 面板矮，按钮容易被挤到可视区外：展开时把卡片滚进来
+      setTimeout(() => {
+        const on = document.querySelector('.view.on');
+        if (!on || on.dataset.view !== 'focus') return;
+        try { card.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
+      }, 120);
+    }
+    const row = $('miniEndRow');
+    if (row && !$('miniRecall').hidden) {
+      row.hidden = !fxEnd;
+      const d2 = row.querySelector('[data-fxend="done"]');
+      if (d2) d2.hidden = !(fxEnd && fxEnd.bind && fxEnd.bind.id && fxEnd.bind.kind !== 'ck');
+    }
+  }
+  function fxChoose(kind) {
+    const e = fxEnd;
+    if (!e) return false;
+    const b = e.bind || {};
+    // 小窗里可能一边写了回顾一边点按钮，先把那句留住
+    const rb = $('miniRecall');
+    if (rb && !rb.hidden && typeof saveMiniRecall === 'function') saveMiniRecall();
+    if (kind === 'done') {
+      markTodoDone(b.id, e.rec && e.rec.at);
+      fxEnd = null;
+      hideFxEndAndRecall();
+      showBubble(b.text ? '好，把「' + b.text + '」划掉了' : '这轮完成了', 2200);
+    } else if (kind === 'again') {
+      fxEnd = null;
+      hideFxEndAndRecall();
+      fxBind = b.id || b.text ? Object.assign({}, b) : null;
+      fxSetMode('work', fxCfg.work);
+      fxStartStop();
+      showBubble((b.text ? '再来一轮：' + b.text : '再来一轮专注') + '（' + fxCfg.work + ' 分钟）', 2600);
+    } else {
+      fxEnd = null;
+      hideFxEndAndRecall();
+      showBubble('行，先放着，待办还在', 2000);
+    }
+    if (typeof renderToday === 'function') renderToday();
+    if (typeof renderWeekly === 'function') renderWeekly();
+    return true;
+  }
+  function hideFxEndAndRecall() {
+    const card = $('fxEndCard');
+    if (card) card.hidden = true;
+    const row = $('miniEndRow');
+    if (row) row.hidden = true;
+    const box = $('miniRecall');
+    if (box) box.hidden = true;
+    setTimeout(refreshHitRects, 30);
+  }
+  window.__fxEndState = function () {
+    return fxEnd ? { todo: fxEnd.bind && fxEnd.bind.text || '', id: fxEnd.bind && fxEnd.bind.id || '',
+                     kind: fxEnd.bind && fxEnd.bind.kind || '', mins: fxEnd.mins,
+                     cardHidden: !!($('fxEndCard') || {}).hidden } : null;
+  };
+  window.__fxChoose = function (k) { return fxChoose(k); };
   function recordFocus(mins, bind) {
     DB.focus = DB.focus || [];
     const rec = { d: todayKey(), min: mins, at: Date.now(), recall: '' };
     if (bind && bind.text) { rec.todo = String(bind.text).slice(0, 40); rec.todoId = bind.id || ''; }
     DB.focus.push(rec);
-    const cut = new Date(Date.now() - 90 * 86400000);
+    const cut = new Date(Date.now() - 365 * 86400000);
     DB.focus = DB.focus.filter(x => new Date(x.d) >= cut);
     saveDB();
     return rec;
@@ -2864,9 +2963,18 @@
     input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) input.blur(); });
     const main = $('fxMain'), reset = $('fxReset');
     if (main) main.addEventListener('click', fxStartStop);
+    [$('fxEndCard'), $('miniEndRow')].forEach(el => {
+      if (!el) return;
+      el.addEventListener('click', e => {
+        const b = e.target.closest('[data-fxend]');
+        if (b) fxChoose(b.dataset.fxend);
+      });
+    });
     if (reset) reset.addEventListener('click', () => {
       fx.running = false; clearInterval(fxTimer); fxTimer = 0;
+      fxEnd = null;
       fxSetMode('work', fxCfg.work);
+      renderFxEnd();
       fxRender();
       showBubble('重置了，从头来', 1400);
     });
@@ -3265,10 +3373,20 @@
     }
     return all ? Math.round(hit / all * 100) : null;
   }
+  let wkOffset = 0;   // v142：周报往期翻页，0=本周，1=上一周…
+  function weekStartAt(off) {
+    const d = weekStart();
+    if (off) d.setDate(d.getDate() - 7 * off);
+    return d;
+  }
   function renderWeekly() {
     const bars = $('wkBars'), nums = $('wkNums'), head = $('wkHead'), tip = $('wkTip');
     if (!bars) return;
-    const mon = weekStart();
+    const mon = weekStartAt(wkOffset);
+    const range = $('wkRange'), prev = $('wkPrev'), next = $('wkNext');
+    if (range) range.textContent = wkOffset === 0 ? '本周' : ('往回 ' + wkOffset + ' 周');
+    if (prev) prev.disabled = false;
+    if (next) next.disabled = wkOffset === 0;
     const days = [];
     for (let i = 0; i < 7; i++) {
       const d = new Date(mon); d.setDate(mon.getDate() + i);
@@ -3330,12 +3448,158 @@
       const recallN = rounds.filter(r => r.recall).length;
       const total = rounds.reduce((a, r) => a + (r.min || 0), 0);
       sum.textContent = rounds.length
-        ? ('这周 ' + rounds.length + ' 轮 · ' + total + ' 分钟'
+        ? ((wkOffset ? '这一周 ' : '这周 ') + rounds.length + ' 轮 · ' + total + ' 分钟'
           + (top ? ' · 花最多的是「' + top + '」' + by[top] + ' 分钟' : '')
           + (recallN ? ' · ' + recallN + ' 条回顾' : ' · 还没有回顾'))
         : '开始第一轮专注后，这里会一行行攒起来';
     }
   }
+
+  /* ---- v142 往期周报导出 / 数据备份与恢复 ----
+     周报导出成带 frontmatter 的 Markdown，直接丢进 Obsidian 库就能归档；
+     备份只包含课表、待办、专注、倒数日和打卡，恢复前先 snapshot()，后悔了能撤销。 */
+  function weekMarkdown(off) {
+    const mon = weekStartAt(off || 0);
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(mon); d.setDate(mon.getDate() + i);
+      days.push({ ds: ymd(d), label: '一二三四五六日'[i], min: focusMinsOn(ymd(d)), ck: ckDoneOn(ymd(d)), todo: todoDoneOn(ymd(d)) });
+    }
+    const a = days[0].ds, b = days[6].ds;
+    const rounds = (DB.focus || []).filter(r => r.d >= a && r.d <= b).sort((x, y) => (x.at || 0) - (y.at || 0));
+    const totalMin = days.reduce((s, x) => s + x.min, 0);
+    const totalCk = days.reduce((s, x) => s + x.ck, 0);
+    const totalTodo = days.reduce((s, x) => s + x.todo, 0);
+    const lines = ['---', 'title: 鲸鱼娘学习周报 ' + a + ' ~ ' + b, 'date: ' + todayKey(),
+      'tags: [鲸鱼娘, 学习周报]', '---', '', '# 学习周报 · ' + a.replace(/-/g, '/') + ' — ' + b.replace(/-/g, '/'), '',
+      '- 专注分钟：' + totalMin, '- 打卡次数：' + totalCk, '- 完成待办：' + totalTodo,
+      '- 专注轮次：' + rounds.length, ''];
+    days.forEach(x => {
+      if (!x.min && !x.ck && !x.todo) return;
+      lines.push('- 周' + x.label + '（' + x.ds.slice(5).replace('-', '/') + '）：' + x.min + ' 分钟 · '
+        + x.ck + ' 次打卡 · ' + x.todo + ' 件待办');
+    });
+    lines.push('', '## 每一轮', '');
+    if (!rounds.length) lines.push('这周没有专注记录。');
+    rounds.forEach(r => {
+      lines.push('- ' + r.d.slice(5).replace('-', '/') + ' · ' + (r.todo || '自由专注') + ' · ' + (r.min || 0) + ' 分钟'
+        + (r.recall ? '：' + r.recall : ''));
+    });
+    lines.push('', '> 由鲸鱼娘导出。', '');
+    return lines.join('\n');
+  }
+  function exportWeekly() {
+    const mon = weekStartAt(wkOffset);
+    const d = new Date(mon); const end = new Date(mon); end.setDate(mon.getDate() + 6);
+    const name = '鲸鱼娘-学习周报-' + ymd(mon) + '-' + ymd(end) + '.md';
+    const ok = saveTextFile(name, weekMarkdown(wkOffset), 'text/markdown');
+    const msg = $('wkMsg');
+    if (msg) msg.textContent = ok ? '导出好了：' + name + '（放进 Obsidian 库即可）' : '导出没成功';
+    showBubble(ok ? '周报导出好了，放 Obsidian 里吧' : '导出没成功', 2600);
+    return ok;
+  }
+  function backupText() {
+    const o = {
+      v: 1, at: new Date().toISOString(), app: '鲸鱼娘',
+      week1: DB.week1 || '', courses: DB.courses || [], todos: DB.todos || [],
+      dues: DB.dues || [], focus: DB.focus || [], ckTasks: DB.ckTasks || [],
+      doneDays: DB.doneDays || {}, rest: DB.rest || {},
+    };
+    return JSON.stringify(o, null, 2);
+  }
+  function backupData() {
+    const d = new Date(), stamp = ymd(d);
+    const ok = saveTextFile('鲸鱼娘-数据备份-' + stamp + '.json', backupText(), 'application/json');
+    const msg = $('wkMsg');
+    if (msg) msg.textContent = ok ? '备份好了：课程 ' + (DB.courses || []).length + ' 门 · 待办 '
+      + (DB.todos || []).length + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮' : '备份没成功';
+    showBubble(ok ? '数据备份好了' : '备份没成功', 2400);
+    return ok;
+  }
+  function applyBackup(o) {
+    if (!o || typeof o !== 'object') return { ok: false, err: '不是备份文件' };
+    const has = ['courses', 'todos', 'focus', 'dues', 'ckTasks'].some(k => Array.isArray(o[k]));
+    if (!has) return { ok: false, err: '文件里没有课表/待办/专注记录' };
+    snapshot();
+    if (typeof o.week1 === 'string') DB.week1 = o.week1;
+    if (Array.isArray(o.courses)) DB.courses = o.courses;
+    if (Array.isArray(o.todos)) DB.todos = o.todos;
+    if (Array.isArray(o.dues)) DB.dues = o.dues;
+    if (Array.isArray(o.focus)) DB.focus = o.focus;
+    if (Array.isArray(o.ckTasks)) DB.ckTasks = o.ckTasks;
+    if (o.doneDays && typeof o.doneDays === 'object') DB.doneDays = o.doneDays;
+    if (o.rest && typeof o.rest === 'object') DB.rest = o.rest;
+    saveDB();
+    renderTodo(); renderDue(); renderCheckin(); renderCalendar(); renderWeekly(); renderToday();
+    const msg = $('wkMsg');
+    const s = '已恢复：课程 ' + (DB.courses || []).length + ' 门 · 待办 ' + (DB.todos || []).length
+      + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮';
+    if (msg) msg.textContent = s;
+    showBubble('恢复好了，课表待办都回来了', 2600);
+    return { ok: true, msg: s };
+  }
+  let restorePending = null;
+  function bindWeekly() {
+    const prev = $('wkPrev'), next = $('wkNext'), exp = $('wkExport'), bak = $('wkBackup');
+    if (prev) prev.addEventListener('click', () => {
+      wkOffset = Math.min(52, wkOffset + 1);
+      renderWeekly();
+    });
+    if (next) next.addEventListener('click', () => {
+      wkOffset = Math.max(0, wkOffset - 1);
+      renderWeekly();
+    });
+    if (exp) exp.addEventListener('click', exportWeekly);
+    if (bak) bak.addEventListener('click', backupData);
+    const res = $('wkRestore'), file = $('wkRestoreFile'), msg = $('wkMsg');
+    if (res && file) {
+      res.addEventListener('click', () => {
+        if (restorePending) {
+          const r = applyBackup(restorePending);
+          restorePending = null;
+          res.textContent = '从备份恢复';
+          if (!r.ok && msg) msg.textContent = r.err;
+          return;
+        }
+        file.value = '';
+        file.click();
+      });
+      file.addEventListener('change', () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const o = JSON.parse(String(reader.result || ''));
+            const has = ['courses', 'todos', 'focus', 'dues', 'ckTasks'].some(k => Array.isArray(o[k]));
+            if (!has) { if (msg) msg.textContent = '这个文件里没有课表/待办/专注记录'; return; }
+            restorePending = o;
+            res.textContent = '确认恢复（会覆盖）';
+            if (msg) msg.textContent = '读到了备份。再点一次「确认恢复」才会写入；当前数据会先存一份撤销点。';
+          } catch (e) { if (msg) msg.textContent = '读不懂这个 JSON：' + String(e.message || e).slice(0, 60); }
+        };
+        reader.readAsText(f, 'utf-8');
+      });
+    }
+  }
+  window.__wkOffset = function (n) {
+    if (typeof n === 'number') { wkOffset = Math.max(0, n); renderWeekly(); }
+    return wkOffset;
+  };
+  window.__weekMd = function (off) { return weekMarkdown(typeof off === 'number' ? off : wkOffset); };
+  window.__backupText = backupText;
+  window.__restoreBackup = function (json) {
+    let o = json;
+    if (typeof json === 'string') { try { o = JSON.parse(json); } catch (e) { return { ok: false, err: 'JSON 坏了' }; } }
+    return applyBackup(o);
+  };
+  window.__backupNow = backupData;
+  window.__weeklyState = function () {
+    return { off: wkOffset, head: ($('wkHead') || {}).textContent || '',
+             nums: ($('wkNums') || {}).textContent || '',
+             listN: ($('wkList') || {}).querySelectorAll ? $('wkList').querySelectorAll('.wkrow').length : 0,
+             msg: ($('wkMsg') || {}).textContent || '' };
+  };
 
   /* ================= 天气 =================
      wttr.in 的 lang_zh 对一些码（比如 149 烟霾）不翻译，直接返回英文，
@@ -3412,6 +3676,81 @@
     if (r.idle === undefined) r.idle = true;
     return r;
   }
+  /* v142：陪伴档位。安静=少说话少动作；普通=按原来的节奏；主动=免打扰时段外更爱搭话。
+     免打扰时段对三者都生效，只有直接回应（结果/用户主动问）不受影响。 */
+  function companionCfg() {
+    DB.companion = DB.companion || {};
+    const c = DB.companion;
+    if (['quiet', 'normal', 'active'].indexOf(c.mode) < 0) c.mode = 'normal';
+    if (!/^\d{2}:\d{2}$/.test(c.qStart || '')) c.qStart = '23:00';
+    if (!/^\d{2}:\d{2}$/.test(c.qEnd || '')) c.qEnd = '07:00';
+    return c;
+  }
+  function inQuietHours() {
+    const c = companionCfg();
+    const now = new Date();
+    const n = now.getHours() * 60 + now.getMinutes();
+    const a = hm2min(c.qStart), b = hm2min(c.qEnd);
+    if (a === b) return false;
+    return a < b ? (n >= a && n < b) : (n >= a || n < b);
+  }
+  function companionAllow(kind) {
+    if (kind === 'result' || kind === 'direct') return true;
+    if (inQuietHours()) return false;
+    if (companionCfg().mode === 'quiet') return false;
+    return true;
+  }
+  function companionSay(kind, text, ms) {
+    if (!companionAllow(kind)) return false;
+    showBubble(text, ms);
+    return true;
+  }
+  function syncCompanionUI() {
+    const c = companionCfg();
+    document.querySelectorAll('[data-cm]').forEach(b => b.classList.toggle('on', b.dataset.cm === c.mode));
+    if ($('compQS')) $('compQS').value = c.qStart;
+    if ($('compQE')) $('compQE').value = c.qEnd;
+    if ($('compHint')) {
+      const m = { quiet: '安静：不主动搭话，专注时也不打扰', normal: '普通：按原来的节奏陪你', active: '主动：免打扰时段外更爱说话' };
+      $('compHint').textContent = m[c.mode] + ' · 免打扰 ' + c.qStart + '–' + c.qEnd;
+    }
+  }
+  function bindCompanion() {
+    document.querySelectorAll('[data-cm]').forEach(b => {
+      if (b.dataset.cmBound) return;
+      b.dataset.cmBound = '1';
+      b.addEventListener('click', () => {
+        companionCfg().mode = b.dataset.cm;
+        saveDB(); syncCompanionUI();
+      });
+    });
+    ['compQS', 'compQE'].forEach(id => {
+      const el = $(id);
+      if (!el || el.dataset.cmBound) return;
+      el.dataset.cmBound = '1';
+      el.addEventListener('change', () => {
+        const v = String(el.value || '');
+        if (!/^\d{2}:\d{2}$/.test(v)) return;
+        companionCfg()[id === 'compQS' ? 'qStart' : 'qEnd'] = v;
+        saveDB(); syncCompanionUI();
+      });
+    });
+    syncCompanionUI();
+  }
+  window.__companion = function (mode, qs, qe) {
+    const c = companionCfg();
+    if (mode) c.mode = mode;
+    if (qs) c.qStart = qs;
+    if (qe) c.qEnd = qe;
+    saveDB(); syncCompanionUI();
+    return { mode: c.mode, qStart: c.qStart, qEnd: c.qEnd, quietNow: inQuietHours() };
+  };
+  window.__companionState = function () {
+    const c = companionCfg();
+    return { mode: c.mode, qStart: c.qStart, qEnd: c.qEnd, quietNow: inQuietHours(),
+             allowIdle: companionAllow('idle'), allowCare: companionAllow('care'),
+             allowResult: companionAllow('result') };
+  };
   /* 专注中（且不是休息段）→ 待机表演和自言自语都停 */
   function isFocusing() { return !!(fx && fx.running && fx.mode === 'work'); }
 
@@ -3430,9 +3769,11 @@
       if (now - restLastActive < 5 * 60000) {
         if (!sitWarned && now - sitMark >= 50 * 60000) {
           sitWarned = true;
-          petReact('alert');
-          showBubble('坐了快一小时了，起来走两步吧', 4200);
-          notify('该起来走走了', '已经连续坐了 50 分钟');
+          if (companionAllow('care')) {
+            petReact('alert');
+            showBubble('坐了快一小时了，起来走两步吧', 4200);
+            notify('该起来走走了', '已经连续坐了 50 分钟');
+          }
         }
       } else if (now - restLastActive >= 15 * 60000) {
         sitMark = now; sitWarned = false;      // 人不在，重新计时
@@ -3444,9 +3785,11 @@
       const h = new Date().getHours();
       if ((h >= 23 || h < 6) && nightWarnedHour !== h) {
         nightWarnedHour = h;
-        setExp('闭眼口水', 3000);
-        showBubble(pick(['这么晚了…早点睡吧', '明天再弄也来得及', '熬夜会变笨的哦']), 3600);
-        notify('该睡了', '已经 ' + h + ' 点了');
+        if (companionAllow('care')) {
+          setExp('闭眼口水', 3000);
+          showBubble(pick(['这么晚了…早点睡吧', '明天再弄也来得及', '熬夜会变笨的哦']), 3600);
+          notify('该睡了', '已经 ' + h + ' 点了');
+        }
       }
     }
   }
@@ -4792,6 +5135,28 @@
     }).catch(() => false);
   }
 
+  /* v142：两个窗口各有一份 DB 快照。在一个窗口保存接口地址/模型后，
+     另一个窗口要把这段配置同步过来，否则它下一次随手保存又会写回旧值。 */
+  function syncChatCfgFromStore() {
+    let cur = null;
+    try { cur = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return false; }
+    if (!cur) return false;
+    if (cur.chatCfg) {
+      const c = chatCfg();
+      ['base', 'key', 'model'].forEach(k => {
+        if (typeof cur.chatCfg[k] === 'string') c[k] = cur.chatCfg[k];
+      });
+    }
+    if (cur.companion && typeof cur.companion === 'object') {
+      DB.companion = Object.assign({}, DB.companion || {}, cur.companion);
+      if (typeof syncCompanionUI === 'function') syncCompanionUI();
+    }
+    if (typeof window.__fillCfg === 'function') window.__fillCfg();
+    stRefresh();
+    return true;
+  }
+  window.__syncChatCfg = syncChatCfgFromStore;
+
   // 旧版把 key 明文存在 data.json：搬到 DPAPI 密文里，然后抹掉明文。
   // 必须在 pywebview 桥就绪之后再跑，否则 api() 还是 null。
   function migrateChatKey() {
@@ -4833,8 +5198,11 @@
     if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
     arr.push(m);
     if (arr.length > 60) {
-      // 挤出去的旧话别直接扔：压成一行编年史，之后还能被召回
-      digestPush(arr.slice(0, arr.length - 60));
+      // 挤出去的旧话别直接扔：原文进 chatOld（可查/可导出），再压一行编年史留着召回
+      const drop = arr.slice(0, arr.length - 60);
+      DB.chatOld = (DB.chatOld || []).concat(drop);
+      if (DB.chatOld.length > 5000) DB.chatOld = DB.chatOld.slice(-5000);
+      digestPush(drop);
       DB.chat = arr.slice(-60);
     }
     saveDB();
@@ -6552,6 +6920,7 @@
           + '<span class="tp-go">' + (x.done ? '再来一轮 ›' : '打卡 ›') + '</span></div>';
       }).join('') : '<div class="tp-none">还没有打卡任务，下面加一个</div>';
     }
+    renderWeek();
   }
   function ckStartFocus(id) {
     const ck = getTasks().find(x => x.id === id);
@@ -6580,13 +6949,145 @@
     showBubble('加了打卡「' + name + '」，点它就能打卡并开始专注', 3000);
     return true;
   }
+  /* ---- v142 小窗「本周」：往后看七天，课程 / 截止 / 未完成待办一处看完 ----
+     第一版只做列表和「移到明天」，不在这里改时间；打开桌宠就知道接下来忙什么。 */
+  function nextSevenDays() {
+    const out = [];
+    const base = new Date(); base.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(base); d.setDate(base.getDate() + i);
+      out.push({ ds: ymd(d), d: d, off: i });
+    }
+    return out;
+  }
+  function weekCoursesOn(ds) {
+    const wd = ((new Date(ds + 'T00:00:00').getDay() + 6) % 7) + 1;
+    const wk = weekOfOnlyDate(ds);
+    return getCourses().filter(c => c.day === wd && courseActive(c, wk, ds))
+      .sort((a, b) => hm2min(a.start) - hm2min(b.start));
+  }
+  function weekTodosOn(ds, off) {
+    const all = (DB.todos || []).filter(t => !t.done);
+    return all.filter(t => {
+      const d = t.date || (t.at ? t.at.slice(0, 10) : '');
+      if (!d) return off === 0;                  // 没定时间的只在今天列出来
+      if (off === 0 && d < ds) return true;      // 逾期的事放今天，别装作没看见
+      return d === ds;
+    }).sort((a, b) => {
+      const ka = a.at || (a.date ? a.date + 'T23:59' : '9999');
+      const kb = b.at || (b.date ? b.date + 'T23:59' : '9999');
+      return ka < kb ? -1 : (ka > kb ? 1 : 0);
+    });
+  }
+  function weekDuesOn(ds) {
+    return (DB.dues || []).filter(x => x.date === ds);
+  }
+  function lastWeekSummary() {
+    const mon = weekStart(); const start = new Date(mon); start.setDate(mon.getDate() - 7);
+    const end = new Date(start); end.setDate(start.getDate() + 6);
+    const a = ymd(start), b = ymd(end);
+    const rounds = (DB.focus || []).filter(r => r.d >= a && r.d <= b);
+    if (!rounds.length) return { text: '上周还没有专注记录', n: 0, min: 0 };
+    const min = rounds.reduce((s, r) => s + (r.min || 0), 0);
+    return { text: '上周 ' + rounds.length + ' 轮 · ' + min + ' 分钟', n: rounds.length, min: min };
+  }
+  function renderWeek() {
+    const body = $('wkpBody'), sum = $('wkpSummary'), nEl = $('weekBtnN'), last = $('wkpLast');
+    if (!body) return;
+    const days = nextSevenDays();
+    let totalCourses = 0, totalTasks = 0;
+    const html = days.map((x, i) => {
+      const cs = weekCoursesOn(x.ds), dues = weekDuesOn(x.ds), todos = weekTodosOn(x.ds, x.off);
+      totalCourses += cs.length; totalTasks += dues.length + todos.length;
+      const label = i === 0 ? '今天' : (i === 1 ? '明天' : (i === 6 ? '周日' : WD_NAMES[((new Date(x.ds + 'T00:00:00').getDay() + 6) % 7)]));
+      const head = '<div class="wkp-dh"><b>' + label + '</b><em>' + x.ds.slice(5).replace('-', '/') + '</em></div>';
+      const lines = [];
+      cs.forEach(c => lines.push('<div class="wkp-line"><i>课</i><span>' + (c.start || '待定') + ' ' + esc(c.name)
+        + (c.place ? ' · ' + esc(c.place) : '') + '</span></div>'));
+      dues.forEach(d => lines.push('<div class="wkp-line"><i>截止</i><span class="over">' + esc(d.name) + '</span></div>'));
+      todos.forEach(t => {
+        const over = !!(t.date && t.date < todayKey()) || !!(t.at && t.at.slice(0, 10) < todayKey());
+        const w = todoWhen(t);
+        lines.push('<div class="wkp-line"><i>待办</i><span' + (over ? ' class="over"' : '') + '>' + esc(t.text)
+          + (w ? ' · ' + w : '') + '</span><button class="wkp-mv" data-mv="' + t.id + '" title="挪到明天">→明天</button></div>');
+      });
+      if (!lines.length) lines.push('<div class="wkp-none">空着</div>');
+      return '<div class="wkp-day">' + head + lines.join('') + '</div>';
+    }).join('');
+    body.innerHTML = html;
+    if (sum) sum.textContent = totalCourses + ' 节课 · ' + totalTasks + ' 件事';
+    if (nEl) {
+      const n = totalTasks;
+      nEl.hidden = !n;
+      nEl.textContent = n;
+    }
+    const lw = lastWeekSummary();
+    if (last) last.textContent = lw.text + ' · 翻周报能看明细';
+  }
+  function moveTodoToTomorrow(id) {
+    const t = (DB.todos || []).filter(x => x.id === id)[0];
+    if (!t) return false;
+    const d = new Date(); d.setDate(d.getDate() + 1);
+    const ds = ymd(d);
+    if (t.at) {
+      const hm = String(t.at).slice(11, 16) || '09:00';
+      t.at = ds + 'T' + hm;
+      delete t.date;
+    } else {
+      t.date = ds;
+    }
+    saveDB();
+    renderTodo(); renderToday(); renderWeek();
+    showBubble('挪到明天了：' + String(t.text).slice(0, 12), 2200);
+    return true;
+  }
+  function weekOpen(open) {
+    const pop = $('weekPop');
+    if (!pop) return false;
+    if (open) {
+      renderWeek();
+      const tp = $('todayPop'); if (tp) tp.hidden = true;
+      const rc = $('miniRecall'); if (rc) rc.hidden = true;
+    }
+    pop.hidden = !open;
+    setTimeout(refreshHitRects, 40);
+    return !pop.hidden;
+  }
+  function bindWeek() {
+    const btn = $('weekBtn'), pop = $('weekPop');
+    if (btn) btn.addEventListener('click', () => weekOpen(pop && pop.hidden));
+    const close = $('wkpClose');
+    if (close) close.addEventListener('click', () => weekOpen(false));
+    if (pop) pop.addEventListener('click', e => {
+      const mv = e.target.closest('[data-mv]');
+      if (mv) moveTodoToTomorrow(mv.dataset.mv);
+    });
+  }
+  window.__weekState = function () {
+    const days = nextSevenDays();
+    return {
+      open: !!($('weekPop') && !$('weekPop').hidden),
+      summary: ($('wkpSummary') || {}).textContent || '',
+      last: ($('wkpLast') || {}).textContent || '',
+      days: days.map(x => ({
+        ds: x.ds,
+        courses: weekCoursesOn(x.ds).map(c => ({ name: c.name, start: c.start || '' })),
+        dues: weekDuesOn(x.ds).map(d => d.name),
+        todos: weekTodosOn(x.ds, x.off).map(t => ({ id: t.id, text: t.text, when: todoWhen(t) })),
+      })),
+    };
+  };
+  window.__weekMove = moveTodoToTomorrow;
+
   function todayOpen(open) {
     const pop = $('todayPop');
     if (!pop) return false;
     if (open) {
+      renderToday();
+      const wp = $('weekPop');
+      if (wp) wp.hidden = true;
       const rc = $('miniRecall');
       if (rc) rc.hidden = true;
-      renderToday();
     }
     pop.hidden = !open;
     setTimeout(refreshHitRects, 40);
@@ -6613,6 +7114,7 @@
     if (lb) lb.textContent = (rec.todo ? '「' + rec.todo + '」' : '') + rec.min + ' 分钟，这轮学了什么？';
     if (inp) inp.value = rec.recall || '';
     box.hidden = false;
+    renderFxEnd();
     const pop = $('todayPop');
     if (pop) pop.hidden = true;
     setTimeout(() => { try { inp.focus(); } catch (e) { /* ignore */ } }, 90);
@@ -7508,14 +8010,84 @@
              panel: !!$('taskList') };
   };
 
+  /* v142：聊天原文可查、可导出。窗口里仍只渲染最近 60 条，旧的在 chatOld 里按需翻。 */
+  function chatAll() {
+    return (DB.chatOld || []).concat(getChat()).filter(m => m && m.text);
+  }
+  function chatRoleLabel(m) {
+    return m.role === 'user' ? '我' : (m.role === 'err' ? '系统' : '鲸鱼娘');
+  }
+  function chatHistRows(q) {
+    const key = String(q || '').trim().toLowerCase();
+    const all = chatAll();
+    if (!key) return all.slice(-24).reverse();
+    return all.filter(m => String(m.text || '').toLowerCase().indexOf(key) >= 0).slice(-40).reverse();
+  }
+  function renderChatHist() {
+    const box = $('chatHistList'), n = $('chatHistN'), q = $('chatHistQ');
+    if (!box) return false;
+    const rows = chatHistRows(q ? q.value : '');
+    if (n) n.textContent = chatAll().length ? '共 ' + chatAll().length + ' 条' : '还没有记录';
+    if (!rows.length) {
+      box.innerHTML = '<div class="hint" style="font-size:10px">没找到。换个词试试，或者直接导出来看。</div>';
+    } else {
+      box.innerHTML = rows.map(m => {
+        const at = String(m.at || '').replace('T', ' ').slice(5, 16);
+        const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+        return '<div class="hist-row"><em>' + at + ' · ' + chatRoleLabel(m) + '</em><span>' + esc(t) + '</span></div>';
+      }).join('');
+    }
+    return true;
+  }
+  function chatHistoryMarkdown() {
+    const all = chatAll().slice().sort((a, b) => String(a.at || '') < String(b.at || '') ? -1 : 1);
+    const now = new Date();
+    const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const lines = ['---', 'title: 鲸鱼娘聊天记录', 'date: ' + stamp, 'tags: [鲸鱼娘, 聊天记录]', '---', '',
+      '# 鲸鱼娘 · 聊天记录', '', '导出时间：' + stamp, ''];
+    let day = '';
+    all.forEach(m => {
+      const at = String(m.at || '');
+      const d = at.slice(0, 10);
+      if (d && d !== day) { day = d; lines.push('', '## ' + d, ''); }
+      const hm = at.slice(11, 16);
+      lines.push('**' + chatRoleLabel(m) + '**' + (hm ? ' `' + hm + '`' : ''), '', String(m.text || '').trim(), '');
+      if (m.think) lines.push('<details><summary>想过一会儿</summary>', '', String(m.think).trim(), '', '</details>', '');
+    });
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+  }
+  function saveTextFile(name, text, mime) {
+    try {
+      const blob = new Blob([text], { type: (mime || 'text/markdown') + ';charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
+      return true;
+    } catch (e) { return false; }
+  }
+  function exportChatHistory() {
+    const stamp = todayKey();
+    const ok = saveTextFile('鲸鱼娘-聊天记录-' + stamp + '.md', chatHistoryMarkdown(), 'text/markdown');
+    showBubble(ok ? '导出好了，放到 Obsidian 库里就能看' : '导出没成功，稍后再试', 2400);
+    return ok;
+  }
+  window.__chatHist = function (q) { return chatHistRows(q).map(m => ({ role: m.role, at: m.at, text: m.text })); };
+  window.__chatHistRender = renderChatHist;
+  window.__chatHistMd = chatHistoryMarkdown;
+  window.__chatHistExport = exportChatHistory;
+
   /* 清空聊天记录（两步确认，防手滑） */
 
   let clearArmAt = 0;
   function clearChat() {
-    const n = getChat().length;
+    const n = getChat().length + (DB.chatOld || []).length;
     DB.chat = [];
+    DB.chatOld = [];
     saveDB();
     chatRender();
+    renderChatHist();
     showBubble(n ? '清空了 ' + n + ' 条对话' : '本来就是空的', 1800);
   }
 
@@ -7872,6 +8444,7 @@
         if ($('cfgKey')) $('cfgKey').placeholder = keySaved ? '已保存（留空不改）' : 'sk-...';
       });
     }
+    window.__fillCfg = fillCfg;
     function readCfg() {
       return {
         base: (($('cfgBase') || {}).value || '').trim(),
@@ -7890,6 +8463,7 @@
       panel.querySelectorAll('.cfg-g').forEach(s => s.classList.toggle('on', s.dataset.g === g));
       const body = panel.querySelector('.cfg-body');
       if (body) body.scrollTop = 0;
+      if (g === 'tool') renderChatHist();
     }
     if (panel) {
       const nav = panel.querySelector('.cfg-nav');
@@ -7959,6 +8533,8 @@
       $('cfgClear').textContent = '清空对话';
       clearChat();
     });
+    if ($('chatHistQ')) $('chatHistQ').addEventListener('input', renderChatHist);
+    if ($('chatHistExp')) $('chatHistExp').addEventListener('click', exportChatHistory);
     if ($('cfgForget')) $('cfgForget').addEventListener('click', () => {
       DB.mem = memNorm({ core: {}, items: [], legacyMigrated: true }, '');
       DB.chatMemo = '';
@@ -8220,9 +8796,13 @@
     $('miniClock').hidden = !collapsed;
     const tbtn = $('todayBtn');
     if (tbtn) tbtn.hidden = !collapsed;
+    const wbtn = $('weekBtn');
+    if (wbtn) wbtn.hidden = !collapsed;
     if (!collapsed) {
       const pop = $('todayPop');
       if (pop) pop.hidden = true;
+      const wp = $('weekPop');
+      if (wp) wp.hidden = true;
       const rc = $('miniRecall');
       if (rc) rc.hidden = true;
     }
@@ -8241,6 +8821,7 @@
     refreshHitRects();
     setTimeout(refreshHitRects, 350);
     renderFxFloat();
+    if (typeof renderFxEnd === 'function') renderFxEnd();
   }
 
   /* ================= 启动 ================= */
@@ -8309,6 +8890,8 @@
     bindChat();
     bindChatWindowChrome();
     bindChatMore();
+    bindWeekly();
+    bindCompanion();
     bindPersona();
     chatRender();
     chipsRefresh(); stRefresh();
@@ -8322,8 +8905,10 @@
       try {
         const d = JSON.parse(e.newValue);
         if (d && Array.isArray(d.chat)) { DB.chat = d.chat; chatRender(); }
+        if (d && d.chatCfg) syncChatCfgFromStore();
       } catch (err) { /* ignore */ }
     });
+    window.addEventListener('focus', syncChatCfgFromStore);
     // 桥可能晚到：就绪后和 1.2 秒后各补一次
     window.addEventListener('pywebviewready', loadNativeForChat);
     setTimeout(() => { if (!nativeDataReady) loadNativeForChat(); }, 1200);
@@ -8358,6 +8943,9 @@
     bindChatWindowChrome();
     bindMini();
     bindToday();
+    bindWeek();
+    bindWeekly();
+    bindCompanion();
     renderToday();
     chipsRefresh(); stRefresh();
     setInterval(chipsRefresh, 60000);
@@ -8367,8 +8955,10 @@
       try {
         const d = JSON.parse(e.newValue);
         if (d && Array.isArray(d.chat)) { DB.chat = d.chat; chatRender(); }
+        if (d && d.chatCfg) syncChatCfgFromStore();
       } catch (err) { /* ignore */ }
     });
+    window.addEventListener('focus', syncChatCfgFromStore);
     // 桥可能还没就绪：先试一次，再挂 pywebviewready，必要时补两次延时兜底
     migrateChatKey();
     window.addEventListener('pywebviewready', migrateChatKey);

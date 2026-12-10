@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=226">
+<link rel="stylesheet" href="style.css?b=227">
 </head>
 <body>
 
@@ -103,6 +103,15 @@
           <div class="fxBtns">
             <button id="fxMain">开始专注</button>
             <button id="fxReset" class="ghost">重置</button>
+          </div>
+          <div id="fxEndCard" hidden>
+            <b id="fxEndTitle">这轮结束了</b>
+            <span id="fxEndTask"></span>
+            <div class="fxend-btns">
+              <button type="button" data-fxend="done">完成这件事</button>
+              <button type="button" class="ghost" data-fxend="again">再来一轮</button>
+              <button type="button" class="ghost" data-fxend="later">稍后继续</button>
+            </div>
           </div>
           <div class="fxLens">
             <button class="fxLen on" data-min="25">25</button>
@@ -302,6 +311,11 @@
 
           <div class="sub" data-sub="weekly">
             <button class="subback" data-back="1">‹ 返回</button>
+            <div class="wk-nav">
+              <button id="wkPrev" type="button">‹ 上一周</button>
+              <span id="wkRange">—</span>
+              <button id="wkNext" type="button" disabled>下一周 ›</button>
+            </div>
             <div id="wkHead"></div>
             <div id="wkBars"></div>
             <div id="wkNums"></div>
@@ -309,6 +323,13 @@
             <div class="wk-sec">这一周做了什么</div>
             <div id="wkSum" class="hint"></div>
             <div id="wkList"></div>
+            <div class="wk-tools">
+              <button id="wkExport" type="button">导出 Markdown</button>
+              <button id="wkBackup" type="button">备份数据</button>
+              <button id="wkRestore" type="button">从备份恢复</button>
+            </div>
+            <input id="wkRestoreFile" type="file" accept=".json,application/json" hidden>
+            <div id="wkMsg" class="hint"></div>
           </div>
 
           <div class="sub" data-sub="mind">
@@ -509,6 +530,16 @@
                   <span id="chatZoomVal2">100%</span>
                   <button id="chatZoomIn2" type="button">A+</button>
                 </div></div>
+                <div class="cfgsec-h">陪伴<em>决定她多主动，以及什么时候安静</em></div>
+                <div class="comprow">
+                  <button type="button" data-cm="quiet">安静</button>
+                  <button type="button" data-cm="normal" class="on">普通</button>
+                  <button type="button" data-cm="active">主动</button>
+                </div>
+                <label class="cfgrow comp-q">免打扰
+                  <span><input id="compQS" type="time" value="23:00"> — <input id="compQE" type="time" value="07:00"></span>
+                </label>
+                <div class="cfghint" id="compHint">普通：按原来的节奏陪你 · 免打扰 23:00–07:00</div>
                 <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
                 <div class="perso" id="persoBox">
                   <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
@@ -580,6 +611,14 @@
                   </div>
                 </div>
                 <div class="hint">密钥只存在本机，不上传；插件、文件、更新这些和桌宠共用一份设置。</div>
+                <div id="chatHistBox">
+                  <div id="chatHistHead">
+                    <b>聊天历史</b><span id="chatHistN"></span>
+                    <button id="chatHistExp" type="button">导出 Markdown</button>
+                  </div>
+                  <input id="chatHistQ" placeholder="搜旧对话：键盘 / 论文 / 上次说的…" maxlength="40">
+                  <div id="chatHistList"></div>
+                </div>
               </section>
             </div>
           </div>
@@ -624,6 +663,9 @@
       <button id="todayBtn" title="今天：下一节课 / 待办">
         <span>今天</span><em id="todayBtnN" hidden>0</em>
       </button>
+      <button id="weekBtn" title="本周：未来七天课程 / 截止 / 待办">
+        <span>本周</span><em id="weekBtnN" hidden>0</em>
+      </button>
       <button id="miniClock" hidden title="展开面板">
         <b>00:00</b><span>—</span><em id="miniBadge" hidden>0</em><i>展开</i>
       </button>
@@ -652,12 +694,27 @@
       <div class="tp-tip">点待办 / 打卡就能开始专注，做完回来写一句回顾</div>
     </div>
 
+    <!-- 本周：未来七天课程 / 截止 / 未完成待办；能就地把待办挪到明天 -->
+    <div id="weekPop" hidden>
+      <div class="tp-head">
+        <b>本周</b><span id="wkpSummary">—</span>
+        <button id="wkpClose" title="收起">×</button>
+      </div>
+      <div id="wkpBody"></div>
+      <div class="tp-tip" id="wkpLast">上周还没有专注记录</div>
+    </div>
+
     <!-- 专注结束后的小窗回顾（v140）：在收起态也能留一句话 -->
     <div id="miniRecall" hidden>
       <label for="miniRecallText" id="miniRecallLabel">这轮学了什么？</label>
       <div class="row">
         <input id="miniRecallText" maxlength="120" placeholder="一句话，周报会用到">
         <button id="miniRecallSave" title="存下这句">存</button>
+      </div>
+      <div id="miniEndRow" hidden>
+        <button type="button" data-fxend="done">完成</button>
+        <button type="button" class="ghostb" data-fxend="again">再来一轮</button>
+        <button type="button" class="ghostb" data-fxend="later">稍后</button>
       </div>
     </div>
   </section>
@@ -671,7 +728,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=1"></script>
-<script src="app.js?b=203"></script>
+<script src="app.js?b=204"></script>
 </body>
 </html>
 

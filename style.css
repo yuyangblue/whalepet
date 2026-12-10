@@ -2264,3 +2264,132 @@ body.chatonly .cfg-toggles .stchip.on{
 /* 宽窗/拉大后设置浮层要铺满视口，别只占上一次窗口的高度 */
 body.chatonly #chatCfg{min-height:100vh}
 body.chatonly #chatCfg{position:fixed;inset:0;height:100vh;min-height:100vh}
+
+/* ===== v142 专注结束三选一 / 本周 / 历史 / 周报导航 ===== */
+#fxEndCard{
+  width:100%;box-sizing:border-box;margin-top:2px;padding:9px 10px 8px;
+  border-radius:11px;background:rgba(255,253,248,.98);border:1px solid rgba(92,159,191,.38);
+  box-shadow:0 8px 22px -14px rgba(45,60,80,.5);
+}
+#fxEndCard[hidden]{display:none}
+#fxEndCard b{display:block;font-size:11px;color:#2E4D5F;font-weight:600}
+#fxEndTask{display:block;margin:3px 0 7px;font-size:10.5px;color:#7A6E5E;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fxend-btns{display:flex;gap:5px}
+.fxend-btns button{
+  flex:1 1 0;min-width:0;border:0;border-radius:8px;padding:6px 2px;cursor:pointer;
+  font-family:inherit;font-size:10.5px;color:#fff;background:#5C9FBF;white-space:nowrap;
+}
+.fxend-btns button:hover{filter:brightness(1.06)}
+.fxend-btns button.ghost{background:#F2F7FA;border:1px solid #C9DEE8;color:#3E6E85}
+.fxend-btns button[hidden]{display:none}
+#miniEndRow{display:flex;gap:4px;margin-top:5px}
+#miniEndRow[hidden]{display:none}
+#miniEndRow button{
+  flex:1 1 0;min-width:0;border:0;border-radius:7px;padding:5px 0;cursor:pointer;
+  font-family:inherit;font-size:9.5px;color:#fff;background:#5C9FBF;
+}
+#miniEndRow button.ghostb{background:#fff;border:1px solid #C9DEE8;color:#3E6E85}
+#miniEndRow button[hidden]{display:none}
+
+#weekBtn{
+  flex:0 0 auto;display:flex;align-items:center;gap:3px;height:30px;box-sizing:border-box;
+  padding:0 7px;border-radius:15px;cursor:pointer;font:10.5px/1 inherit;color:#3E3529;
+  background:rgba(255,253,248,.97);border:1px solid rgba(255,255,255,.7);
+  box-shadow:0 6px 20px -8px rgba(45,60,80,.30), inset 0 1px 0 rgba(255,255,255,.55);
+  appearance:none;-webkit-appearance:none;outline:none;transition:background .18s,transform .18s;
+}
+#weekBtn:hover{background:#fff;transform:translateY(-1px)}
+#weekBtn span{color:var(--blue-d)}
+#weekBtnN{font-style:normal;font-size:9px;line-height:1;background:#6BB5CE;color:#fff;
+  border-radius:7px;padding:2px 4px}
+#weekBtnN[hidden]{display:none}
+
+#weekPop{
+  position:absolute;left:6px;right:6px;bottom:44px;z-index:8;
+  background:rgba(255,253,248,.985);border:1px solid rgba(255,255,255,.85);border-radius:12px;
+  padding:8px 9px 7px;box-shadow:0 10px 28px -12px rgba(45,60,80,.45);
+  max-height:calc(100% - 96px);overflow-y:auto;overscroll-behavior:contain;
+  font-size:11px;color:#3E3529;
+}
+#weekPop[hidden]{display:none}
+#weekPop::-webkit-scrollbar{width:3px}
+#weekPop::-webkit-scrollbar-thumb{background:rgba(120,140,165,.45);border-radius:3px}
+#wkpSummary{font-size:10px;color:var(--mute);flex:1 1 auto}
+.wkp-day{padding:5px 0 2px;border-bottom:1px dashed rgba(120,140,165,.22)}
+.wkp-day:last-child{border-bottom:0}
+.wkp-dh{display:flex;align-items:baseline;gap:5px}
+.wkp-dh b{font-size:10.5px;color:#2E4D5F}
+.wkp-dh em{font-style:normal;font-size:9px;color:var(--mute);margin-left:auto}
+.wkp-line{display:flex;align-items:center;gap:5px;padding:2px 0}
+.wkp-line i{font-style:normal;font-size:9px;color:var(--blue-d);flex:0 0 26px}
+.wkp-line span{flex:1 1 auto;font-size:10px;color:#4A4033;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wkp-line span.over{color:#C4667A}
+.wkp-mv{
+  flex:0 0 auto;border:1px solid #C9DEE8;background:#fff;color:#3E6E85;border-radius:6px;
+  font:9px/1 inherit;padding:3px 4px;cursor:pointer;
+}
+.wkp-mv:hover{background:#EAF4F8}
+.wkp-none{font-size:9.5px;color:var(--mute);padding:2px 0 3px}
+#wkpLast{margin-top:5px}
+
+/* 周报：可翻往期 + 导出/备份 */
+.wk-nav{display:flex;align-items:center;gap:5px;margin:2px 0 6px}
+.wk-nav button{
+  border:1px solid var(--line);background:rgba(255,255,255,.8);color:var(--blue-d);
+  border-radius:7px;font:10px/1 inherit;padding:4px 7px;cursor:pointer;
+}
+.wk-nav button:disabled{opacity:.4;cursor:default}
+.wk-nav span{flex:1 1 auto;text-align:center;font-size:10px;color:var(--mute)}
+.wk-tools{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.wk-tools button{
+  flex:1 1 0;min-width:86px;border:1px solid #C9DEE8;background:#fff;color:#3E6E85;
+  border-radius:8px;font:10px/1.3 inherit;padding:5px 4px;cursor:pointer;
+}
+.wk-tools button:hover{background:#EAF4F8}
+
+/* 聊天历史 */
+#chatHistBox{margin-top:7px;border-top:1px dashed #DCE5EA;padding-top:7px}
+#chatHistHead{display:flex;align-items:center;gap:5px}
+#chatHistHead b{font-size:11px;color:#31465C;flex:1 1 auto}
+#chatHistExp{
+  border:1px solid #C9DEE8;background:#fff;color:#3E6E85;border-radius:7px;
+  font:9.5px/1 inherit;padding:4px 7px;cursor:pointer;
+}
+#chatHistQ{
+  width:100%;box-sizing:border-box;margin-top:5px;height:26px;border:1px solid #D5E1E8;
+  border-radius:7px;background:#fff;color:#31465C;padding:0 8px;font:10.5px/1 inherit;outline:none;
+}
+#chatHistQ:focus{border-color:#5C9FBF;box-shadow:0 0 0 3px rgba(92,159,191,.12)}
+#chatHistList{max-height:150px;overflow-y:auto;margin-top:4px}
+#chatHistList::-webkit-scrollbar{width:3px}
+#chatHistList::-webkit-scrollbar-thumb{background:rgba(120,140,165,.4);border-radius:3px}
+.hist-row{padding:4px 1px;border-bottom:1px dashed #E3EBEF}
+.hist-row:last-child{border-bottom:0}
+.hist-row em{font-style:normal;font-size:9px;color:#7C8B9A;margin-right:4px}
+.hist-row span{font-size:10px;color:#31465C;line-height:1.5}
+#chatHistN{font-size:9px;color:#7C8B9A;margin-left:3px}
+
+/* v142 陪伴三档 */
+.comprow{display:flex;gap:5px;margin:2px 0 5px}
+.comprow button{
+  flex:1 1 0;border:1px solid #D5E1E8;background:#fff;color:#5B6E7A;border-radius:8px;
+  font:10.5px/1 inherit;padding:6px 0;cursor:pointer;
+}
+.comprow button.on{background:#E8F3F7;border-color:#BFD9E4;color:#25576B;font-weight:600}
+.comp-q input[type=time]{
+  width:82px;height:26px;border:1px solid #D5E1E8;border-radius:7px;background:#fff;
+  color:#31465C;font:10.5px/1 inherit;padding:0 4px;outline:none;
+}
+.comp-q span{display:flex;align-items:center;gap:4px}
+
+/* v142：小窗底栏多了「本周」，把间距和日期收一收，别把时钟挤出窗口 */
+#miniBar{gap:4px}
+#miniBar #miniClock{padding:5px 6px 4px;gap:3px;min-width:0}
+#miniBar #miniClock span{font-size:8.5px;max-width:38px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#todayBtn,#weekBtn{padding:0 6px;font-size:10px}
+#todayBtnN,#weekBtnN{padding:2px 3px}
+body.collapsed #miniChat.on{flex:0 0 30px;min-width:30px}
+
+/* 底栏只有一条：时间只留数字，日期和「展开」在窄窗里放不下 */
+#miniBar #miniClock span,#miniBar #miniClock i{display:none}

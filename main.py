@@ -4,6 +4,10 @@
 托盘：pystray
 素材：CC BY-NC-SA 4.0，仅限非商业自用，署名见 AUTHORS.md
 
+v142：独立窗模型设置真正落盘（两个窗口同步接口地址/模型），专注结束交给主人选
+「完成 / 再来一轮 / 稍后继续」不再自动勾待办；小窗加「本周」七天视图和「移到明天」；
+聊天原文不再只留 60 条（旧记录留在本地，可搜可导出 Markdown）；周报能翻往期、
+导出 Obsidian、备份与恢复课表/待办/专注；加「安静 / 普通 / 主动」陪伴档与免打扰时段；
 v141：待办清得及时——今天勾掉的留一天（点错能取消），过夜/旧日期的自动归档成「完成数」
 （周报照样算得出来），待办页给一个「清除已完成」；今天卡片加打卡区，
 打卡任务列出连续天数，点一条就先打卡再开专注，也能顺手加一个打卡；
@@ -169,7 +173,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v141'
+APP_VERSION = 'v142'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
