@@ -720,6 +720,32 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   /* ================= 提醒 ================= */
+  /* v149：一天只说一次——以前记在内存 Set 里，重启就忘了，同一件事又提醒一遍。
+     现在落到 data.json 的 said 台账（只留当天），重启、关窗再开都不会重说。 */
+  function saidStore() {
+    const d = todayKey();
+    if (!DB.said || DB.said.day !== d || !DB.said.keys || typeof DB.said.keys !== 'object') {
+      DB.said = { day: d, keys: {} };
+    }
+    return DB.said;
+  }
+  function saidHas(k) { return !!saidStore().keys[k]; }
+  function saidMark(k) {
+    const s = saidStore();
+    s.keys[k] = Date.now();
+    const ks = Object.keys(s.keys);
+    if (ks.length > 200) {                 // 只留最近的，台账别越积越大
+      ks.sort((a, b) => (s.keys[a] || 0) - (s.keys[b] || 0)).slice(0, ks.length - 200)
+        .forEach(x => { delete s.keys[x]; });
+    }
+    saveDB();
+    return true;
+  }
+  /* 第一次说返回 true 并记账，之后一律 false */
+  function sayOnce(k) { return saidHas(k) ? false : saidMark(k); }
+  window.__saidState = function () { return { day: saidStore().day, keys: Object.keys(saidStore().keys) }; };
+  window.__saidReset = function () { DB.said = { day: todayKey(), keys: {} }; saveDB(); return 1; };
+
   const notified = new Set();
   function checkReminders() {
     const now = Date.now();
@@ -727,6 +753,7 @@
       if (t.done || !t.at || notified.has(t.id)) return;
       const due = new Date(t.at).getTime();
       if (!isNaN(due) && now >= due && now - due < 3600e3) {
+        if (!sayOnce('todo:' + t.id)) return;      // v149：这条今天已经提醒过了
         notified.add(t.id);
         showBubble('⏰ ' + t.text);
         petReact('alert');
@@ -3435,6 +3462,7 @@
       const left = hm2min(c.start) - nowMin;
       const key = c.id + '@' + todayKey() + '#' + c.start;
       if (left > 0 && left <= 10 && !courseNotified.has(key)) {
+        if (!sayOnce('course:' + key)) return;      // v149：这一节今天提醒过就不再提
         courseNotified.add(key);
         showBubble('下一节：' + c.name + (c.place ? ' · ' + c.place : '') + '（' + c.start + '）', 5000);
         petReact('alert');
@@ -3926,7 +3954,8 @@
       if (now - restLastActive < 5 * 60000) {
         if (!sitWarned && now - sitMark >= 50 * 60000) {
           sitWarned = true;
-          if (companionAllow('care')) {
+          // v149：同一段久坐只劝一次，重启后也不重复（按 50 分钟一格记账）
+          if (companionAllow('care') && sayOnce('sit:' + Math.floor(now / (50 * 60000)))) {
             petReact('alert');
             showBubble('坐了快一小时了，起来走两步吧', 4200);
             notify('该起来走走了', '已经连续坐了 50 分钟');
@@ -3942,7 +3971,8 @@
       const h = new Date().getHours();
       if ((h >= 23 || h < 6) && nightWarnedHour !== h) {
         nightWarnedHour = h;
-        if (companionAllow('care')) {
+        // v149：同一个钟点只劝一次，重启后不再重复念叨
+        if (companionAllow('care') && sayOnce('night:' + todayKey() + ':' + h)) {
           setExp('闭眼口水', 3000);
           showBubble(pick(['这么晚了…早点睡吧', '明天再弄也来得及', '熬夜会变笨的哦']), 3600);
           notify('该睡了', '已经 ' + h + ' 点了');
@@ -7601,6 +7631,53 @@
     return 1;
   }
 
+  /* ---- v149：补跑队列 ----
+     模型或网络断了，到点该说的话没说出来。以前试 3 次就放过这一天，
+     人永远不知道那条提醒存在过。现在失败的规则进队列，网一回来按先后顺序补跑，
+     补跑各自带 run_id（…:replayN），重发多少次都只落一条消息。 */
+  const CATCH_MAX = 10;                 // 队列上限，超了丢最旧的
+  const CATCH_TTL = 6 * 3600e3;         // 超过 6 小时的事就不补了，太旧反而吵
+  const CATCH_GAP = 10 * 60000;         // 补跑失败后隔 10 分钟再试
+  const CATCH_TRIES = 5;                // 一条最多补 5 次
+
+  function catchList() {
+    DB.catchup = Array.isArray(DB.catchup) ? DB.catchup : [];
+    return DB.catchup;
+  }
+  function catchAdd(r, key, why) {
+    if (!r || r.action === 'local') return false;
+    if (String(key || '').split('@')[0] !== todayKey()) return false;   // 昨天的事不补
+    const list = catchList();
+    const k = r.id + '|' + key;
+    if (list.some(x => x.k === k)) return false;
+    list.push({ k: k, rule: r.id, title: r.title, key: key, at: Date.now(),
+                tries: 0, nextAt: 0, why: String(why || '').slice(0, 60) });
+    while (list.length > CATCH_MAX) list.shift();
+    saveDB();
+    return true;
+  }
+  function catchRemove(k) {
+    const list = catchList();
+    const i = list.findIndex(x => x.k === k);
+    if (i >= 0) { list.splice(i, 1); saveDB(); }
+    return i >= 0;
+  }
+  /* 队列里下一条能补的：顺手清掉过期的 */
+  function catchNext(now) {
+    const t = now || Date.now();
+    const list = catchList();
+    const live = list.filter(x => t - (x.at || 0) < CATCH_TTL);
+    if (live.length !== list.length) { DB.catchup = live; saveDB(); }
+    return live.filter(x => !x.nextAt || x.nextAt <= t)[0] || null;
+  }
+  window.__catchState = function () { return catchList().map(x => Object.assign({}, x)); };
+  window.__catchAdd = function (ruleId, key, why) {
+    const r = schedList().filter(x => x.id === ruleId)[0];
+    if (!r) return -1;
+    return catchAdd(r, key, why) ? 1 : 0;
+  };
+  window.__catchTick = function () { return schedTick(); };
+
   /* 跑一条规则。后端是异步的，cb(ok, err) 才是真结果——
      v139 修：以前把返回的 Promise 当「成功」，后端拒绝（没密钥 / 已有任务在跑）也照样记一次执行，
      一次性任务还被停用。 */
@@ -7619,10 +7696,14 @@
     if (!bg) return cb(false, '这个版本没有后台任务接口');
     if (chatBusy) return cb(false, '前台正聊着，等它说完再试');
     const task = String(r.prompt || '').trim() || '看看现在有什么值得提醒的，短短说一句。';
+    const late = opt.catchup
+      ? '\n（这条是补跑：本来 ' + String(String(opt.key || '').split('@')[1] || '').slice(0, 5)
+        + ' 该说，刚才没连上，现在补一句，别说成刚刚发生的事。）'
+      : '';
     const sys = personaText()
       + '\n\n[当前情况] ' + chatContext(r.title)
       + '\n\n[能力] 你有工具权限，能查待办、查课表、打卡、开专注。需要数据就先调工具，别凭空猜。'
-      + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task
+      + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task + late
       + '\n做完用你自己的语气说一两句，别写报告、别列清单，也别说这是定时任务。';
     const msgs = [{ role: 'system', content: sys }];
     ctxTail().slice(-6)
@@ -7635,7 +7716,8 @@
       else cb(true, '');
     };
     try {
-      const p = bg(msgs, chatCfg(), { id: r.id, title: r.title, quiet: !!r.quiet,
+      const p = bg(msgs, chatCfg(), { id: r.id, title: r.title,
+                                      quiet: opt.quiet === true ? true : !!r.quiet,
                                       run_id: opt.runId || '', retry: !!opt.retry });
       if (p && typeof p.then === 'function') {
         p.then(finish, e => finish({ ok: false, err: String((e && e.message) || e) }));
@@ -7706,12 +7788,35 @@
               delete r.retryTries;
               delete r.retryAt;
               r.lastKey = key;
+              catchAdd(r, key, err);       // v149：排进补跑队列，网回来再补
             }
           }
           saveDB();
           if (typeof renderTasks === 'function') renderTasks();
         }, { runId: 'rule:' + r.id + ':' + key, retry: isRetry });
       });
+      /* v149：规则扫完，看队列里有没有该补的——一次只补一条，别跟正跑的任务抢 */
+      const q = chatBusy ? null : catchNext(now);
+      if (q) {
+        const r = schedList().filter(x => x.id === q.rule)[0];
+        if (!r || !r.enabled) {
+          catchRemove(q.k);                   // 规则被删或被停用，这条补跑作废
+        } else {
+          q.tries = (q.tries || 0) + 1;
+          q.nextAt = Date.now() + CATCH_GAP;  // 先排下一次，失败了按间隔再来
+          saveDB();
+          schedFire(r, (ok, err) => {
+            if (ok) { catchRemove(q.k); n++; }
+            else {
+              q.lastErr = String(err || '没跑成').slice(0, 80);
+              if (q.tries >= CATCH_TRIES) catchRemove(q.k);
+              saveDB();
+            }
+            if (typeof renderTasks === 'function') renderTasks();
+          }, { runId: 'rule:' + r.id + ':' + q.key + ':replay' + q.tries,
+               retry: true, quiet: true, catchup: true, key: q.key });
+        }
+      }
       if (n) saveDB();
     } finally {
       schedBusy = false;
@@ -7817,6 +7922,8 @@
       const line = localBrief();
       try { const a0 = api(); if (a0 && a0.log) a0.log('[offline] ' + raw.slice(0, 140)); } catch (e) { /* ignore */ }
       if (mid && getChat().some(m => m && m.id === mid)) return;
+      // v149：重试的 4 次会各报一次同样的离线短句，同一句一天只说一次
+      if (!sayOnce('offline:' + line)) return;
       pushMsg('sys', line, mid ? { id: mid } : null);
       chatRender();
       if (!(meta && meta.quiet)) showBubble(line, 7000);
@@ -8294,7 +8401,9 @@
     if (cnt) cnt.textContent = list.filter(r => r.enabled).length + ' 条在用';
     const em = $('moreTaskS');
     if (em) em.textContent = list.filter(r => r.enabled).length + ' 条';
-    box.innerHTML = list.length ? list.map(r =>
+    const qn = catchList().filter(x => Date.now() - (x.at || 0) < CATCH_TTL).length;
+    box.innerHTML = (qn ? '<div class="hint">还有 ' + qn + ' 条没跑成，排着队，网一通就按顺序补上</div>' : '')
+      + (list.length ? list.map(r =>
       '<div class="task' + (r.enabled ? '' : ' off') + '">'
       + '<div class="task-h"><b>' + esc(r.title) + '</b><em>' + esc(schedWhen(r)) + '</em></div>'
       + '<div class="task-m">' + esc(r.action === 'local'
@@ -8307,7 +8416,7 @@
       + '<button data-srun="' + esc(r.id) + '">跑一次</button>'
       + '<button data-sdel="' + esc(r.id) + '" class="ghostb">删掉</button>'
       + '</div></div>').join('')
-      : '<div class="mind-empty">还没有定时任务。跟它说「每天晚上九点提醒我复盘」就行。</div>';
+      : '<div class="mind-empty">还没有定时任务。跟它说「每天晚上九点提醒我复盘」就行。</div>');
 
     const ap = $('apList');
     if (!ap) return;
@@ -8328,6 +8437,7 @@
     return { rules: schedList().map(r => ({ id: r.id, title: r.title, enabled: !!r.enabled })),
              panel: !!$('taskList') };
   };
+  window.__tasksRender = function () { renderTasks(); return 1; };
 
   /* v142：聊天原文可查、可导出。窗口里仍只渲染最近 60 条，旧的在 chatOld 里按需翻。 */
   function chatAll() {
