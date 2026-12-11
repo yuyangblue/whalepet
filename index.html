@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=237">
+<link rel="stylesheet" href="style.css?b=239">
 </head>
 <body>
 
@@ -12,6 +12,37 @@
 
   <!-- 面板 -->
   <section id="panel">
+    <!-- v156：独立聊天窗的左侧导航。宽窗常驻，窄窗收成抽屉（body.cw-navopen 打开） -->
+    <aside id="cwNav" aria-label="功能导航">
+      <div class="cw-brand">
+        <span class="cw-av" aria-hidden="true">🐋</span>
+        <div><b>鲸鱼娘</b><em>学习 · 记录 · 工具</em></div>
+      </div>
+      <nav class="cw-list">
+        <button class="cw-item on" type="button" data-cw="chat">聊天</button>
+        <div class="cw-grp">学习</div>
+        <button class="cw-item" type="button" data-cw="today">今天<em id="cwBadgeToday" hidden></em></button>
+        <button class="cw-item" type="button" data-cw="todo">待办<em id="cwBadgeTodo" hidden></em></button>
+        <button class="cw-item" type="button" data-cw="focus">专注</button>
+        <button class="cw-item" type="button" data-sub="course">课表</button>
+        <button class="cw-item" type="button" data-sub="mistake">错题本</button>
+        <button class="cw-item" type="button" data-sub="weekly">周复盘</button>
+        <div class="cw-grp">记录</div>
+        <button class="cw-item" type="button" data-hist="1">聊天历史</button>
+        <button class="cw-item" type="button" data-sub="mind">记忆与目标</button>
+        <button class="cw-item" type="button" data-sub="note">随手记</button>
+        <div class="cw-grp">工具</div>
+        <button class="cw-item" type="button" data-sub="tasks">任务与审批</button>
+        <button class="cw-item" type="button" data-sub="files">文件与搜索</button>
+        <button class="cw-item" type="button" data-sub="plugins">插件</button>
+        <div class="cw-grp">设置</div>
+        <button class="cw-item" type="button" data-cfg="look">外观与角色</button>
+        <button class="cw-item" type="button" data-cfg="model">模型与连接</button>
+        <button class="cw-item" type="button" data-sub="rest">提醒与应用</button>
+      </nav>
+    </aside>
+    <div id="cwScrim" hidden></div>
+
     <header id="head">
       <div id="clockBox">
         <div class="hm"><span id="hh">00</span><i>:</i><span id="mm">00</span><span id="ss">00</span></div>
@@ -512,6 +543,7 @@
               <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
             </div>
             <div class="ch-acts">
+              <button id="cwMenuBtn" class="cw-menu" title="打开导航" aria-label="打开导航">☰</button>
               <button id="chatZoomOut" title="字小一点">A-</button>
               <button id="chatZoomIn" title="字大一点">A+</button>
               <span id="chatZoomVal">100%</span>
@@ -660,6 +692,41 @@
       </div>
     </div>
     <div id="dayTip" hidden></div>
+    <!-- v156：侧栏里的「今天 / 待办 / 专注」只读页，数据取同一份 DB -->
+    <div id="cwPages" hidden>
+      <div class="cwp-head">
+        <b id="cwpTitle">今天</b>
+        <button id="cwpBack" type="button">回聊天</button>
+      </div>
+      <div class="cwp-body">
+        <section class="cwpage" data-cwp="today">
+          <div class="cwp-row"><span>下一节课</span><b id="cwpNext">—</b><em id="cwpNextMeta"></em></div>
+          <div class="cwp-row"><span>最近截止</span><b id="cwpDue">—</b><em id="cwpDueMeta"></em></div>
+          <div class="cwp-sec">今天要做<em id="cwpTodoN"></em></div>
+          <div id="cwpTodayList" class="cwp-list"></div>
+          <div class="cwp-sec">今天要打卡</div>
+          <div id="cwpCkList" class="cwp-list"></div>
+        </section>
+        <section class="cwpage" data-cwp="todo">
+          <div class="cwp-sec">逾期<em id="cwOdN"></em></div>
+          <div id="cwOdList" class="cwp-list"></div>
+          <div class="cwp-sec">今天<em id="cwTdN"></em></div>
+          <div id="cwTdList" class="cwp-list"></div>
+          <div class="cwp-sec">以后</div>
+          <div id="cwLaterList" class="cwp-list"></div>
+        </section>
+        <section class="cwpage" data-cwp="focus">
+          <div class="cwp-nums">
+            <div><b id="cwFxRounds">0</b><span>今日轮次</span></div>
+            <div><b id="cwFxMin">0</b><span>今日分钟</span></div>
+            <div><b id="cwFxWeek">0</b><span>本周分钟</span></div>
+          </div>
+          <div class="cwp-sec">今天每一轮</div>
+          <div id="cwFxList" class="cwp-list"></div>
+          <div class="cwp-note" id="cwFxNote">要开新的一轮，回桌宠点待办或打卡。</div>
+        </section>
+      </div>
+    </div>
   </section>
 
   <!-- 宠物 -->
@@ -752,7 +819,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=6"></script>
-<script src="app.js?b=220"></script>
+<script src="app.js?b=222"></script>
 </body>
 </html>
 

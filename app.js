@@ -10074,6 +10074,7 @@
         try { DB = normalizeDB(JSON.parse(s)); } catch (e) { /* 读坏了就用 localStorage 那份 */ }
       }
       chatRender();
+      if (typeof cwBadges === 'function') { cwBadges(); if (cwAt && cwAt !== 'chat') cwShow(cwAt); }
       /* 桌宠那边启动时会把明文 key 搬进凭据并清空 cfg.key，这里必须问一次
          「密钥是不是已经存好了」，否则明明配好了还会被判成没配。 */
       return refreshKeyState().then(() => chatRender());
@@ -10118,6 +10119,189 @@
     if (cfgBtn) cfgBtn.addEventListener('click', () => setTimeout(chatMoreStats, 80));
   }
 
+  /* ================= v156：独立聊天窗侧栏（B 批） =================
+     宽窗常驻 208px 导航，窄窗（≤759px）收成抽屉；聊天页始终保留在原 DOM 里，
+     只切可见性，所以草稿、滚动位置和正在生成的回复都不会被重建。
+     学习三页（今天/待办/专注）在本窗只读，数据来自同一份 DB；
+     课表/错题本/周复盘/记忆/任务/文件/插件复用「更多」里的 .sub 面板。 */
+  let cwAt = 'chat', cwChatScroll = 0;
+
+  function cwPageEl(name) {
+    return document.querySelector('#cwPages .cwpage[data-cwp="' + name + '"]');
+  }
+  function cwItemRow(it) {
+    const when = it.when ? '<em>' + esc(it.when) + '</em>' : '';
+    return '<div class="cwp-item' + (it.od ? ' od' : '') + (it.done ? ' done' : '') + '">'
+      + '<b>' + esc(it.text) + '</b>' + when + '</div>';
+  }
+  function cwRenderToday() {
+    const nx = nextClassToday(), due = nextDueInfo(), list = todayTodos(), cks = todayCks();
+    if ($('cwpNext')) $('cwpNext').textContent = nx ? nx.name : '接下来 7 天没课';
+    if ($('cwpNextMeta')) $('cwpNextMeta').textContent = nx ? nx.meta : '';
+    if ($('cwpDue')) $('cwpDue').textContent = due ? due.name : '没有临近的事';
+    if ($('cwpDueMeta')) $('cwpDueMeta').textContent = due
+      ? (due.diff === 0 ? '今晚截止' : '还有 ' + due.diff + ' 天') : '';
+    if ($('cwpTodoN')) $('cwpTodoN').textContent = list.length ? ' ' + list.length + ' 件' : '';
+    const tl = $('cwpTodayList');
+    if (tl) {
+      tl.innerHTML = list.length
+        ? list.map(t => cwItemRow({ text: t.text, when: todoWhen(t), od: todoWhen(t).indexOf('逾期') === 0 })).join('')
+        : '<div class="cwp-empty">今天没有待办</div>';
+    }
+    const cl = $('cwpCkList');
+    if (cl) {
+      cl.innerHTML = cks.length
+        ? cks.map(x => '<div class="cwp-item' + (x.done ? ' done' : '') + '"><b>' + esc(x.t.name) + '</b><em>'
+            + (x.done ? '✓ 已打卡' : '连续 ' + taskStreak(x.t) + ' 天') + '</em></div>').join('')
+        : '<div class="cwp-empty">还没有打卡任务</div>';
+    }
+  }
+  function cwRenderTodo() {
+    const ds = todayKey();
+    const all = (DB.todos || []).filter(t => !t.done);
+    const od = [], td = [], later = [];
+    all.forEach(t => {
+      const d = t.date || (t.at ? t.at.slice(0, 10) : '');
+      if (d && d < ds) od.push(t);
+      else if (!d || d === ds) td.push(t);
+      else later.push(t);
+    });
+    const draw = (id, arr, nid) => {
+      if ($(nid)) $(nid).textContent = arr.length ? ' ' + arr.length + ' 件' : '';
+      const el = $(id);
+      if (!el) return;
+      const head = el.previousElementSibling;
+      if (head && head.classList.contains('cwp-sec')) head.hidden = !arr.length;
+      el.hidden = !arr.length;
+      el.innerHTML = arr.length
+        ? arr.map(t => cwItemRow({ text: t.text, when: todoWhen(t), od: (t.date || '') < ds })).join('')
+        : '';
+    };
+    draw('cwOdList', od, 'cwOdN');
+    draw('cwTdList', td, 'cwTdN');
+    draw('cwLaterList', later, '');
+  }
+  function cwRenderFocus() {
+    const ds = todayKey();
+    const mon = ymd(weekStart());
+    const end = ymd(new Date(weekStart().getTime() + 6 * 86400000));
+    const rounds = (DB.focus || []).filter(r => r && r.d === ds);
+    const weekMin = (DB.focus || []).filter(r => r && r.d >= mon && r.d <= end)
+      .reduce((a, r) => a + (Number(r.min) || 0), 0);
+    if ($('cwFxRounds')) $('cwFxRounds').textContent = rounds.length;
+    if ($('cwFxMin')) $('cwFxMin').textContent = focusMinsOn(ds);
+    if ($('cwFxWeek')) $('cwFxWeek').textContent = weekMin;
+    const l = $('cwFxList');
+    if (l) {
+      l.innerHTML = rounds.length
+        ? rounds.slice().reverse().map(r => '<div class="cwp-item"><b>' + esc(r.todo || '自由专注') + '</b><em>'
+            + (Number(r.min) || 0) + ' 分钟' + (r.recall ? ' · ' + esc(String(r.recall).slice(0, 18)) : '') + '</em></div>').join('')
+        : '<div class="cwp-empty">今天还没开过专注</div>';
+    }
+  }
+  function cwBadges() {
+    const list = todayTodos();
+    const td = $('cwBadgeTodo');
+    if (td) { td.hidden = !list.length; td.textContent = list.length; }
+    const tdy = $('cwBadgeToday');
+    if (tdy) { tdy.hidden = !list.length; tdy.textContent = list.length; }
+  }
+  function cwShow(kind) {
+    const pages = $('cwPages');
+    const log = $('chatLog');
+    if (kind === 'chat') {
+      if (cwAt !== 'chat' && log) log.scrollTop = cwChatScroll;
+      document.body.classList.remove('cw-page');
+      if (pages) pages.hidden = true;
+    } else {
+      if (cwAt === 'chat' && log) cwChatScroll = log.scrollTop;
+      document.body.classList.add('cw-page');
+      if (pages) pages.hidden = false;
+      document.querySelectorAll('#cwPages .cwpage').forEach(s => s.classList.toggle('on', s.dataset.cwp === kind));
+      if ($('cwpTitle')) $('cwpTitle').textContent = kind === 'today' ? '今天' : (kind === 'todo' ? '待办' : '专注');
+      if (kind === 'today') cwRenderToday();
+      if (kind === 'todo') cwRenderTodo();
+      if (kind === 'focus') cwRenderFocus();
+    }
+    cwAt = kind;
+    document.querySelectorAll('#cwNav .cw-item').forEach(b => {
+      b.classList.toggle('on', (kind !== 'chat') && b.dataset.cw === kind);
+    });
+    if (kind === 'chat') {
+      document.querySelectorAll('#cwNav .cw-item').forEach(b => b.classList.toggle('on', b.dataset.cw === 'chat'));
+    }
+    cwBadges();
+    setTimeout(refreshHitRects, 30);
+  }
+  function cwCloseDrawer() {
+    document.body.classList.remove('cw-navopen');
+    const sc = $('cwScrim');
+    if (sc) sc.hidden = true;
+    setTimeout(refreshHitRects, 30);
+  }
+  function cwOpenSub(key) {
+    const body = $('moreBody');
+    if (!body) return false;
+    body.classList.add('host');
+    body.hidden = false;
+    subShow(key);
+    chatMoreStats();
+    cwCloseDrawer();
+    setTimeout(refreshHitRects, 40);
+    return true;
+  }
+  function cwOpenCfg(which) {
+    const cfg = $('chatCfg');
+    const openBtn = $('chatCfgBtn');
+    if (!cfg) return false;
+    if (cfg.hidden && openBtn) openBtn.click();
+    const tab = cfg.querySelector('.cfg-nav [data-cg="' + which + '"]');
+    if (tab) tab.click();
+    cwCloseDrawer();
+    return true;
+  }
+  function bindCwNav() {
+    const nav = $('cwNav'), menuBtn = $('cwMenuBtn'), scrim = $('cwScrim');
+    if (!nav) return;
+    document.addEventListener('click', e => {
+      const sub = e.target.closest('#cwNav [data-sub]');
+      if (sub) { cwOpenSub(sub.getAttribute('data-sub')); return; }
+      const cfg = e.target.closest('#cwNav [data-cfg]');
+      if (cfg) { cwOpenCfg(cfg.getAttribute('data-cfg')); return; }
+      const hist = e.target.closest('#cwNav [data-hist]');
+      if (hist) {
+        cwOpenCfg('tool');
+        setTimeout(() => {
+          const box = $('chatHistBox');
+          if (box) { try { box.scrollIntoView({ block: 'start' }); } catch (err) { /* ignore */ } }
+        }, 120);
+        return;
+      }
+      const it = e.target.closest('#cwNav [data-cw]');
+      if (it) {
+        cwShow(it.getAttribute('data-cw'));
+        if (window.innerWidth < 760) cwCloseDrawer();
+      }
+    });
+    if (menuBtn) menuBtn.addEventListener('click', () => {
+      const open = !document.body.classList.contains('cw-navopen');
+      document.body.classList.toggle('cw-navopen', open);
+      if (scrim) scrim.hidden = !open;
+      setTimeout(refreshHitRects, 30);
+    });
+    if (scrim) scrim.addEventListener('click', cwCloseDrawer);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && document.body.classList.contains('cw-navopen')) { e.preventDefault(); cwCloseDrawer(); }
+    });
+    const back = $('cwpBack');
+    if (back) back.addEventListener('click', () => cwShow('chat'));
+    cwShow('chat');
+  }
+  window.__cw = function (kind) { if (kind) cwShow(kind); return { at: cwAt, page: !!document.body.classList.contains('cw-page'),
+    navOpen: document.body.classList.contains('cw-navopen'),
+    chatScroll: ($('chatLog') || {}).scrollTop || 0 }; };
+  window.__cwSub = cwOpenSub;
+
   function bootChatOnly() {
     document.body.classList.add('chatonly');
     let z = 1;
@@ -10127,6 +10311,7 @@
     bindChat();
     bindChatWindowChrome();
     bindChatMore();
+    bindCwNav();
     bindWeekly();
     bindCompanion();
     bindPersona();
@@ -10146,6 +10331,7 @@
         if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
         if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {
           chatRender();
+          if (typeof cwBadges === 'function') { cwBadges(); if (cwAt && cwAt !== 'chat') cwShow(cwAt); }
           if (typeof renderChatHist === 'function') renderChatHist();
         }
         if (d && d.chatCfg) syncChatCfgFromStore();
@@ -10204,6 +10390,7 @@
         if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
         if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {
           chatRender();
+          if (typeof cwBadges === 'function') { cwBadges(); if (cwAt && cwAt !== 'chat') cwShow(cwAt); }
           if (typeof renderChatHist === 'function') renderChatHist();
         }
         if (d && d.chatCfg) syncChatCfgFromStore();
