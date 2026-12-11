@@ -5753,7 +5753,9 @@
       if (m.role === 'approve') {
         let a = {};
         try { a = JSON.parse(m.text); } catch (e) { a = {}; }
-        const head = '<div class="ap-t">'
+        const tag = String(a.token || '').indexOf('lk') === 0
+          ? '<i class="ap-id">#' + esc(String(a.token).slice(-4)) + '</i>' : '';
+        const head = '<div class="ap-t">' + tag
           + (a.done ? esc((a.done === 'yes' ? '已允许：' : '已取消：') + (a.summary || ''))
             : '想动手：' + esc(a.desc || '')) + '</div>';
         const body = a.done ? ''
@@ -8034,6 +8036,15 @@
     const kind = String(op.kind || '');
     let res = null;
     const find = id => (DB.todos || []).filter(t => t && t.id === id)[0];
+    /* Agent 常常只知道待办的名字、不知道 id，这里按名字兜底（只认同名且没完成的第一条） */
+    const pick = () => {
+      const hit = find(op.id);
+      if (hit) return hit;
+      const q = String(op.text || '').trim();
+      if (!q) return null;
+      return (DB.todos || []).filter(t => !t.done && t.text === q)[0] || null;
+    };
+    const miss = () => ({ ok: false, err: op.text && !op.id ? '找不到叫「' + String(op.text).slice(0, 20) + '」的待办' : '这条待办已经不在了' });
     if (kind === 'todo_add') {
       const text = String(op.text || '').trim().slice(0, 40);
       if (!text) return { ok: false, err: '待办内容空着' };
@@ -8046,14 +8057,14 @@
       res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
               summary: '已添加「' + t.text + '」' + (t.date ? '（' + t.date + '）' : '') };
     } else if (kind === 'todo_done') {
-      const t = find(op.id);
-      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      const t = pick();
+      if (!t) return miss();
       if (t.done) return { ok: true, already: true, id: t.id, summary: '「' + t.text + '」早就完成了' };
       markTodoDone(t.id);
       res = { ok: true, id: t.id, summary: '已完成「' + t.text + '」' };
     } else if (kind === 'todo_update') {
-      const t = find(op.id);
-      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      const t = pick();
+      if (!t) return miss();
       snapshot();
       if (op.text !== undefined) t.text = String(op.text).trim().slice(0, 40) || t.text;
       if (op.date !== undefined) t.date = String(op.date).slice(0, 10);
@@ -8061,8 +8072,8 @@
       res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
               summary: '已改期「' + t.text + '」' + (t.date ? ' → ' + t.date : '') };
     } else if (kind === 'focus_start') {
-      const t = find(op.id);
-      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      const t = pick();
+      if (!t) return miss();
       if (fx.running) {
         return { ok: false, err: '这一轮还在走，先结束再开', code: 'E_RUNNING',
                  focus: learnSnapshot().focus };

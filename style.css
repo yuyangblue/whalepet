@@ -1734,6 +1734,8 @@ body.chatonly #chatStatus{display:flex}
 .msg.approve.ok{background:rgba(232,244,235,.96);border-color:#BFDCC8}
 .msg.approve.no{background:rgba(246,238,234,.96);border-color:#E0CDC4}
 .ap-t{line-height:1.45}
+.ap-id{font-style:normal;float:right;margin-left:6px;font-size:9px;letter-spacing:.04em;
+  color:#8A7860;background:rgba(255,255,255,.75);border:1px solid #E6D3A8;border-radius:5px;padding:0 4px}
 .ap-b{display:flex;gap:6px;margin-top:5px}
 .ap-b button{border:none;border-radius:7px;padding:4px 10px;font-size:10px;cursor:pointer}
 .ap-yes{background:#5C9FBF;color:#fff}

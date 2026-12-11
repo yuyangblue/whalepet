@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v157'
+APP_VERSION = 'v158'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -2135,6 +2135,63 @@ class Api:
         'todo_add', 'todo_update', 'todo_done', 'checkin_mark', 'countdown_add',
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
     }
+    # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
+    LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'focus_start'}
+
+    def _learn_desc(self, name, args):
+        args = args or {}
+        text = str(args.get('text') or '').strip()
+        tid = str(args.get('id') or '').strip()
+        if not text and tid:
+            try:
+                snap = self.learn_snapshot() or {}
+                for t in (snap.get('todos') or []):
+                    if t.get('id') == tid:
+                        text = str(t.get('text') or '')
+                        break
+            except Exception:
+                text = ''
+        who = '「%s」' % text if text else '这条待办'
+        if name == 'todo_add':
+            when = str(args.get('date') or '')[:10]
+            at = str(args.get('at') or '')[:16]
+            return '加一条待办：%s%s' % (who, ('（' + (when or at) + '）') if (when or at) else '')
+        if name == 'todo_done':
+            return '把 %s 标成完成' % who
+        if name == 'todo_update':
+            bits = []
+            if args.get('text'):
+                bits.append('内容改成「%s」' % str(args.get('text')).strip()[:40])
+            if args.get('date'):
+                bits.append('改到 ' + str(args.get('date'))[:10])
+            if args.get('at'):
+                bits.append('改到 ' + str(args.get('at'))[:16])
+            return '改 %s 的%s' % (who, '、'.join(bits) or '时间')
+        if name == 'focus_start':
+            mins = int(args.get('minutes') or 25)
+            return '为 %s 开一轮 %d 分钟专注' % (who, mins)
+        return '动一下学习记录（%s）' % name
+
+    def learn_propose(self, name, args, win=None):
+        '''js_api：把一次学习写入排成确认卡，返回令牌。真正落库在 approve() 里。'''
+
+        name = str(name or '')
+        if name not in self.LEARN_CONFIRM:
+            return {'ok': False, 'err': '这个动作不用确认：%s' % name}
+        args = dict(args or {})
+        desc = self._learn_desc(name, args)
+        token = 'lk%x' % int(time.time() * 1000)
+        PENDING[token] = {'name': name, 'args': args, 'at': time.time(), 'desc': desc, 'learn': True}
+        self._agent_event({'type': 'approve', 'token': token, 'name': name, 'desc': desc}, win)
+        return {'ok': True, 'token': token, 'desc': desc, 'summary': desc + '，等主人点头'}
+
+    def _learn_apply_op(self, kind, args, oid):
+        op = {'op_id': oid, 'kind': kind}
+        for k in ('text', 'date', 'at', 'id', 'minutes'):
+            v = args.get(k)
+            if v not in (None, ''):
+                op[k] = v
+        return self.learn_apply(op)
 
     def update_hitmask(self, m):
         '''js_api：前端量出角色实际像素后上报 64×64 透明度掩码。'''
@@ -3572,6 +3629,13 @@ class Api:
         win = win or self._window
         if win is None:
             return {'ok': False, 'summary': '页面还没就绪'}
+        # v158：学习类写入先出确认卡，主人点头才真写
+        if name in self.LEARN_CONFIRM:
+            pr = self.learn_propose(name, args or {}, win)
+            if pr.get('ok'):
+                return {'ok': False, 'need_approve': True, 'token': pr['token'],
+                        'summary': '已在聊天里摆好确认卡：%s。主人点「允许」才算做成，先别说已经办好了。' % pr.get('desc')}
+            return pr
         # v157：学习类写入统一落到主窗，独立窗里的 Agent 也改同一份状态
         if win is not self._window and name in self.LEARN_TOOLS:
             _dbg(f'[learn] redirect tool {name} -> main window')
@@ -3728,6 +3792,11 @@ class Api:
             return {'ok': False, 'err': '这条已经过期了'}
         if time.time() - item['at'] > APPROVE_TTL:
             return {'ok': False, 'err': '等太久了，重新让它写一次'}
+        if item.get('learn'):
+            res = self._learn_apply_op(item['name'], item.get('args') or {}, 'lk:' + str(token))
+            ok = bool(res.get('ok'))
+            # 不再额外推一条 note：卡片那边点完本来就会落一行「允许了：…」，免得同一件事说两遍
+            return {'ok': ok, 'summary': res.get('summary') or res.get('err') or ''}
         res = self._do_write(item['name'], item['args'])
         self._agent_event({'type': 'note', 'text': ('· ' if res.get('ok') else '· 没写成：') + str(res.get('summary') or '')})
         return {'ok': bool(res.get('ok')), 'summary': res.get('summary') or ''}
