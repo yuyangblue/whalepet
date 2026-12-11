@@ -883,8 +883,13 @@
     if (CHAT_ONLY) {
       try {
         const last = getChat().slice(-1)[0];
-        // 回复本身已经进了聊天流，别再重复一遍
-        if (!(last && (last.text || '') === t)) { pushMsg('sys', t); chatRender(); }
+        /* 回复本身已经进了聊天流，别再重复一遍。
+           模型那句话带【情绪】前缀，气泡里是去掉前缀的同一句，
+           所以要比「去掉标签之后」的文本，否则同一条会落成 pet + sys 两条。 */
+        const plain = stripEmoteTag(t).trim();
+        const lastPlain = last ? stripEmoteTag(String(last.text || '')).trim() : '';
+        const same = !!(last && (last.role === 'pet' || last.role === 'sys') && lastPlain && lastPlain === plain);
+        if (!same) { pushMsg('sys', t); chatRender(); }
       } catch (e) { /* ignore */ }
       return;
     }
@@ -900,6 +905,7 @@
     clearTimeout(bubbleHideTimer);
     bubbleTimer = setTimeout(hideBubble, dur);
   }
+  window.__bubble = showBubble;   // 验收脚本用：独立窗里气泡会落成系统提示，需要单独验证去重
   // 长回复要在气泡里滚动着看；点一下先放大到 56%，再点一下收起，不挡视线
   (function () {
     const b = $('bubble');

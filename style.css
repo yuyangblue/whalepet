@@ -2589,3 +2589,11 @@ body.collapsed #miniBar #miniChat.open{flex:1 1 100%;min-width:0}
 .nextup .nu-btn:hover{background:var(--blue-d);border-color:var(--blue-d)}
 #calTip{font-size:10px;color:#93A1AC}
 #clockBox .dt b::before{content:"·";margin-right:6px;color:#B7C4CD;font-weight:400}
+
+/* v155 修：展开面板的聊天页也要能滚。
+   之前 #chatWrap 只在独立窗（body.chatonly）里才是 flex 容器，
+   面板里它是普通块，聊天记录只长不缩，撑出 .view 的 overflow:hidden，
+   于是既看不到输入框也滚不动。现在两处用同一套高度链。 */
+#chatWrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;position:relative}
+#chatLog{flex:1 1 auto;min-height:0;overflow-y:auto}
+#chatBox{min-height:0}
