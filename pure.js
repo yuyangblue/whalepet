@@ -11,6 +11,45 @@
   /* 只有真要动手的话才进 Agent 循环。 */
   var TOOL_INTENT = /待办|提醒|记下|记一下|记到|帮我记|打卡|专注|倒数|日程|课表|加一条|加个|删掉|搜一下|搜搜|搜索|帮我查|查一下|读一下|读读|读给|念一遍|写个|写一个|写进|写到|记进|笔记|打开|列一下|目录|文件|目标|进度|定个|每天早上|每天晚上|每周|几点|有哪些|都有哪些/;
 
+  /* v161：本地意图。先排否定和情绪，再认明确的读写动作；
+     读写之外的复杂说法仍交给 wantsTools / 模型。 */
+  /* v161 路由表：返回动作级的确定意图。
+     ctx 可带 {snapshotFailed, selectedId, candidates, twoMatching}，
+     用来区分「同名两条」「没选中」「读不到」这些只靠文字看不出的情况。 */
+  function intentOf(text, ctx) {
+    var t = String(text == null ? '' : text).replace(/\s+/g, '');
+    var c = ctx || {};
+    if (!t) return 'plain_chat';
+    if (c.snapshotFailed) return 'read_unavailable';
+    /* 只看不写，优先级最高 */
+    if (/不用保存|别保存|不保存|不用记|先帮我看看|只是看看|只看看/.test(t)) return 'read_only';
+    /* 否定与情绪：先接住人，不调工具 */
+    if (/(不想|不用|不要|别).{0,10}(打卡|待办|安排|工具|记)/.test(t)) return 'plain_chat';
+    if (/(好累|太累|累了|烦死|难受|陪我聊|聊两句|聊会儿|随便聊|夸夸我)/.test(t)) return 'plain_chat';
+    if (/(复盘|总结|周报)/.test(t) && /(本周|这周|一周|一下|怎么样|进展)/.test(t)) return 'read_week';
+    if (/(安排|排一下|排个).{0,8}(今晚|晚上)|今晚.{0,6}(安排|怎么排)/.test(t)) return 'plan_draft';
+    if (/错题|出.{0,3}题|刷题/.test(t)) return 'read_mistakes';
+    if (/下一?节|接下来.{0,4}课|什么课|哪节课/.test(t)) return 'read_next_course';
+    if (/待办|任务清单/.test(t) && /(看|查|有什么|哪些|列出|多少)/.test(t)) return 'read_todos';
+    if (/(今天|今日).{0,8}(做什么|干什么|干嘛|安排|有什么|要做什么)|今天该干什么/.test(t)) return 'read_today';
+    /* 记为待办 / 提醒我（写草案，不直接落库） */
+    if (/(记|加|写|存).{0,8}(待办|提醒)|提醒我|待办.{0,6}(加|记)/.test(t)) return 'propose_todo';
+    /* 专注 */
+    if (/(一起|陪我).{0,4}(写|做|学)|先做|开始.{0,8}(分钟|专注)|专注.{0,8}(分钟|开始)|写实验/.test(t)) {
+      if (/刚才那(个|项)|就刚才/.test(t)) return 'propose_focus';
+      if (c.selectedId) return 'propose_focus';
+      if (/就它|就这个|它吧/.test(t)) return 'clarify_candidate';
+      return 'select_then_propose_focus';
+    }
+    /* 改期 */
+    if (/(移|改|推|挪).{0,6}(明天|后天|下周|周[一二三四五六日天])/.test(t)) {
+      if (/刚才那(个|项)/.test(t) || c.selectedId) return 'propose_reschedule';
+      if (c.twoMatching || (c.candidates || 0) > 1) return 'clarify_candidate';
+      return 'propose_reschedule';
+    }
+    if (/待办|任务清单|有什么要做|哪些要做/.test(t)) return 'read_todos';
+    return wantsTools(t) ? 'propose_todo' : 'plain_chat';
+  }
   function wantsTools(text) {
     return TOOL_INTENT.test(String(text == null ? '' : text));
   }
@@ -357,7 +396,7 @@
   }
 
   return {
-    TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools,
+    TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools, intentOf: intentOf,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,

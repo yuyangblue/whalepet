@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v160'
+APP_VERSION = 'v161'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -2106,6 +2106,11 @@ class Api:
         '''js_api：学习快照（进行中的专注、逾期待办、今日待办、下一节课、最近截止）。'''
         return self._call_main_js('window.__learnApi ? window.__learnApi.snapshot() : null')
 
+    def plan_draft(self, args=None):
+        '''js_api：只读的今晚草案。独立窗没有本地课表，统一让主窗算。'''
+        js = 'window.__planDraft ? window.__planDraft(%s) : null' % json.dumps(args or {}, ensure_ascii=False)
+        return self._call_main_js(js)
+
     def learn_apply(self, op):
         '''js_api：带操作 ID 的写入。同一 ID 重复提交只执行一次，回同一份结果。'''
 
@@ -2136,7 +2141,7 @@ class Api:
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
-    LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'focus_start', 'focus_recall'}
+    LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'focus_start', 'focus_recall', 'plan_apply'}
 
     def _learn_desc(self, name, args):
         args = args or {}
@@ -2173,6 +2178,14 @@ class Api:
         if name == 'focus_recall':
             say = str(args.get('text') or '').strip()
             return '把这轮的回顾记下来%s' % (('：' + say[:30]) if say else '')
+        if name == 'plan_apply':
+            blocks = args.get('blocks') if isinstance(args.get('blocks'), list) else []
+            date = str(args.get('date') or '')[:10]
+            head = '把今晚安排写进待办（%s）：' % (date or '今天')
+            if not blocks:
+                return head + '还没有具体时段'
+            return head + '、'.join('%s %s' % (str(b.get('start') or '?'), str(b.get('text') or '')[:18])
+                                    for b in blocks[:4] if isinstance(b, dict)) + ('…' if len(blocks) > 4 else '')
         return '动一下学习记录（%s）' % name
 
     def learn_propose(self, name, args, win=None):
@@ -2190,7 +2203,7 @@ class Api:
 
     def _learn_apply_op(self, kind, args, oid):
         op = {'op_id': oid, 'kind': kind}
-        for k in ('text', 'date', 'at', 'id', 'minutes'):
+        for k in ('text', 'date', 'at', 'id', 'minutes', 'blocks'):
             v = args.get(k)
             if v not in (None, ''):
                 op[k] = v

@@ -5667,7 +5667,7 @@
     const m = moodObj();
     const cs = $('chState');
     if (cs && document.body.classList.contains('chatonly')) {
-      cs.textContent = (chatReady() ? '在线' : '还没接上模型') + ' · ' + moodLabel(m);
+      cs.textContent = (chatReady() ? '在线' : (document.body.classList.contains('chatonly') ? '本地记录可用' : '还没接上模型')) + ' · ' + moodLabel(m);
     }
     const c = ctxCfg(), th = $('stThink'), cp = $('stComp');
     if (th) th.classList.toggle('on', !!c.think);
@@ -5767,7 +5767,7 @@
     if (!arr.length) {
       if (chips) chips.classList.add('empty');
       log.innerHTML = '<div class="chat-empty">'
-        + '<span class="ce-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>'
+        + '<span class="ce-av" aria-hidden="true"><img src="assets/icon-whale.png" alt=""></span>'
         + '<b>今天想从哪儿开始？</b>'
         + '<p>问课表、记一件事，或者只是说说话。说过的事她会记住。</p></div>';
       chatNewMsgShow(false);
@@ -7480,9 +7480,16 @@
   /* ---- 审批：聊天卡和任务面板共用一条路 ---- */
   function doApprove(token, yes) {
     const a = api();
-    const call = yes
-      ? (a && a.approve ? a.approve(token) : null)
-      : (a && a.reject ? a.reject(token) : null);
+    const lc = LOCAL_CARDS[token];
+    const call = lc
+      ? (yes
+        ? (a && a.learn_apply
+          ? a.learn_apply(Object.assign({ op_id: 'local:' + token }, lc))
+          : (window.__learnApi ? window.__learnApi.apply(Object.assign({ op_id: 'local:' + token }, lc)) : null))
+        : { ok: true, summary: '先不做' })
+      : (yes
+        ? (a && a.approve ? a.approve(token) : null)
+        : (a && a.reject ? a.reject(token) : null));
     return Promise.resolve(call).then(r => {
       const list = getChat();
       for (let i = list.length - 1; i >= 0; i--) {
@@ -7496,6 +7503,10 @@
         break;
       }
       pushMsg('act', '· ' + (yes ? '允许了：' : '取消了：') + ((r && (r.summary || r.err)) || ''));
+      if (lc) {
+        delete LOCAL_CARDS[token];
+        if (yes && typeof cwSnapRefresh === 'function' && document.body.classList.contains('chatonly')) cwSnapRefresh();
+      }
       saveDB();
       chatRender();
       renderTasks();
@@ -8176,6 +8187,10 @@
       if (!rec) return { ok: false, err: '这一轮记录找不到了' };
       rec.recall = String(op.text || '').trim().slice(0, 200);
       res = { ok: true, at: rec.at, summary: rec.recall ? '回顾记下了：' + rec.recall.slice(0, 20) : '回顾清空了' };
+    } else if (kind === 'plan_apply') {
+      const r = TOOL_IMPL.plan_apply({ blocks: op.blocks || [], date: op.date || '' });
+      if (!r || !r.ok) return r || { ok: false, err: '安排没写进去' };
+      res = r;
     } else {
       return { ok: false, err: '这个操作还不支持：' + kind };
     }
@@ -9579,6 +9594,133 @@
   }
 
   /* 返回 true = 已经受理（调用方可以清空输入框）；false = 没受理，别清 */
+  /* ===== v161：本地确定动作 =====
+     查今天 / 下一节 / 待办 / 周复盘 / 安排今晚 / 一起专注，不依赖模型；
+     写入仍然只出确认卡，点了才走 learn_apply。 */
+  const LOCAL_CARDS = {};
+  const LOCAL_KINDS = { today: 1, next: 1, todos: 1, week: 1, plan: 1, focus: 1 };
+  function localSnap() {
+    const a = api();
+    if (a && typeof a.learn_snapshot === 'function') {
+      return Promise.resolve(a.learn_snapshot()).catch(() => null);
+    }
+    try { return Promise.resolve(learnSnapshot()); } catch (e) { return Promise.resolve(null); }
+  }
+  function localWhen(t) {
+    const w = String(t.when || '').trim();
+    if (w) return w;
+    if (t.at) return String(t.at).slice(5, 16).replace('T', ' ');
+    if (t.date) return String(t.date).slice(5);
+    return '';
+  }
+  function localTaskLine(t) {
+    const w = localWhen(t);
+    return String(t.text || '') + (w ? '（' + w + '）' : '');
+  }
+  function localCard(desc, op) {
+    const token = 'lp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    LOCAL_CARDS[token] = op;
+    pushMsg('approve', JSON.stringify({ token: token, desc: desc, local: 1 }));
+  }
+  function localPlanReply(s) {
+    const a = api();
+    const ask = (a && typeof a.plan_draft === 'function')
+      ? Promise.resolve(a.plan_draft({})).catch(() => null)
+      : Promise.resolve(window.__planDraft ? window.__planDraft({}) : null);
+    return ask.then(d => {
+      if (!d || d.ok === false) {
+        pushMsg('pet', (d && (d.reason || d.err)) || '现在读不到课表和待办，稍后再试。');
+        return;
+      }
+      const blocks = d.blocks || [];
+      if (!blocks.length) { pushMsg('pet', d.reason || '今晚不用补什么，留点空也好。'); return; }
+      const lines = blocks.map(b => b.start + '　' + b.text + (b.end ? '–' + b.end : ''));
+      const conf = (d.conflicts || []).length
+        ? '\n要让开：' + d.conflicts.map(x => x.start + ' ' + x.name).join('、') : '';
+      pushMsg('pet', '今晚这么排：\n' + lines.join('\n') + conf + '\n\n要写进待办吗？');
+      localCard('把今晚的安排写进待办（' + (d.date || (s.now && s.now.date) || '') + '）',
+        { kind: 'plan_apply', date: d.date || (s.now && s.now.date) || '', blocks: blocks });
+    });
+  }
+  function localFocusReply(s, raw) {
+    const open = (s.todos || []).filter(t => !t.done);
+    const m = String(raw).match(/(\d{1,2})\s*分钟/);
+    const minutes = m ? Math.max(1, Math.min(120, +m[1])) : 25;
+    let hit = null;
+    if (window.__localFocusId) hit = open.filter(t => t.id === window.__localFocusId)[0] || null;
+    if (!hit) {
+      const q = String(raw).replace(/^.*?(写|做|学)/, '').replace(/(吧|呢|啊|，.*|,.*)/g, '').trim();
+      if (q) {
+        const part = open.filter(t => String(t.text || '').indexOf(q) >= 0);
+        if (part.length === 1) hit = part[0];
+        if (part.length > 1) {
+          pushMsg('pet', '有两条都像「' + q + '」：' + part.map(t => t.text).join('、') + '。你要哪一条？');
+          return;
+        }
+      }
+    }
+    if (!hit && open.length === 1) hit = open[0];
+    if (!hit) { pushMsg('pet', '还没对上要一起做的那条待办，说个名字，或者先在待办里点「开始」。'); return; }
+    window.__localFocusId = hit.id;
+    pushMsg('pet', '先做「' + hit.text + '」，' + minutes + ' 分钟。要现在开始吗？');
+    localCard('开始一轮专注：' + hit.text + ' · ' + minutes + ' 分钟',
+      { kind: 'focus_start', id: hit.id, minutes: minutes });
+  }
+  function chatLocal(raw, kind, inMini) {
+    chatBusy = true;
+    if (inMini) miniBusy(true);
+    pushMsg('user', raw);
+    chatRender();
+    const btn = $('chatSend');
+    if (btn) btn.disabled = true;
+    return localSnap().then(s => {
+      if (!s || s.ok === false) {
+        pushMsg('pet', '现在读不到本地学习记录，稍后再试，或者先打开桌宠面板。');
+        return;
+      }
+      if (kind === 'today') {
+        const ids = s.today || [];
+        const list = (s.todos || []).filter(t => ids.indexOf(t.id) >= 0 && !t.done);
+        const lines = [];
+        if (s.next) lines.push('下一节 ' + s.next.name + (s.next.meta ? ' · ' + s.next.meta : ''));
+        if (s.due) lines.push((s.due.diff === 0 ? '今晚截止' : '还有 ' + s.due.diff + ' 天') + '：' + s.due.name);
+        if (list.length) lines.push('今天要做：' + list.slice(0, 3).map(localTaskLine).join('；'));
+        else lines.push('今天没有待办，想加一件也可以。');
+        pushMsg('act', '已读取今日待办和课表');
+        pushMsg('pet', lines.join('\n'));
+      } else if (kind === 'next') {
+        pushMsg('act', '已读取课表');
+        pushMsg('pet', s.next ? ('下一节是 ' + s.next.name + (s.next.meta ? '，' + s.next.meta : '') + '。')
+          : '接下来 7 天没有课。');
+      } else if (kind === 'todos') {
+        const open = (s.todos || []).filter(t => !t.done);
+        pushMsg('act', '已读取待办 ' + open.length + ' 条');
+        pushMsg('pet', open.length
+          ? '现在没做完的有：\n' + open.slice(0, 6).map(t => '· ' + localTaskLine(t)).join('\n')
+            + (open.length > 6 ? '\n还有 ' + (open.length - 6) + ' 条，去待办里看。' : '')
+          : '待办都清空了。');
+      } else if (kind === 'week') {
+        const ft = s.focusToday || {};
+        pushMsg('act', '已读取本周记录');
+        pushMsg('pet', '本周专注 ' + (Number(ft.week) || 0) + ' 分钟；今天 '
+          + (Number(ft.mins) || 0) + ' 分钟 / ' + (Number(ft.rounds) || 0) + ' 轮。'
+          + ((s.focusRounds || []).length ? '\n最近一轮：' + ((s.focusRounds[0] || {}).todo || '自由专注')
+            + ' ' + ((s.focusRounds[0] || {}).min || 0) + ' 分钟' : ''));
+      } else if (kind === 'plan') {
+        return localPlanReply(s);
+      } else if (kind === 'focus') {
+        return localFocusReply(s, raw);
+      }
+    }).catch(e => {
+      pushMsg('err', '本地读取失败：' + ((e && e.message) || e));
+    }).then(() => {
+      chatBusy = false;
+      if (inMini) miniBusy(false);
+      const b = $('chatSend'); if (b) b.disabled = false;
+      saveDB(); chatRender();
+    });
+  }
+
   function chatSend(text, mini) {
     const raw = String(text || '').trim();
     const inMini = !!mini;
@@ -9588,6 +9730,25 @@
     careUserChat();
     userAffectKeyword(raw);
     const cfgEl = $('chatCfg');
+    if (chatBusy) { showBubble('等我回完这句…', 1200); return false; }
+    /* v161：确定的本地动作先走，不依赖模型配置和网络 */
+    const lk = PURE.intentOf ? PURE.intentOf(raw, { selectedId: window.__localFocusId || '' }) : '';
+    const LMAP = {
+      read_today: 'today', read_todos: 'todos', read_week: 'week',
+      read_next_course: 'next', plan_draft: 'plan',
+      select_then_propose_focus: 'focus', propose_focus: 'focus'
+    };
+    if (LMAP[lk]) { chatLocal(raw, LMAP[lk], inMini); return true; }
+    if (lk === 'read_unavailable') {
+      pushMsg('user', raw); pushMsg('act', '本地课表暂时读不到');
+      pushMsg('pet', '现在读不到课表和待办，过一会儿再问我一次；已经记下的东西不会丢。');
+      chatRender(); return true;
+    }
+    if (lk === 'clarify_candidate') {
+      pushMsg('user', raw);
+      pushMsg('pet', '你说的是哪一条？把待办的名字带上，或者先在待办里点一下它。');
+      chatRender(); return true;
+    }
     if (!chatReady()) {
       // 情绪已经很糟的时候，先接住人，别急着推销「去填接口」
       if (userAffectLevel() === 'severe') { showBubble(careText('severe'), 9000); return false; }
@@ -9595,7 +9756,6 @@
       if (cfgEl) cfgEl.hidden = false;
       return false;
     }
-    if (chatBusy) { showBubble('等我回完这句…', 1200); return false; }
     chatBusy = true;
     if (inMini) miniBusy(true);
 
@@ -10510,6 +10670,7 @@
     else if (cwAt === 'focus') cwRenderFocus();
     cwBadges();
     cwPaintNow();
+    cwPaintChrome();
     // 周复盘挂在「更多」的 .sub 里，开着就顺手用新快照重画
     const wsub = document.querySelector('.sub[data-sub="weekly"]');
     if (wsub && wsub.getClientRects().length) cwWeeklyPaint();
@@ -10524,6 +10685,46 @@
     if (left) {
       const sec = Math.max(0, Number(f.left) || 0);
       left.textContent = Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2);
+    }
+  }
+  /* v161：对话顶部的一行「下一步」+ 宽窗右侧的今日安排 */
+  function cwPaintChrome() {
+    const s = cwSnap || {};
+    const f = s.focus;
+    const st = $('chatStripText'), strip = $('chatStrip');
+    if (strip) {
+      let text = '';
+      if (f) text = '正在专注 · ' + (f.todo || '自由专注') + ' · ' + Math.floor((Number(f.left) || 0) / 60)
+        + ':' + ('0' + ((Number(f.left) || 0) % 60)).slice(-2);
+      else if (s.due) text = s.due.name + ' · ' + (s.due.diff === 0 ? '今晚截止' : (s.due.diff + ' 天后'));
+      else if (s.next) text = s.next.name + ' · ' + (s.next.meta || '');
+      else {
+        const open = (s.todos || []).filter(t => !t.done);
+        text = open.length ? (open[0].text + (open[0].when ? ' · ' + open[0].when : '')) : '今天没有安排';
+      }
+      if (st) st.textContent = text;
+    }
+    const d = $('cwAsideDate'), c = $('cwAsideCourse'), list = $('cwAsideTodos');
+    if (d) d.textContent = (s.now && s.now.date ? s.now.date.slice(5).replace('-', ' 月 ') + ' 日' : '—');
+    if (c) {
+      const nx = s.next;
+      c.innerHTML = nx ? ('<b>' + esc(nx.name) + '</b><span>' + esc(nx.meta || '') + '</span>')
+        : '<b>没有课</b><span>接下来 7 天</span>';
+    }
+    if (list) {
+      const open = (s.todos || []).filter(t => !t.done);
+      const seen = {};
+      const top = [];
+      (s.overdue || []).forEach(id => {
+        const t = open.filter(x => x.id === id)[0];
+        if (t && !seen[t.id]) { seen[t.id] = 1; top.push(t); }
+      });
+      open.forEach(t => { if (top.length < 4 && !seen[t.id]) { seen[t.id] = 1; top.push(t); } });
+      list.innerHTML = top.length ? top.map(t => {
+        const od = (s.overdue || []).indexOf(t.id) >= 0;
+        return '<button type="button" class="cw-task' + (od ? ' due' : '') + '" data-todo="' + esc(t.id) + '">'
+          + '<strong>' + esc(t.text) + '</strong><span>' + esc(od ? '已逾期' : (t.when || '')) + '</span></button>';
+      }).join('') : '<div class="cw-aside-empty">今天没有待办</div>';
     }
   }
   function cwBadges() {
@@ -10598,6 +10799,8 @@
     const nav = $('cwNav'), menuBtn = $('cwMenuBtn'), scrim = $('cwScrim');
     if (!nav) return;
     document.addEventListener('click', e => {
+      if (e.target.closest('#chatStripBtn') || e.target.closest('#cwAsideAll')
+          || e.target.closest('#cwAsideTodos [data-todo]')) { cwShow('todo'); return; }
       const wend = e.target.closest('#cwFxEnd [data-cwend]');
       if (wend) {
         wend.disabled = true;
@@ -10674,7 +10877,7 @@
     });
     setInterval(cwFocusTick, 1000);
     cwShow('chat');
-    cwFetch().then(() => { cwBadges(); cwPaintNow(); });
+    cwFetch().then(() => { cwBadges(); cwPaintNow(); cwPaintChrome(); });
   }
   window.__cw = function (kind) { if (kind) cwShow(kind); return { at: cwAt, page: !!document.body.classList.contains('cw-page'),
     navOpen: document.body.classList.contains('cw-navopen'),
@@ -10688,7 +10891,8 @@
     let z = 1;
     try { z = Number(localStorage.getItem('whalepet.chatzoom')) || 1; } catch (e) { /* ignore */ }
     applyChatZoom(z);
-    if ($('chatWho')) $('chatWho').textContent = '鲸鱼娘';
+    if ($('chatWho')) $('chatWho').textContent = '学习对话';
+    if ($('chState')) $('chState').textContent = '本地学习记录可用';
     bindChat();
     bindChatWindowChrome();
     bindChatMore();

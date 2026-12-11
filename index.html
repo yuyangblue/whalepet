@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=250"><link rel="icon" href="assets/icon-whale.svg">
+<link rel="stylesheet" href="style.css?b=254"><link rel="icon" href="assets/icon-whale.png?b=1">
 </head>
 <body>
 
@@ -15,7 +15,7 @@
     <!-- v156：独立聊天窗的左侧导航。宽窗常驻，窄窗收成抽屉（body.cw-navopen 打开） -->
     <aside id="cwNav" aria-label="功能导航">
       <div class="cw-brand">
-        <span class="cw-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>
+        <span class="cw-av" aria-hidden="true"><img src="assets/icon-whale.png?b=1" alt=""></span>
         <div><b>鲸鱼娘</b><em>学习 · 记录 · 工具</em></div>
       </div>
       <nav class="cw-list">
@@ -38,18 +38,15 @@
           <button class="cw-item" type="button" data-sub="note">随手记</button>
         </details>
         <details class="cw-fold">
-          <summary>工具</summary>
+          <summary>工具与审批</summary>
           <button class="cw-item" type="button" data-sub="tasks">任务与审批</button>
           <button class="cw-item" type="button" data-sub="files">文件与搜索</button>
           <button class="cw-item" type="button" data-sub="plugins">插件</button>
         </details>
-        <details class="cw-fold">
-          <summary>设置</summary>
-          <button class="cw-item" type="button" data-cfg="look">外观与角色</button>
-          <button class="cw-item" type="button" data-cfg="model">模型与连接</button>
-          <button class="cw-item" type="button" data-sub="rest">提醒与应用</button>
-        </details>
       </nav>
+      <div class="cw-bottom">
+        <button class="cw-item" type="button" data-cfg="look">设置</button>
+      </div>
     </aside>
     <div id="cwScrim" hidden></div>
 
@@ -549,7 +546,7 @@
       <div class="view" data-view="chat">
         <div id="chatBox">
           <div id="chatHead">
-            <span class="ch-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>
+            <span class="ch-av" aria-hidden="true"><img src="assets/icon-whale.png?b=1" alt=""></span>
             <div class="ch-id">
               <b id="chatWho">鲸鱼娘</b>
               <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
@@ -564,15 +561,18 @@
               <button id="chatCfgBtn" title="设置">⚙</button>
             </div>
           </div>
+          <div id="chatStrip">
+            <div><strong>下一步</strong> <span id="chatStripText">—</span></div>
+            <button id="chatStripBtn" type="button">看待办</button>
+          </div>
           <div id="chatWrap">
             <div id="chatLog"></div>
             <button id="chatNewMsg" hidden>有新消息 ↓</button>
           </div>
           <div id="chatChips">
-            <button class="chip" data-say="今天该干什么好">今天做什么</button>
-            <button class="chip" data-say="夸夸我">夸夸我</button>
-            <button class="chip" data-say="我有点累">我有点累</button>
-            <button class="chip" data-say="陪我聊两句">随便聊聊</button>
+            <button class="chip" data-say="今天该干什么好">查今天</button>
+            <button class="chip" data-say="帮我安排今晚">安排今晚</button>
+            <button class="chip" data-say="帮我复盘本周">复盘本周</button>
           </div>
           <div id="chatInputRow">
             <textarea id="chatInput" rows="1" placeholder="说点什么…" title="Enter 发送，Shift+Enter 换行" maxlength="400"></textarea>
@@ -757,6 +757,14 @@
       </div>
       <div id="cwToast" class="cw-toast" hidden></div>
     </div>
+    <aside id="cwAside" aria-label="今日安排">
+      <h2>今日安排</h2><p id="cwAsideDate">—</p>
+      <h3>下一节课</h3>
+      <div class="cw-course" id="cwAsideCourse"><b>—</b><span></span></div>
+      <h3>待办</h3>
+      <div id="cwAsideTodos"></div>
+      <div class="cw-aside-foot"><button id="cwAsideAll" type="button">看待办</button></div>
+    </aside>
   </section>
 
   <!-- 宠物 -->
@@ -848,8 +856,8 @@
 <script src="assets/vendor/lunar.js"></script>
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
-<script src="pure.js?b=6"></script>
-<script src="app.js?b=233"></script>
+<script src="pure.js?b=7"></script>
+<script src="app.js?b=235"></script>
 </body>
 </html>
 
