@@ -300,12 +300,51 @@
     return md.join('\n');
   }
 
+  /* v153：错题本——间隔按 1/3/7/15/30 天往上滚，翻满五遍算记住 */
+  var MISTAKE_GAP = [1, 3, 7, 15, 30];
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayAdd(day, n) {
+    var p = String(day || '').split('-');
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    d.setDate(d.getDate() + (Number(n) || 0));
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+  function mistakeStage(m) {
+    return Math.max(0, Math.min(MISTAKE_GAP.length, Number(m && m.stage) || 0));
+  }
+  function mistakeNext(stage, from) {
+    var s = Math.max(0, Math.min(MISTAKE_GAP.length - 1, Number(stage) || 0));
+    return dayAdd(from, MISTAKE_GAP[s]);
+  }
+  /* 过一遍：stage 往前走一格；满五格就归档，不再排期 */
+  function mistakeReview(m, day) {
+    var s = mistakeStage(m) + 1;
+    if (s >= MISTAKE_GAP.length) return { stage: s, next: '', done: true, gap: 0 };
+    return { stage: s, next: mistakeNext(s, day), done: false, gap: MISTAKE_GAP[s] };
+  }
+  function mistakeDue(list, day) {
+    var t = String(day || '');
+    return (list || []).filter(function (m) {
+      return m && !m.archived && String(m.next || '') && String(m.next) <= t;
+    });
+  }
+  function mistakeStats(list, day) {
+    var arr = (list || []).filter(Boolean);
+    var learned = arr.filter(function (m) {
+      return m.archived || mistakeStage(m) >= MISTAKE_GAP.length;
+    }).length;
+    return { total: arr.length, due: mistakeDue(arr, day).length,
+             learned: learned, learning: arr.length - learned };
+  }
+
   return {
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,
     trimText: trimText, fmtSize: fmtSize, offlineBrief: offlineBrief,
-    planEvening: planEvening, weekDigest: weekDigest, weekMarkdown: weekMarkdown
+    planEvening: planEvening, weekDigest: weekDigest, weekMarkdown: weekMarkdown,
+    MISTAKE_GAP: MISTAKE_GAP, dayAdd: dayAdd, mistakeNext: mistakeNext,
+    mistakeReview: mistakeReview, mistakeDue: mistakeDue, mistakeStats: mistakeStats
   };
 });

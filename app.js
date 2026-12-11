@@ -49,6 +49,7 @@
     d = d || {};
     d.dues = d.dues || [];
     d.todos = d.todos || [];
+    d.mistakes = Array.isArray(d.mistakes) ? d.mistakes : [];   // v153：错题本 {id,subject,text,why,stage,next,hits,at}
     d.history = d.history || [];
     d.checkins = d.checkins || {};
     d.skin = d.skin || 'default';
@@ -266,7 +267,7 @@
         DB = d;
         localStorage.setItem(KEY, JSON.stringify(DB));
         archiveDone(false);        // 权威存档读进来后再清昨天的，别用 localStorage 的旧副本判断
-        renderCalendar(); renderDue(); renderTodo(); renderCheckin();
+        renderCalendar(); renderDue(); renderTodo(); renderCheckin(); renderMistake();
         if (typeof renderToday === 'function') renderToday();
         if (typeof renderWeekly === 'function') renderWeekly();
         applySkin();
@@ -664,6 +665,45 @@
       .map(p => '<button class="chip" data-preset="' + p.d + '" data-name="' + p.n + '">+ ' + p.n + '</button>')
       .join('');
   }
+
+  /* ================= 错题本（v153） =================
+     一道题按 1/3/7/15/30 天滚着过；面板里看今天该过哪几道，点一下「过一遍」。 */
+  function renderMistake() {
+    const box = $('mkList');
+    if (!box) return;
+    const tk = todayKey();
+    const all = (DB.mistakes || []).slice();
+    const st = PURE.mistakeStats(all, tk);
+    const em = $('moreMkS');
+    if (em) em.textContent = st.total ? (st.due ? st.due + ' 道待过' : st.total + ' 道') : '—';
+    if (!all.length) {
+      box.innerHTML = '<div class="empty">还没有错题 · 下面记一道</div>';
+      return;
+    }
+    const list = all.slice().sort((a, b) => {
+      if (!!a.archived !== !!b.archived) return a.archived ? 1 : -1;
+      return String(a.next || '9').localeCompare(String(b.next || '9'));
+    });
+    box.innerHTML = list.map(m => {
+      const due = !m.archived && m.next && m.next <= tk;
+      const when = m.archived ? '记住了' : (due ? '今天该过' : (m.next ? m.next.slice(5).replace('-', '/') : '—'));
+      return '<div class="task' + (m.archived ? ' off' : '') + '">'
+        + '<div class="task-h"><b>' + esc(String(m.text || '').slice(0, 60)) + '</b><em>' + esc(when) + '</em></div>'
+        + '<div class="task-m">' + esc(m.subject || '未分类')
+        + (m.why ? ' · ' + esc(String(m.why).slice(0, 40)) : '')
+        + (m.hits ? ' · 过了 ' + m.hits + ' 遍' : '') + '</div>'
+        + '<div class="task-b">'
+        + (m.archived ? '' : '<button data-mkrev="' + esc(m.id) + '">过一遍</button>')
+        + '<button data-mkdel="' + esc(m.id) + '" class="ghostb">删掉</button>'
+        + '</div></div>';
+    }).join('');
+  }
+  window.__mkState = function () {
+    return { stats: PURE.mistakeStats(DB.mistakes || [], todayKey()),
+             list: (DB.mistakes || []).map(m => ({ id: m.id, subject: m.subject, text: m.text,
+               next: m.next, stage: m.stage || 0, archived: !!m.archived })) };
+  };
+  window.__mkRender = function () { renderMistake(); return 1; };
 
   /* ================= 待办 ================= */
   function renderTodo() {
@@ -3707,7 +3747,7 @@
     if (o.doneDays && typeof o.doneDays === 'object') DB.doneDays = o.doneDays;
     if (o.rest && typeof o.rest === 'object') DB.rest = o.rest;
     saveDB();
-    renderTodo(); renderDue(); renderCheckin(); renderCalendar(); renderWeekly(); renderToday();
+    renderTodo(); renderDue(); renderCheckin(); renderMistake(); renderCalendar(); renderWeekly(); renderToday();
     /* 聊天只并入、不删除：同 id 会被库挡掉，所以重复恢复同一份不会翻倍 */
     if (rows.length) chatStorePush(rows);
     /* 核对：数量对不上就说出来，别默默当成功 */
@@ -4873,6 +4913,13 @@
       if (tog) {
         const r = schedList().filter(x => x.id === tog.dataset.stog)[0];
         if (r) { r.enabled = !r.enabled; saveDB(); renderTasks(); }
+        return;
+      }
+      const crun = e.target.closest('[data-crun]');
+      if (crun) {
+        const ok = window.__catchRun(crun.dataset.crun);
+        showBubble(ok ? '这就补' : '这条已经不在队里了', 1600);
+        renderTasks();
         return;
       }
       const run = e.target.closest('[data-srun]');
@@ -6687,6 +6734,7 @@
     due_update: '改倒数日', due_delete: '删倒数日',
     plan_draft: '排了排今晚', plan_apply: '把安排写进待办',
     week_digest: '翻了翻本周', week_markdown: '写了周复盘', week_save: '导出了周复盘',
+    mistake_add: '记进错题本', mistake_list: '翻了错题本', mistake_review: '过了一遍错题', mistake_delete: '划掉一道错题',
     course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
     checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
@@ -6810,6 +6858,58 @@
       const r = window.__wkReviewSave(a && a.offset, (a && a.progress) || '', (a && a.advice) || '');
       return { ok: !!r.ok, summary: r.ok ? '导出好了（' + r.bytes + ' 字），下载里找「鲸鱼娘-周复盘-…md」'
         : '导出没成功，稍后再试', data: { bytes: r.bytes } };
+    },
+
+    mistake_add(a) {
+      const text = String((a && a.text) || '').trim();
+      if (!text) return { ok: false, summary: '得先说清是哪道题' };
+      const subject = String((a && a.subject) || '').trim().slice(0, 12) || '未分类';
+      const tk = todayKey();
+      const m = { id: 'mk' + Date.now().toString(36), subject: subject,
+                  text: text.slice(0, 200), why: String((a && a.why) || '').trim().slice(0, 120),
+                  stage: 0, hits: 0, at: new Date().toISOString(), next: PURE.mistakeNext(0, tk) };
+      DB.mistakes.push(m);
+      saveDB(); renderMistake();
+      return { ok: true, summary: '记进错题本了（' + subject + '），' + m.next.slice(5) + ' 再来过一遍',
+               data: { id: m.id, next: m.next } };
+    },
+    mistake_list(a) {
+      const tk = todayKey();
+      const all = DB.mistakes || [];
+      const subj = String((a && a.subject) || '').trim();
+      let list = all.slice();
+      if (subj) list = list.filter(m => String(m.subject || '').indexOf(subj) >= 0);
+      if (a && a.due) list = PURE.mistakeDue(list, tk);
+      const st = PURE.mistakeStats(all, tk);
+      const head = st.total ? ('错题 ' + st.total + ' 道，今天该过 ' + st.due + ' 道，记住 ' + st.learned + ' 道')
+        : '错题本还是空的';
+      const show = list.slice().sort((x, y) => String(x.next || '9').localeCompare(String(y.next || '9'))).slice(0, 12)
+        .map(m => ({ id: m.id, subject: m.subject, text: m.text, next: m.next, stage: m.stage || 0, archived: !!m.archived }));
+      return { ok: true, summary: head + (show.length ? '；先看：' + show.slice(0, 3).map(m => m.text.slice(0, 12)).join('、') : ''),
+               data: { stats: st, list: show } };
+    },
+    mistake_review(a) {
+      const id = String((a && a.id) || '');
+      const m = (DB.mistakes || []).filter(x => x.id === id)[0];
+      if (!m) return { ok: false, summary: '没找到这道题' };
+      const r = PURE.mistakeReview(m, todayKey());
+      m.stage = r.stage;
+      m.hits = (m.hits || 0) + 1;
+      m.lastAt = new Date().toISOString();
+      if (r.done) { m.archived = true; m.next = ''; } else { m.next = r.next; }
+      saveDB(); renderMistake();
+      return { ok: true, summary: r.done ? ('「' + String(m.text).slice(0, 10) + '」翻满五遍了，收进记住的')
+        : ('过了一遍，' + r.gap + ' 天后再来：' + String(m.text).slice(0, 14)),
+        data: { stage: m.stage, next: m.next, archived: !!m.archived } };
+    },
+    mistake_delete(a) {
+      const id = String((a && a.id) || '');
+      const all = DB.mistakes || [];
+      const i = all.findIndex(x => x.id === id);
+      if (i < 0) return { ok: false, summary: '没找到这道题' };
+      const t = all.splice(i, 1)[0];
+      saveDB(); renderMistake();
+      return { ok: true, summary: '划掉了「' + String(t.text || '').slice(0, 16) + '」' };
     },
 
     plan_draft(a) {
@@ -7902,9 +8002,11 @@
   function catchAdd(r, key, why) {
     if (!r || r.action === 'local') return false;
     if (String(key || '').split('@')[0] !== todayKey()) return false;   // 昨天的事不补
+    if (saidHas(key)) return false;                    // v153：这件事今天已经说出口了，别再补一遍
     const list = catchList();
     const k = r.id + '|' + key;
     if (list.some(x => x.k === k)) return false;
+    if (list.some(x => x.key === key)) return false;   // v153：同一个 key（同一件事）只留一条，两条规则别各补一遍
     list.push({ k: k, rule: r.id, title: r.title, key: key, at: Date.now(),
                 tries: 0, nextAt: 0, why: String(why || '').slice(0, 60) });
     while (list.length > CATCH_MAX) list.shift();
@@ -7917,13 +8019,14 @@
     if (i >= 0) { list.splice(i, 1); saveDB(); }
     return i >= 0;
   }
-  /* 队列里下一条能补的：顺手清掉过期的 */
+  /* 队列里下一条能补的：顺手清掉过期的；手动点了「现在就补」的那条插队 */
   function catchNext(now) {
     const t = now || Date.now();
     const list = catchList();
     const live = list.filter(x => t - (x.at || 0) < CATCH_TTL);
     if (live.length !== list.length) { DB.catchup = live; saveDB(); }
-    return live.filter(x => !x.nextAt || x.nextAt <= t)[0] || null;
+    const ready = live.filter(x => !x.nextAt || x.nextAt <= t);
+    return ready.filter(x => x.force)[0] || ready[0] || null;
   }
   window.__catchState = function () { return catchList().map(x => Object.assign({}, x)); };
   window.__catchAdd = function (ruleId, key, why) {
@@ -7932,6 +8035,15 @@
     return catchAdd(r, key, why) ? 1 : 0;
   };
   window.__catchTick = function () { return schedTick(); };
+  /* v153：面板上「现在就补」——把这条顶到队首，重试次数清零 */
+  window.__catchRun = function (k) {
+    const it = catchList().filter(x => x.k === k)[0];
+    if (!it) return 0;
+    it.nextAt = 0; it.tries = 0; it.force = 1;
+    saveDB();
+    schedTick();
+    return 1;
+  };
 
   /* 跑一条规则。后端是异步的，cb(ok, err) 才是真结果——
      v139 修：以前把返回的 Promise 当「成功」，后端拒绝（没密钥 / 已有任务在跑）也照样记一次执行，
@@ -8732,8 +8844,14 @@
     if (cnt) cnt.textContent = list.filter(r => r.enabled).length + ' 条在用';
     const em = $('moreTaskS');
     if (em) em.textContent = list.filter(r => r.enabled).length + ' 条';
-    const qn = catchList().filter(x => Date.now() - (x.at || 0) < CATCH_TTL).length;
-    box.innerHTML = (qn ? '<div class="hint">还有 ' + qn + ' 条没跑成，排着队，网一通就按顺序补上</div>' : '')
+    const qn = catchList().filter(x => Date.now() - (x.at || 0) < CATCH_TTL);
+    box.innerHTML = (qn.length
+      ? '<div class="hint">还有 ' + qn.length + ' 条没跑成，排着队，网一通就按顺序补上</div>'
+        + qn.map(q => '<div class="task"><div class="task-h"><b>' + esc(q.title || q.rule) + '</b>'
+          + '<em>补了 ' + (q.tries || 0) + ' 次</em></div>'
+          + '<div class="task-m">' + esc(String(q.why || '没跑成').slice(0, 46)) + '</div>'
+          + '<div class="task-b"><button data-crun="' + esc(q.k) + '">现在就补</button></div></div>').join('')
+      : '')
       + (list.length ? list.map(r =>
       '<div class="task' + (r.enabled ? '' : ' off') + '">'
       + '<div class="task-h"><b>' + esc(r.title) + '</b><em>' + esc(schedWhen(r)) + '</em></div>'
@@ -9562,6 +9680,37 @@
       saveDB(); renderDue(); renderCalendar();
     });
 
+    /* v153：错题本——记一道、过一遍、删掉 */
+    const mkAdd = $('mkAdd');
+    if (mkAdd) mkAdd.addEventListener('click', () => {
+      const text = $('mkText').value.trim();
+      if (!text) { showBubble('先说错在哪'); return; }
+      DB.mistakes.push({ id: uid(), subject: $('mkSubject').value.trim().slice(0, 12) || '未分类',
+                         text: text.slice(0, 200), why: '', stage: 0, hits: 0,
+                         at: new Date().toISOString(), next: PURE.mistakeNext(0, todayKey()) });
+      $('mkText').value = ''; $('mkSubject').value = '';
+      saveDB(); renderMistake();
+      showBubble('记进错题本了');
+    });
+    const mkList = $('mkList');
+    if (mkList) mkList.addEventListener('click', e => {
+      const rv = e.target.closest('[data-mkrev]');
+      if (rv) {
+        const m = DB.mistakes.find(x => x.id === rv.dataset.mkrev);
+        if (!m) return;
+        const r = PURE.mistakeReview(m, todayKey());
+        m.stage = r.stage; m.hits = (m.hits || 0) + 1; m.lastAt = new Date().toISOString();
+        if (r.done) { m.archived = true; m.next = ''; } else { m.next = r.next; }
+        saveDB(); renderMistake();
+        showBubble(r.done ? '这道记住了' : (r.gap + ' 天后再过一遍'));
+        return;
+      }
+      const del = e.target.closest('[data-mkdel]');
+      if (!del) return;
+      DB.mistakes = DB.mistakes.filter(x => x.id !== del.dataset.mkdel);
+      saveDB(); renderMistake();
+    });
+
     $('tdAdd').addEventListener('click', () => {
       const text = $('tdText').value.trim();
       if (!text) return;
@@ -9798,7 +9947,7 @@
     affTick();                 // 跨天衰减：好几天没理它会掉好感
     moodTickFromNow();         // 心情按落盘时间补算回落（离开多久就淡多少）
     renderMood();
-    renderCalendar(); renderDue(); renderTodo(); renderCheckin();
+    renderCalendar(); renderDue(); renderTodo(); renderCheckin(); renderMistake();
     bindUI();
     bindSkins();
     bindActs();

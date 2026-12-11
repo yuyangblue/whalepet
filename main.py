@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v152'
+APP_VERSION = 'v153'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -350,6 +350,37 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {
             'offset': {'type': 'integer'},
             'progress': {'type': 'string'}, 'advice': {'type': 'string'}}}}},
+]
+
+# v153：错题本——记一道、看今天该过哪几道、过一遍往后排
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'mistake_add',
+        'description': ('把一道错题记进错题本。用户说「这题我又错了」「记下来」时用；'
+                        '之后按 1/3/7/15/30 天自动排复习。'),
+        'parameters': {'type': 'object', 'properties': {
+            'subject': {'type': 'string', 'description': '科目，比如 离散数学 / 线代'},
+            'text': {'type': 'string', 'description': '哪道题、错在哪，一句话说清'},
+            'why': {'type': 'string', 'description': '错因（可选），比如 同余关系方向搞反'}},
+            'required': ['text']}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_list',
+        'description': ('看错题本：一共几道、今天该过几道、记住几道。用户问「错题本里有什么」'
+                        '「今天该复习什么」时用；due=true 只看今天该过的。'),
+        'parameters': {'type': 'object', 'properties': {
+            'due': {'type': 'boolean', 'description': '只要今天该过的'},
+            'subject': {'type': 'string', 'description': '按科目筛，可空'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_review',
+        'description': ('用户过完一道错题就调这个，推进到下一档间隔；翻满五遍自动归到「记住了」。'
+                        'id 从 mistake_list 里拿。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_delete',
+        'description': '把一道错题从错题本里删掉（记错了、题不考了）。',
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
 ]
 
 UPD_DIR = _app_dir() / 'update'
