@@ -3040,7 +3040,10 @@
     const collapsedNow = document.body.classList.contains('collapsed');
     const show = !!(fxEnd && !collapsedNow);
     card.hidden = !show;
+    document.body.classList.toggle('fx-ended', show);
     if (show) {
+      const rc = $('fxRecall');
+      if (rc) { rc.hidden = false; rc.open = true; }
       const b = fxEnd.bind || {};
       const hasTodo = !!(b.id && b.kind !== 'ck');
       const t = $('fxEndTitle'), task = $('fxEndTask'), done = card.querySelector('[data-fxend="done"]');
@@ -3092,6 +3095,7 @@
   function hideFxEndAndRecall() {
     const card = $('fxEndCard');
     if (card) card.hidden = true;
+    document.body.classList.remove('fx-ended');
     const row = $('miniEndRow');
     if (row) row.hidden = true;
     const box = $('miniRecall');
@@ -3138,12 +3142,11 @@
     const box = $('fxRecall'), input = $('fxRecallText');
     const rounds = DB.focus || [];
     const last = rounds[rounds.length - 1];
-    box.hidden = !(last && last.at);
+    box.hidden = !(fxEnd && last && last.at);
     if (!box.hidden && input.dataset.round !== String(last.at)) {
       input.dataset.round = String(last.at);
       input.value = last.recall || '';
-      $('fxRecallLabel').textContent = last.d + ' · ' + last.min + ' 分钟'
-        + (last.todo ? ' · ' + last.todo : '') + '，你学会了什么？';
+      $('fxRecallLabel').textContent = '这轮学会了什么？';
       const history = $('fxRecallHistory');
       history.textContent = '';
       rounds.slice(0, -1).filter(r => r.recall).slice(-7).reverse().forEach(r => {
@@ -5764,7 +5767,7 @@
     if (!arr.length) {
       if (chips) chips.classList.add('empty');
       log.innerHTML = '<div class="chat-empty">'
-        + '<span class="ce-av" aria-hidden="true">🐋</span>'
+        + '<span class="ce-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>'
         + '<b>今天想从哪儿开始？</b>'
         + '<p>问课表、记一件事，或者只是说说话。说过的事她会记住。</p></div>';
       chatNewMsgShow(false);
@@ -7687,7 +7690,14 @@
     const tn = $('tpTodoN');
     if (tn) tn.textContent = list.length ? ' ' + list.length + ' 件' : '';
     if (todosEl) {
-      todosEl.innerHTML = list.length ? list.slice(0, 3).map(t => {
+      const narrow = document.body.classList.contains('collapsed');
+      let picked = list;
+      if (narrow && fx.running && fxBind && fxBind.id) {
+        const cur = list.filter(t => t.id === fxBind.id)[0];
+        picked = cur ? [cur].concat(list.filter(t => t.id !== fxBind.id)) : list;
+      }
+      const cap = narrow ? 1 : 3;
+      todosEl.innerHTML = picked.length ? picked.slice(0, cap).map(t => {
         const w = todoWhen(t);
         return '<div class="tp-todo" data-ttodo="' + t.id + '" title="开始专注">'
           + '<b>' + esc(t.text) + '</b>' + (w ? '<em' + (w.indexOf('逾期') === 0 ? ' class="od"' : '') + '>' + w + '</em>' : '')
@@ -10499,9 +10509,22 @@
     else if (cwAt === 'todo') cwRenderTodo();
     else if (cwAt === 'focus') cwRenderFocus();
     cwBadges();
+    cwPaintNow();
     // 周复盘挂在「更多」的 .sub 里，开着就顺手用新快照重画
     const wsub = document.querySelector('.sub[data-sub="weekly"]');
     if (wsub && wsub.getClientRects().length) cwWeeklyPaint();
+  }
+  function cwPaintNow() {
+    const box = $('cwNow'), txt = $('cwNowText'), left = $('cwNowLeft');
+    if (!box) return;
+    const f = cwSnap && cwSnap.focus;
+    box.hidden = !f;
+    if (!f) return;
+    if (txt) txt.textContent = f.todo || '自由专注';
+    if (left) {
+      const sec = Math.max(0, Number(f.left) || 0);
+      left.textContent = Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2);
+    }
   }
   function cwBadges() {
     const n = ((cwSnap && cwSnap.today) || []).length;
@@ -10651,7 +10674,7 @@
     });
     setInterval(cwFocusTick, 1000);
     cwShow('chat');
-    cwFetch().then(() => cwBadges());
+    cwFetch().then(() => { cwBadges(); cwPaintNow(); });
   }
   window.__cw = function (kind) { if (kind) cwShow(kind); return { at: cwAt, page: !!document.body.classList.contains('cw-page'),
     navOpen: document.body.classList.contains('cw-navopen'),

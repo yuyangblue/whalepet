@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=242">
+<link rel="stylesheet" href="style.css?b=250"><link rel="icon" href="assets/icon-whale.svg">
 </head>
 <body>
 
@@ -15,30 +15,40 @@
     <!-- v156：独立聊天窗的左侧导航。宽窗常驻，窄窗收成抽屉（body.cw-navopen 打开） -->
     <aside id="cwNav" aria-label="功能导航">
       <div class="cw-brand">
-        <span class="cw-av" aria-hidden="true">🐋</span>
+        <span class="cw-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>
         <div><b>鲸鱼娘</b><em>学习 · 记录 · 工具</em></div>
       </div>
       <nav class="cw-list">
         <button class="cw-item on" type="button" data-cw="chat">聊天</button>
-        <div class="cw-grp">学习</div>
-        <button class="cw-item" type="button" data-cw="today">今天<em id="cwBadgeToday" hidden></em></button>
-        <button class="cw-item" type="button" data-cw="todo">待办<em id="cwBadgeTodo" hidden></em></button>
-        <button class="cw-item" type="button" data-cw="focus">专注</button>
-        <button class="cw-item" type="button" data-sub="course">课表</button>
-        <button class="cw-item" type="button" data-sub="mistake">错题本</button>
-        <button class="cw-item" type="button" data-sub="weekly">周复盘</button>
-        <div class="cw-grp">记录</div>
-        <button class="cw-item" type="button" data-hist="1">聊天历史</button>
-        <button class="cw-item" type="button" data-sub="mind">记忆与目标</button>
-        <button class="cw-item" type="button" data-sub="note">随手记</button>
-        <div class="cw-grp">工具</div>
-        <button class="cw-item" type="button" data-sub="tasks">任务与审批</button>
-        <button class="cw-item" type="button" data-sub="files">文件与搜索</button>
-        <button class="cw-item" type="button" data-sub="plugins">插件</button>
-        <div class="cw-grp">设置</div>
-        <button class="cw-item" type="button" data-cfg="look">外观与角色</button>
-        <button class="cw-item" type="button" data-cfg="model">模型与连接</button>
-        <button class="cw-item" type="button" data-sub="rest">提醒与应用</button>
+        <div class="cw-primary">
+          <button class="cw-item" type="button" data-cw="today">今天<em id="cwBadgeToday" hidden></em></button>
+          <button class="cw-item" type="button" data-cw="todo">待办<em id="cwBadgeTodo" hidden></em></button>
+          <button class="cw-item" type="button" data-cw="focus">专注</button>
+          <button class="cw-item" type="button" data-sub="weekly">周复盘</button>
+        </div>
+        <div id="cwNow" class="cw-now" hidden>
+          <span>专注中</span><b id="cwNowText">—</b><em id="cwNowLeft"></em>
+        </div>
+        <details class="cw-fold">
+          <summary>学习与记录</summary>
+          <button class="cw-item" type="button" data-sub="course">课表</button>
+          <button class="cw-item" type="button" data-sub="mistake">错题本</button>
+          <button class="cw-item" type="button" data-hist="1">聊天历史</button>
+          <button class="cw-item" type="button" data-sub="mind">记忆与目标</button>
+          <button class="cw-item" type="button" data-sub="note">随手记</button>
+        </details>
+        <details class="cw-fold">
+          <summary>工具</summary>
+          <button class="cw-item" type="button" data-sub="tasks">任务与审批</button>
+          <button class="cw-item" type="button" data-sub="files">文件与搜索</button>
+          <button class="cw-item" type="button" data-sub="plugins">插件</button>
+        </details>
+        <details class="cw-fold">
+          <summary>设置</summary>
+          <button class="cw-item" type="button" data-cfg="look">外观与角色</button>
+          <button class="cw-item" type="button" data-cfg="model">模型与连接</button>
+          <button class="cw-item" type="button" data-sub="rest">提醒与应用</button>
+        </details>
       </nav>
     </aside>
     <div id="cwScrim" hidden></div>
@@ -74,6 +84,12 @@
 
     <div id="views">
       <div class="view on" data-view="cal">
+        <div id="nextUp" class="nextup">
+          <span class="nu-tag">下一步</span>
+          <b id="nuText">今天没有安排</b>
+          <em id="nuMeta"></em>
+          <button id="nuBtn" class="nu-btn" hidden>开始</button>
+        </div>
         <div class="calbar">
           <button class="nav" id="prevM">‹</button>
           <b id="calTitle">—</b>
@@ -86,12 +102,6 @@
           <div id="diChecks"></div>
           <div class="dadd"><input id="diText" placeholder="给这天加待办" maxlength="20"><button class="mini" id="diAdd">＋</button></div>
           <div id="diList"></div>
-        </div>
-        <div id="nextUp" class="nextup">
-          <span class="nu-tag">下一步</span>
-          <b id="nuText">今天没有安排</b>
-          <em id="nuMeta"></em>
-          <button id="nuBtn" class="nu-btn" hidden>开始</button>
         </div>
         <div id="calTip">今天没有安排</div>
       </div>
@@ -153,6 +163,12 @@
               <button type="button" class="ghost" data-fxend="again">再来一轮</button>
               <button type="button" class="ghost" data-fxend="later">稍后继续</button>
             </div>
+            <details id="fxRecall" hidden style="margin:8px 0 0">
+              <summary>专注回顾</summary>
+              <label for="fxRecallText" id="fxRecallLabel">用一句话记录刚才学会的一点。</label>
+              <input id="fxRecallText" maxlength="180" style="box-sizing:border-box;width:100%" placeholder="这轮我学会了…" />
+              <ul id="fxRecallHistory" aria-label="最近的学习回顾"></ul>
+            </details>
           </div>
           <div class="fxLens">
             <button class="fxLen on" data-min="25">25</button>
@@ -164,12 +180,6 @@
             <input type="checkbox" id="fxSound" checked>
             <span>提示音</span>
           </label>
-          <details id="fxRecall" hidden style="margin:8px 0">
-            <summary>专注回顾</summary>
-            <label for="fxRecallText" id="fxRecallLabel">用一句话记录刚才学会的一点。</label>
-            <input id="fxRecallText" maxlength="180" style="box-sizing:border-box;width:100%" placeholder="这轮我学会了…" />
-            <ul id="fxRecallHistory" aria-label="最近的学习回顾"></ul>
-          </details>
           <div id="fxStats">
             <div><b id="fxToday">0</b><span>今日轮次</span></div>
             <div><b id="fxTodayMin">0</b><span>今日分钟</span></div>
@@ -539,7 +549,7 @@
       <div class="view" data-view="chat">
         <div id="chatBox">
           <div id="chatHead">
-            <span class="ch-av" aria-hidden="true">🐋</span>
+            <span class="ch-av" aria-hidden="true"><img src="assets/icon-whale.svg" alt=""></span>
             <div class="ch-id">
               <b id="chatWho">鲸鱼娘</b>
               <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
@@ -565,7 +575,7 @@
             <button class="chip" data-say="陪我聊两句">随便聊聊</button>
           </div>
           <div id="chatInputRow">
-            <textarea id="chatInput" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" maxlength="400"></textarea>
+            <textarea id="chatInput" rows="1" placeholder="说点什么…" title="Enter 发送，Shift+Enter 换行" maxlength="400"></textarea>
             <div class="ci-btns">
               <button id="chatStop" class="ghostb" hidden>停止</button>
               <button id="chatSend">发送</button>
@@ -839,7 +849,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=6"></script>
-<script src="app.js?b=225"></script>
+<script src="app.js?b=233"></script>
 </body>
 </html>
 

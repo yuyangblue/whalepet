@@ -2766,3 +2766,118 @@ body.chatonly #cwScrim[hidden]{display:none!important}
 .wktask .st{font-size:10px;color:var(--blue-d);background:var(--soft);border-radius:5px;padding:1px 6px}
 .wktask.done .st{color:#4E7C5C;background:#E8F4EB}
 .wktask p{flex:1 1 100%;margin:2px 0 0;font-size:10.5px;color:#6B7F8B;line-height:1.45}
+
+/* ================= v160：三页布局重排（展开 / 小窗今天 / 专注结束） ================= */
+#panel{padding:12px 16px 10px}
+#clockBox .hm{font-size:31px}
+#clockBox .dt{margin-top:3px}
+#tabs{margin:9px 0 8px}
+
+/* 日历页：下一步提前，日历压成紧凑行 */
+.view[data-view="cal"].on{display:flex;flex-direction:column;height:100%;min-height:0}
+.view[data-view="cal"] #nextUp{order:-1}
+#nextUp{
+  margin:0 0 9px;padding:9px 10px;border-radius:10px;
+  background:#223653;border:1px solid #223653;color:#F8FAFC;
+  box-shadow:0 5px 14px -8px rgba(20,35,55,.55);
+}
+.nextup .nu-tag{background:transparent;padding:0;color:#A8C3D8;font-size:9.5px;letter-spacing:.1em}
+.nextup b{color:#F8FAFC;font-size:12.5px;font-weight:600}
+.nextup em{color:#B9CBDD;font-size:10px}
+.nextup.soon{background:#223653;border-color:#223653;border-left:3px solid #E08B72}
+.nextup.soon .nu-tag{background:transparent;padding:0;color:#FFD9CC}
+.nextup .nu-btn{
+  background:#F8FAFC;color:#223653;border:1px solid #F8FAFC;border-radius:7px;
+  padding:4px 10px;font-weight:600;flex:0 0 auto;
+}
+.nextup .nu-btn:hover{background:#fff;border-color:#fff;color:#1B2A42}
+.calbar{margin-bottom:4px}
+.calwd{margin-bottom:1px}
+#calGrid{grid-auto-rows:26px;gap:2px}
+.day{height:26px;border-radius:7px;font-size:11.5px}
+#calTip{margin-top:4px;min-height:14px}
+#calDayInfo{overflow-y:auto;min-height:0}
+
+/* 小窗今天：底部短卡，只留一件要做的事 */
+body.collapsed #todayPop{
+  bottom:46px;max-height:156px;overflow:hidden;padding:9px 10px 8px;
+  border-radius:13px;
+}
+body.collapsed #todayPop .tp-row,
+body.collapsed #todayPop .tp-t,
+body.collapsed #todayPop #tpCks,
+body.collapsed #todayPop .tp-add,
+body.collapsed #todayPop .tp-tip{display:none}
+body.collapsed #todayPop .tp-todo{padding:7px 8px;border-radius:9px}
+body.collapsed #todayPop .tp-all{margin:7px 0 0;padding:5px 0;font-size:10.5px}
+
+/* 专注结束：结果卡顶掉运行主体，回顾就在卡里 */
+body.fx-ended .view[data-view="focus"] #fxRing,
+body.fx-ended .view[data-view="focus"] .fxBtns,
+body.fx-ended .view[data-view="focus"] .fxLens,
+body.fx-ended .view[data-view="focus"] #fxSoundRow,
+body.fx-ended .view[data-view="focus"] #fxStats,
+body.fx-ended .view[data-view="focus"] #fxTip,
+body.fx-ended .view[data-view="focus"] #fxTask{display:none}
+body.fx-ended #fxWrap{padding-top:0;gap:8px}
+body.fx-ended #fxEndCard{
+  width:100%;box-sizing:border-box;padding:11px 12px 10px;border:0;border-radius:13px;
+  background:#223653;color:#F8FAFC;display:flex;flex-direction:column;gap:7px;
+  box-shadow:0 10px 24px -16px rgba(18,32,52,.8);
+}
+body.fx-ended #fxEndCard b{color:#F8FAFC;font-size:15px;font-weight:600}
+body.fx-ended #fxEndTask{color:#C9DAE8;font-size:11.5px}
+body.fx-ended .fxend-btns{gap:6px;margin-top:1px}
+body.fx-ended .fxend-btns button{
+  flex:1 1 0;min-width:0;padding:7px 4px;border-radius:8px;font-size:11.5px;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.24);color:#EEF5FB;
+}
+body.fx-ended .fxend-btns button:first-child{background:#F8FAFC;color:#223653;border-color:#F8FAFC;font-weight:600}
+body.fx-ended #fxRecall{margin:2px 0 0;color:#D7E4F0}
+body.fx-ended #fxRecall summary{color:#D7E4F0;font-size:11px}
+body.fx-ended #fxRecall input{
+  margin-top:5px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.25);
+  background:rgba(255,255,255,.10);color:#F8FAFC;font-size:11.5px;
+}
+body.fx-ended #fxRecall input::placeholder{color:#9FB4C9}
+body.fx-ended #fxRecallHistory{color:#AFC4D6}
+
+/* ================= v160：独立聊天窗侧栏收紧（B 批） ================= */
+.cw-primary{display:flex;flex-direction:column;gap:2px}
+.cw-primary .cw-item{font-size:13px;font-weight:600;color:#2A3B4F}
+.cw-primary .cw-item.on{font-weight:600}
+.cw-fold{margin-top:7px}
+.cw-fold summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;
+  margin:0 8px;padding:5px 0;font-size:9.5px;letter-spacing:.1em;color:#9AA8B2;
+  user-select:none;
+}
+.cw-fold summary::-webkit-details-marker{display:none}
+.cw-fold summary::after{content:"›";font-size:11px;transform:rotate(90deg);transition:transform .14s;color:#AEBBC6}
+.cw-fold[open] summary::after{transform:rotate(-90deg)}
+.cw-fold .cw-item{margin:1px 2px 0;font-size:12px;font-weight:400;color:var(--ink2)}
+.cw-now{
+  margin:9px 2px 3px;padding:8px 10px;border-radius:9px;background:#223653;color:#E8F1FA;
+  display:flex;flex-direction:column;gap:2px;
+}
+.cw-now span{font-size:9px;letter-spacing:.12em;color:#A8C3D8}
+.cw-now b{font-size:11.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cw-now em{font-style:normal;font-size:10px;color:#C6D7E7;font-variant-numeric:tabular-nums}
+@media (min-width:760px){
+  body.chatonly #chatHead .ch-av,
+  body.chatonly #chatHead .ch-id{display:none}
+  body.chatonly #chatHead{justify-content:flex-end;padding-top:8px}
+}
+body.chatonly #chatInput::placeholder{font-size:12px}
+.cw-now[hidden]{display:none!important}
+.view[data-view="cal"]{position:relative}
+.view[data-view="cal"] #calDayInfo{
+  position:absolute;left:0;right:0;bottom:0;z-index:5;max-height:58%;
+  background:#FFFDF9;border:1px solid rgba(39,55,70,.12);border-radius:11px;
+  padding:9px 10px;box-shadow:0 10px 26px -16px rgba(20,35,55,.5);
+}
+/* v160：小鲸鱼图标替换 emoji */
+.cw-av,.ch-av{overflow:hidden;background:#F5F7FB;box-shadow:0 0 0 1px rgba(34,54,83,.10)}
+.cw-av{border-radius:50%}
+.cw-av img,.ch-av img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}.ce-av{overflow:hidden}
+.ce-av img{width:100%;height:100%;object-fit:contain;display:block}
