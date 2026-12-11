@@ -9666,6 +9666,27 @@
     localCard('开始一轮专注：' + hit.text + ' · ' + minutes + ' 分钟',
       { kind: 'focus_start', id: hit.id, minutes: minutes });
   }
+  function localRescheduleReply(s, raw) {
+    const open = (s.todos || []).filter(t => !t.done);
+    let hit = window.__localFocusId ? (open.filter(t => t.id === window.__localFocusId)[0] || null) : null;
+    if (!hit) {
+      const m = String(raw).match(/把(.{1,20}?)(?:改|移|推|挪)到/);
+      const q = m ? m[1].replace(/^(刚才那(个|项)|它)/, '').trim() : '';
+      const part = q ? open.filter(t => String(t.text || '').indexOf(q) >= 0) : [];
+      if (part.length === 1) hit = part[0];
+      if (part.length > 1) {
+        pushMsg('pet', '有两条都像「' + q + '」：' + part.map(t => t.text).join('、') + '。你要改哪一条？');
+        return;
+      }
+    }
+    if (!hit) { pushMsg('pet', '要改哪一条？把待办名字带上，或者先在待办里点一下它。'); return; }
+    const d = new Date(); d.setDate(d.getDate() + 1);
+    const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const op = { kind: 'todo_update', id: hit.id, date: ds };
+    if (hit.at) op.at = ds + String(hit.at).slice(10);
+    pushMsg('pet', '把「' + hit.text + '」改到明天（' + ds + '）？');
+    localCard('把「' + hit.text + '」改到明天', op);
+  }
   function chatLocal(raw, kind, inMini) {
     chatBusy = true;
     if (inMini) miniBusy(true);
@@ -9710,6 +9731,8 @@
         return localPlanReply(s);
       } else if (kind === 'focus') {
         return localFocusReply(s, raw);
+      } else if (kind === 'resched') {
+        return localRescheduleReply(s, raw);
       }
     }).catch(e => {
       pushMsg('err', '本地读取失败：' + ((e && e.message) || e));
@@ -9736,7 +9759,8 @@
     const LMAP = {
       read_today: 'today', read_todos: 'todos', read_week: 'week',
       read_next_course: 'next', plan_draft: 'plan',
-      select_then_propose_focus: 'focus', propose_focus: 'focus'
+      select_then_propose_focus: 'focus', propose_focus: 'focus',
+      propose_reschedule: 'resched'
     };
     if (LMAP[lk]) { chatLocal(raw, LMAP[lk], inMini); return true; }
     if (lk === 'read_unavailable') {
