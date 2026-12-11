@@ -2535,3 +2535,57 @@ body.collapsed #miniBar #miniChat.open{flex:1 1 100%;min-width:0}
 #fxRing .fxDot{background:var(--blue)}
 #tpTodos .tp-todo em{color:var(--mute)}
 #tpTodos .tp-todo em.od{color:var(--coral);font-weight:600}
+
+/* ===== v155 视觉重做（第二版）：让展开面板一眼看出换了皮 ===== */
+#panel{padding:16px 16px 12px;border-radius:16px}
+#head{align-items:flex-start}
+#clockBox .hm{font-size:35px;font-weight:650;letter-spacing:-.01em}
+#clockBox .hm #ss{font-size:13px;margin-left:5px;color:#8A99A6}
+#clockBox .dt{margin-top:5px;font-size:11.5px;color:var(--mute);letter-spacing:0;
+  display:flex;align-items:center;gap:6px;flex-wrap:nowrap;white-space:nowrap}
+#clockBox .dt b{margin-left:0;padding:1px 7px;border-radius:6px;background:var(--soft);
+  color:var(--blue-d);font-weight:600;font-size:10.5px}
+#clockBox .wx{margin-top:5px;font-size:10.5px;color:#8A99A6;display:flex;align-items:center;gap:4px}
+
+/* 页签：细描边分段控件，选中浅海蓝 */
+#tabs{background:transparent;padding:0;margin:12px 0 10px;gap:5px;border-radius:0}
+.tab{
+  border:1px solid rgba(39,55,70,.10);background:rgba(255,255,255,.55);
+  border-radius:9px;padding:6px 0;font-size:12px;color:var(--mute);
+}
+.tab:hover{background:#fff;color:var(--ink2);border-color:rgba(40,106,132,.18)}
+.tab.on{
+  background:var(--soft);color:var(--blue-d);font-weight:600;
+  border-color:rgba(40,106,132,.28);box-shadow:none;
+}
+#badge{background:var(--blue);color:#fff}
+
+/* 日历：格子更松，今天实心深海蓝，有安排只留淡底 + 小点 */
+#calGrid{gap:2px}
+.day{height:30px;border-radius:9px;font-size:12px;color:var(--ink2)}
+.calwd span{font-size:10.5px;color:#8A99A6}
+.day.has{background:rgba(229,240,245,.85);color:var(--blue-d);font-weight:500}
+.day.has::after{
+  content:"";position:absolute;right:6px;bottom:5px;width:4px;height:4px;border-radius:50%;
+  background:rgba(40,106,132,.55);
+}
+.day.today{background:var(--blue);color:#fff;font-weight:600;box-shadow:none}
+.day.today.has::after{background:rgba(255,255,255,.8);right:6px;bottom:5px}
+.day.sel{box-shadow:inset 0 0 0 2px rgba(40,106,132,.6)}
+.day.today.sel{box-shadow:inset 0 0 0 2px rgba(255,255,255,.75)}
+.day:hover:not(.today){background:var(--soft)}
+
+/* 下一步：做成一张便签，左边一条主色脊 */
+.nextup{
+  margin-top:10px;padding:9px 10px 9px 12px;border-radius:10px;
+  background:#FFFDF9;border:1px solid rgba(39,55,70,.10);
+  border-left:3px solid var(--blue);
+  box-shadow:0 1px 0 rgba(39,55,70,.04);
+}
+.nextup.soon{border-left-color:var(--coral);background:#FFFBF8}
+.nextup .nu-tag{background:transparent;padding:0;font-size:10px;color:#8A99A6;letter-spacing:.08em}
+.nextup b{font-size:12px}
+.nextup .nu-btn{background:var(--blue);color:#fff;border-color:var(--blue);border-radius:7px;padding:3px 10px}
+.nextup .nu-btn:hover{background:var(--blue-d);border-color:var(--blue-d)}
+#calTip{font-size:10px;color:#93A1AC}
+#clockBox .dt b::before{content:"·";margin-right:6px;color:#B7C4CD;font-weight:400}

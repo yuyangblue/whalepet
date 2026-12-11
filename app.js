@@ -330,8 +330,10 @@
     $('hh').textContent = pad(n.getHours());
     $('mm').textContent = pad(n.getMinutes());
     $('ss').textContent = pad(n.getSeconds());
-    $('date').textContent = n.getFullYear() + '年' + (n.getMonth() + 1) + '月' + n.getDate() + '日';
-    $('wd').textContent = WD[n.getDay()];
+    /* v155：日期收成一行「12月11日 · 周五」，年份放进悬停提示 */
+    $('date').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日';
+    $('date').title = n.getFullYear() + '年' + (n.getMonth() + 1) + '月' + n.getDate() + '日';
+    $('wd').textContent = '周' + WD[n.getDay()].slice(-1);
     const mc = $('miniClock');
     if (mc) {
       mc.querySelector('b').textContent = pad(n.getHours()) + ':' + pad(n.getMinutes());
