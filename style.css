@@ -3059,3 +3059,232 @@ body:not(.chatonly) .ce-av img{width:52px;height:52px;object-fit:contain}
   body.chatonly #chatHead .ch-av{display:flex}
   body.chatonly #chatHead .ch-id{display:block}
 }
+/* ================= v163：A 方案浅色聊天工作台 ================= */
+body.chatonly{
+  --navw:172px;background:#FAFBFC;color:#243447;
+  --cw-bg:#FAFBFC;--cw-sub:#7C8A99;
+}
+body.chatonly #panel{display:grid;grid-template-columns:var(--navw) minmax(0,1fr);background:#FAFBFC}
+body.chatonly #cwNav{
+  grid-column:1;width:auto;min-height:0;padding:18px 12px 12px;gap:10px;
+  background:#EEF2F6;color:#3E4C5C;border-right:1px solid #E3E9EF;box-shadow:none;
+}
+body.chatonly .cw-brand{padding:2px 8px 14px;gap:10px}
+body.chatonly .cw-brand b{color:#243447;font-size:14.5px;font-weight:650;letter-spacing:0}
+body.chatonly .cw-brand em{color:#8391A0;font-size:10.5px}
+body.chatonly .cw-av{width:32px;height:32px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #1b334510}
+body.chatonly .cw-list{gap:1px;padding-bottom:0}
+body.chatonly .cw-list::-webkit-scrollbar-thumb{background:#C8D3DE}
+body.chatonly .cw-item{
+  min-height:33px;padding:6px 10px;border-radius:7px;color:#42505F;font-size:13px;font-weight:450;
+}
+body.chatonly .cw-item:hover{background:#E3EAF1;color:#243447}
+body.chatonly .cw-item.on{background:#E5EFF8;color:#1E4A66;font-weight:600}
+body.chatonly .cw-item em{background:#D8E6F2;color:#285F86;font-size:9.5px;font-weight:600}
+body.chatonly .cw-primary{margin-top:2px}
+body.chatonly .cw-now{background:#E3EBF2;border:0;border-radius:8px;padding:8px 10px}
+body.chatonly .cw-now span{color:#7C8A99}
+body.chatonly .cw-now b{color:#243447;font-size:11.5px}
+body.chatonly .cw-now em{color:#5D7083}
+body.chatonly .cw-fold{margin-top:16px;padding-top:0;border-top:0}
+body.chatonly .cw-fold summary{padding:4px 10px;color:#8A97A5;font-size:10.5px;letter-spacing:.08em}
+body.chatonly .cw-fold summary::after{color:#A4AFBB}
+body.chatonly .cw-fold .cw-item{padding-left:10px;color:#52606F;font-size:12.5px}
+body.chatonly .cw-bottom{margin-top:auto;border-top:1px solid #DFE6ED;padding-top:10px}
+body.chatonly #views{grid-column:2;min-width:0;background:#FAFBFC}
+body.chatonly #cwPages{left:var(--navw);background:#FAFBFC}
+body.chatonly #chatBox{padding:0}
+body.chatonly #chatHead{
+  height:56px;padding:0 20px;margin:0;gap:10px;background:#FAFBFC;
+  border-bottom:1px solid #E9EEF3;
+}
+body.chatonly #chatHead .ch-av{width:32px;height:32px;border-radius:50%;background:#E5EFF8}
+body.chatonly #chatHead .ch-id b{font-size:15.5px;font-weight:650;color:#243447}
+body.chatonly #chatHead .ch-state span{font-size:11.5px;color:#7C8A99}
+body.chatonly #chatHead .ch-acts{gap:4px}
+body.chatonly #chatHead .ch-acts button{
+  height:30px;min-width:30px;padding:0 8px;border-radius:7px;background:transparent;color:#5D7083;
+  border:1px solid transparent;font-size:12px;
+}
+body.chatonly #chatHead .ch-acts button:hover{background:#EEF3F8;border-color:#E3E9EF;color:#243447}
+body.chatonly #chatStrip{
+  display:flex;align-items:center;justify-content:flex-start;gap:8px;
+  margin:0;padding:9px 20px;border-radius:0;background:#F5F8FB;
+  border:0;border-bottom:1px solid #E9EEF3;color:#5D7083;
+}
+body.chatonly #chatStrip strong{font-size:11px;color:#8A97A5;font-weight:600;letter-spacing:.04em;margin-right:2px}
+body.chatonly #chatStrip span{font-size:12px;color:#42505F;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.chatonly #chatStrip button{
+  margin-left:auto;flex:0 0 auto;border:0;background:transparent;color:#285F86;
+  padding:3px 2px;font-family:inherit;font-size:11.5px;cursor:pointer;
+}
+body.chatonly #chatStrip button:hover{text-decoration:underline}
+body.chatonly #chatWrap{min-height:0}
+body.chatonly #chatLog{padding:18px 22px 14px;gap:14px}
+body.chatonly .msg{max-width:min(94%,620px);font-size:14px;line-height:1.68;padding:0;border-radius:0;background:none;border:0;box-shadow:none}
+body.chatonly .msg.pet{color:#243447;white-space:pre-wrap;padding:1px 0}
+body.chatonly .msg.me{
+  align-self:flex-end;max-width:min(82%,540px);padding:8px 12px;background:#E5EFF8;
+  border:0;border-radius:12px 12px 3px 12px;color:#243447;font-size:13.5px;line-height:1.6;
+}
+body.chatonly .msg.act{
+  align-self:stretch;max-width:100%;padding:0 1px;border:0;background:none;
+  font-size:11px;line-height:1.5;color:#8B98A7;margin-top:2px;
+}
+body.chatonly .msg.act + .msg.pet{margin-top:-10px}
+body.chatonly .msg.err{align-self:flex-start;background:#FDF3F3;border:1px solid #F1D9D9;color:#A14E4E;padding:7px 10px;border-radius:8px;font-size:12px}
+body.chatonly #chatChips{padding:0 22px 8px;gap:6px}
+body.chatonly #chatChips .chip{
+  min-height:29px;padding:3px 10px;border-radius:7px;font-size:12px;color:#42505F;
+  background:#fff;border:1px solid #E1E8EF;
+}
+body.chatonly #chatChips .chip:hover{background:#F2F6FA;border-color:#D6E0E9}
+body.chatonly #chatInputRow{padding:0 22px 18px;gap:8px}
+body.chatonly #chatInput{
+  font-size:13.5px;line-height:1.55;padding:9px 11px;border-radius:9px;border:1px solid #DDE5ED;background:#fff;color:#243447;
+}
+body.chatonly #chatInput:focus{border-color:#B9CFDF;box-shadow:0 0 0 3px #E5EFF8}
+body.chatonly #chatSend{font-size:13px;padding:0 18px;border-radius:9px;background:#285F86;color:#fff}
+body.chatonly #chatSend:hover{background:#214D6C}
+body.chatonly #chatSend:disabled{background:#B8C7D3}
+body.chatonly #chatCfg{inset:56px 0 0 0;background:#FAFBFC}
+
+/* 今日详情 */
+body.chatonly #cwAside{background:#FAFBFC;border-left:1px solid #E9EEF3;padding:20px 16px}
+#cwAside h2{font-size:14px;color:#243447}
+#cwAside>p{color:#8A97A5;font-size:11.5px;margin:3px 0 16px}
+#cwAside h3{font-size:10.5px;letter-spacing:.06em;color:#8A97A5;margin:18px 0 7px}
+.cw-course{background:#F1F5F9;border-radius:8px;padding:9px 10px}
+.cw-course b{color:#243447;font-size:12.5px}
+.cw-course span{color:#7C8A99;font-size:11px}
+.cw-task{border:0;border-bottom:1px solid #EDF1F5;border-radius:0;padding:8px 2px;background:none;font-size:12.5px}
+.cw-task:last-child{border-bottom:0}
+.cw-task span{color:#8A97A5;font-size:10.5px}
+.cw-task.due span{background:#FBEFEA;color:#9A5847}
+.cw-aside-foot button{border:0;background:none;color:#285F86;padding:4px 0;font-size:11.5px}
+
+/* 计划卡 */
+.msg.plan{
+  align-self:stretch;width:100%;max-width:600px;padding:0;overflow:hidden;
+  background:#fff;border:1px solid #DCE5ED;border-radius:12px;
+  font-size:12.5px;line-height:1.55;white-space:normal;
+}
+.msg.plan.ok{border-color:#CFE3D7}
+.msg.plan.no{opacity:.88}
+.pl-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:11px 14px 9px;border-bottom:1px solid #EEF2F6}
+.pl-head b{font-size:13.5px;color:#243447;font-weight:650}
+.pl-head span{font-size:10.5px;color:#8A97A5;font-variant-numeric:tabular-nums}
+.pl-rows{padding:4px 14px}
+.pl-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed #EEF2F6}
+.pl-row:last-child{border-bottom:0}
+.pl-row b{flex:0 0 98px;font-size:12px;font-weight:600;color:#285F86;font-variant-numeric:tabular-nums}
+.pl-row span{flex:1 1 auto;min-width:0;color:#2C3B4A;overflow-wrap:anywhere}
+.pl-row em{flex:0 0 auto;font-style:normal;font-size:10px;color:#7C8A99;background:#F2F5F8;padding:1px 5px;border-radius:4px}
+.pl-empty{padding:12px 14px;color:#7C8A99;font-size:12px}
+.pl-conf{padding:6px 14px 8px;background:#FFFBF4;color:#8A6A4A;font-size:11px;border-top:1px solid #F6EEDF}
+.pl-result{padding:8px 14px;font-size:11.5px;line-height:1.55}
+.pl-result.ok{background:#F1F8F4;color:#2D6A4F}
+.pl-result.no{background:#F7F9FB;color:#7C8A99}
+.pl-result.bad{background:#FDF4F4;color:#A14E4E}
+.pl-result em{display:block;font-style:normal;margin-top:2px;color:#8A6A4A}
+.pl-acts{display:flex;flex-wrap:wrap;gap:7px;padding:9px 14px;background:#FBFCFD;border-top:1px solid #EEF2F6}
+.pl-primary{
+  border:0;border-radius:7px;background:#285F86;color:#fff;padding:7px 11px;
+  font-family:inherit;font-size:12px;font-weight:550;cursor:pointer;
+}
+.pl-primary:hover{background:#214D6C}
+.pl-primary:disabled{background:#A9BCCB;cursor:default}
+.pl-ghost{
+  border:1px solid #DCE4EC;border-radius:7px;background:#fff;color:#42505F;
+  padding:6px 10px;font-family:inherit;font-size:12px;cursor:pointer;
+}
+.pl-ghost:hover{background:#F2F6FA}
+.pl-edit{gap:6px;align-items:center}
+.pl-t{width:78px;padding:4px 5px;border:1px solid #DCE4EC;border-radius:6px;font:11.5px inherit;color:#243447;background:#fff}
+.pl-name{flex:1 1 110px;min-width:90px;padding:4px 6px;border:1px solid #DCE4EC;border-radius:6px;font:11.5px inherit;color:#243447;background:#fff}
+.pl-dash{flex:0 0 auto;color:#8A97A5}
+.pl-del{flex:0 0 auto;width:22px;height:22px;border:0;border-radius:5px;background:#F3F6F9;color:#8A97A5;cursor:pointer;font-size:13px;line-height:1}
+.pl-del:hover{background:#FBEAEA;color:#A14E4E}
+
+/* 紧凑嵌入态 */
+body:not(.chatonly) .msg.plan{max-width:100%;font-size:11.5px}
+body:not(.chatonly) .pl-row b{flex-basis:84px;font-size:11px}
+body:not(.chatonly) .pl-acts{padding:7px 10px}
+body:not(.chatonly) .pl-primary,body:not(.chatonly) .pl-ghost{font-size:11px;padding:5px 9px}
+/* 展开态聊天高度紧，计划卡再压一点，保证按钮一屏内能看到 */
+body:not(.chatonly) #chatLog .msg.plan .pl-head{padding:8px 11px 6px}
+body:not(.chatonly) #chatLog .msg.plan .pl-row{padding:6px 0}
+body:not(.chatonly) #chatLog .msg.plan .pl-conf{padding:6px 11px;font-size:10.5px;line-height:1.4}
+body:not(.chatonly) #chatLog .msg.plan .pl-acts{padding:7px 10px}
+
+/* 计划卡：聊天窗里 .msg 的通用规则优先级更高，这里用 ID 收口，保证卡片和按钮完整 */
+#chatLog .msg.plan{
+  display:block;align-self:stretch;width:100%;max-width:100%;padding:0;
+  background:#fff;border:1px solid #DCE5ED;border-radius:12px;
+  font-size:12.5px;line-height:1.55;white-space:normal;overflow:hidden;box-sizing:border-box;
+  flex:0 0 auto;
+}
+#chatLog .msg.plan .pl-acts{display:flex;flex-wrap:wrap;width:100%;height:auto;padding:9px 14px;box-sizing:border-box}
+#chatLog .msg.plan .pl-primary,#chatLog .msg.plan .pl-ghost{white-space:nowrap}
+
+@media (min-width:760px){
+  body.chatonly #chatHead{height:56px;padding:0 20px}
+  body.chatonly #chatHead .ch-av{display:none}
+}
+@media (min-width:900px){
+  body.chatonly #panel{grid-template-columns:var(--navw) minmax(0,1fr) 248px}
+  body.chatonly #cwAside{display:block}
+}
+@media (min-width:700px) and (max-width:899px){
+  body.chatonly{--navw:156px}
+  body.chatonly #chatHead{padding:0 16px}
+  body.chatonly #chatStrip{padding:8px 16px}
+  body.chatonly #chatLog{padding:15px 18px 12px}
+  body.chatonly #chatChips{padding:0 18px 7px}
+  body.chatonly #chatInputRow{padding:0 18px 15px}
+}
+@media (max-width:699px){
+  body.chatonly #chatHead{height:56px;padding:0 14px;gap:8px}
+  body.chatonly #chatHead .ch-av{display:flex;width:30px;height:30px;border-radius:50%}
+  body.chatonly #chatHead .ch-id b{font-size:14.5px}
+  body.chatonly #chatStrip{padding:8px 14px}
+  body.chatonly #chatLog{padding:13px 14px 10px;gap:11px}
+  body.chatonly .msg{font-size:13.5px}
+  body.chatonly #chatChips{padding:0 14px 6px}
+  body.chatonly #chatInputRow{padding:0 14px 11px}
+  body.chatonly #cwNav{background:#EEF2F6;color:#3E4C5C;width:186px}
+}
+/* 头像只留一处：宽窗在侧栏品牌区，窄窗在顶部；空状态不再重复大头像 */
+body.chatonly .chat-empty .ce-av,body.chatonly #chatEmpty .ce-av,body.chatonly .ce-av{display:none}
+body.chatonly .cw-brand em{white-space:nowrap;font-size:9.5px;letter-spacing:0}
+@media (max-width:899px){
+  body.chatonly .cw-brand em{display:none}
+}
+/* 窄窗编辑态：时间两列，事项整行，删除靠右，避免横向溢出 */
+@media (max-width:560px){
+  body.chatonly #chatLog .msg.plan .pl-row:not(.pl-edit){flex-wrap:wrap;gap:4px 8px}
+  body.chatonly #chatLog .msg.plan .pl-row:not(.pl-edit) b{flex:0 0 auto}
+  body.chatonly #chatLog .msg.plan .pl-row:not(.pl-edit) span{flex:1 1 100%;order:3;min-width:0}
+  body.chatonly #chatLog .msg.plan .pl-row:not(.pl-edit) em{order:2;margin-left:auto}
+  body.chatonly #chatLog .msg.plan .pl-row.pl-edit{
+    display:grid;grid-template-columns:minmax(0,1fr) 8px minmax(0,1fr);gap:6px;padding-right:0;
+  }
+  body.chatonly #chatLog .msg.plan .pl-row.pl-edit .pl-t{width:100%;min-width:0;font-size:11px}
+  body.chatonly #chatLog .msg.plan .pl-row.pl-edit .pl-name{grid-column:1/3;width:100%;min-width:0}
+  body.chatonly #chatLog .msg.plan .pl-row.pl-edit .pl-del{grid-column:3;grid-row:2;justify-self:end}
+}
+/* 展开态聊天更窄：事项换到下一行，避免一个字一行 */
+@media (max-width:520px){
+  body:not(.chatonly) #chatLog .msg.plan .pl-row:not(.pl-edit){flex-wrap:wrap;gap:3px 6px}
+  body:not(.chatonly) #chatLog .msg.plan .pl-row:not(.pl-edit) b{flex:0 0 auto;font-size:10.5px}
+  body:not(.chatonly) #chatLog .msg.plan .pl-row:not(.pl-edit) span{flex:1 1 100%;order:3;min-width:0;font-size:11px}
+  body:not(.chatonly) #chatLog .msg.plan .pl-row:not(.pl-edit) em{order:2;margin-left:auto;font-size:9.5px}
+  body:not(.chatonly) #chatLog .msg.plan .pl-acts{padding:7px 9px;gap:5px}
+  body:not(.chatonly) #chatLog .msg.plan .pl-primary,
+  body:not(.chatonly) #chatLog .msg.plan .pl-ghost{padding:5px 7px;font-size:10.5px}
+}
+/* 420 窄窗快捷语保持一行 */
+@media (max-width:480px){
+  body.chatonly #chatChips{flex-wrap:nowrap;gap:5px}
+  body.chatonly #chatChips .chip{padding:2px 9px;font-size:11.5px}
+}

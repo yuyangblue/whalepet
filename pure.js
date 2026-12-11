@@ -208,8 +208,16 @@
     function pad2(n) { return (n < 10 ? '0' : '') + n; }
     function toHm(n) { return pad2(Math.floor(n / 60)) + ':' + pad2(Math.round(n % 60)); }
     var from = toMin(win.from || '19:30'), to = toMin(win.to || '22:30');
+    var nowMin = toMin(now.hm);
+    var isToday = c.isToday !== false && (!c.date || c.date === today);
+    if (isToday && nowMin >= 0 && nowMin > from) from = nowMin;   // 不把第一块排到过去
     if (from < 0 || to < 0 || to - from < 45) {
-      return { ok: false, reason: '这段时间太短，排不进一个 45 分钟', blocks: [], conflicts: [] };
+      var leftMin = (to >= 0 && from >= 0) ? Math.max(0, to - from) : 0;
+      return { ok: false, needAdjust: true,
+               reason: isToday && nowMin > toMin(win.from || '19:30')
+                 ? '现在到 ' + toHm(to) + ' 只剩 ' + leftMin + ' 分钟，排不进一个 45 分钟；把结束时间往后调一点就行。'
+                 : '这段时间太短，排不进一个 45 分钟',
+               blocks: [], conflicts: [], window: { from: from >= 0 ? toHm(from) : '', to: to >= 0 ? toHm(to) : '' } };
     }
     var BLOCK = 45, GAP = 10, MAX = 4;
     /* 今天还剩的课：整段占住，块要绕开 */

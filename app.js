@@ -5802,6 +5802,11 @@
         return '<div class="msg approve' + (a.done === 'yes' ? ' ok' : a.done === 'no' ? ' no' : '') + cont + '">'
           + head + body + '</div>';
       }
+      if (m.role === 'plan') {
+        let c = null;
+        try { c = JSON.parse(m.text); } catch (e) { c = (DB.planCards || {})[m.text]; }
+        return c ? planCardHTML(c) : '';
+      }
       return '<div class="msg pet' + cont + '">' + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
     }).join('');
     if (nearBottom) {
@@ -8096,6 +8101,12 @@
         recall: (fxEnd.rec && fxEnd.rec.recall) || '',
       } : null,
       cks: todayCks().map(x => ({ id: x.t.id, name: x.t.name, done: x.done })),
+      /* 计划卡改时间时，独立窗也要能校验是否压到今天的课 */
+      coursesToday: (getCourses() || []).filter(c => {
+        if (!c || c.tba || !c.start) return false;
+        if (Number(c.day) !== ((new Date().getDay() + 6) % 7 + 1)) return false;
+        try { return courseActive(c, currentWeek(), tk); } catch (e) { return false; }
+      }).map(c => ({ name: c.name, start: c.start, end: c.end || '' })),
     };
   }
   function learnTrimOps() {
@@ -8773,6 +8784,8 @@
     return {
       now: { date: isToday ? today : String(a.date), dow: dow,
              hm: pad(now.getHours()) + ':' + pad(now.getMinutes()) },
+      isToday: isToday,
+      date: isToday ? today : String(a.date || ''),
       window: { from: a.from || '19:30', to: a.to || '22:30' },
       todos: (DB.todos || []).map(t => ({ id: t.id, text: t.text, date: t.date || '',
                                           at: t.at || '', done: !!t.done })),
@@ -9622,24 +9635,263 @@
     LOCAL_CARDS[token] = op;
     pushMsg('approve', JSON.stringify({ token: token, desc: desc, local: 1 }));
   }
-  function localPlanReply(s) {
+  /* ===== v163：今晚计划卡 =====
+     一张卡从草案、编辑、确认走到结果；状态存在 DB.planCards，按消息 id 关联。 */
+  function planData() {
     const a = api();
     const ask = (a && typeof a.plan_draft === 'function')
       ? Promise.resolve(a.plan_draft({})).catch(() => null)
       : Promise.resolve(window.__planDraft ? window.__planDraft({}) : null);
-    return ask.then(d => {
-      if (!d || d.ok === false) {
-        pushMsg('pet', (d && (d.reason || d.err)) || '现在读不到课表和待办，稍后再试。');
-        return;
+    return ask;
+  }
+  function planStore() { DB.planCards = DB.planCards || {}; return DB.planCards; }
+  function planTxtEnd(b) { return b && b.end ? b.end : ''; }
+  function planCardTitle(card) {
+    const d = String(card.date || '');
+    const tk = todayKey();
+    if (!d || d === tk) return '今晚计划';
+    const p = d.split('-');
+    return (+p[1] || 0) + ' 月 ' + (+p[2] || 0) + ' 日计划';
+  }
+  function planSource(b) {
+    if (b.todo_id) return b.existing ? '改期' : '待办';
+    if (b.mistake_ids && b.mistake_ids.length) return '错题';
+    return b.source === 'overdue' ? '逾期' : '待办';
+  }
+  function planCardHTML(card) {
+    const rows = card.blocks || [];
+    const n = rows.length;
+    const editing = !!card.editing && card.status !== 'applied' && card.status !== 'cancelled';
+    let head = '<div class="pl-head"><b>' + esc(planCardTitle(card)) + '</b>'
+      + '<span>' + esc(String(card.date || '').slice(5).replace('-', '/')) + '</span></div>';
+    let body = '';
+    if (rows.length) {
+      body = '<div class="pl-rows">' + rows.map((b, i) => {
+        if (editing) {
+          return '<div class="pl-row pl-edit" data-i="' + i + '">'
+            + '<input class="pl-t" type="time" value="' + esc(b.start || '') + '" aria-label="开始时间">'
+            + '<span class="pl-dash">–</span>'
+            + '<input class="pl-t" type="time" value="' + esc(planTxtEnd(b)) + '" aria-label="结束时间">'
+            + '<input class="pl-name" value="' + esc(b.text || '') + '" maxlength="24" aria-label="事项">'
+            + '<button type="button" class="pl-del" data-pl="' + esc(card.id) + '" data-pl-act="del" data-i="' + i + '" title="删掉这项">×</button>'
+            + '</div>';
+        }
+        return '<div class="pl-row"><b>' + esc(b.start || '') + (b.end ? '–' + esc(b.end) : '') + '</b>'
+          + '<span>' + esc(b.text || '') + '</span><em>' + esc(planSource(b)) + '</em></div>';
+      }).join('') + '</div>';
+    } else {
+      body = '<div class="pl-empty">' + esc(card.emptyText || '今晚没有要补的事，留点空也好。') + '</div>';
+    }
+    const conf = (card.conflicts || []).length
+      ? '<div class="pl-conf">已避开 ' + card.conflicts.map(x => esc((x.start || '') + '–' + (x.end || '') + ' ' + (x.name || ''))).join('、') + '</div>'
+      : '';
+    let status = '';
+    if (card.status === 'applied' || card.status === 'partial') {
+      status = '<div class="pl-result ok">' + esc(card.summary || ('已写入 ' + (card.applied || n) + ' 项'))
+        + ((card.skipped || []).length ? '<em>没写进去：' + card.skipped.map(esc).join('、') + '</em>' : '') + '</div>';
+    } else if (card.status === 'cancelled') {
+      status = '<div class="pl-result no">已取消，存档没有改动。</div>';
+    } else if (card.status === 'error') {
+      status = '<div class="pl-result bad">' + esc(card.err || '这次没排成') + '</div>';
+    }
+    let acts = '';
+    if (card.status === 'applied' || card.status === 'partial') {
+      acts = '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="today">看待办</button>';
+    } else if (card.status === 'cancelled') {
+      acts = '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>';
+    } else if (editing) {
+      acts = '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="apply"' + (card.busy ? ' disabled' : '') + '>'
+        + (card.busy ? '正在写入…' : '写入 ' + n + ' 项待办') + '</button>'
+        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>'
+        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="fold">收起</button>';
+    } else if (card.status === 'error') {
+      acts = (n ? '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="edit">调整时间</button>' : '')
+        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>';
+    } else {
+      acts = '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="apply"' + (card.busy ? ' disabled' : '') + '>'
+        + (card.busy ? '正在写入…' : '写入 ' + n + ' 项待办') + '</button>'
+        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="edit">调整</button>'
+        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="cancel">取消</button>';
+    }
+    return '<div class="msg plan' + (card.status === 'applied' || card.status === 'partial' ? ' ok' : card.status === 'cancelled' ? ' no' : '') + '" data-pl-id="' + esc(card.id) + '">'
+      + head + body + conf + status + '<div class="pl-acts">' + acts + '</div></div>';
+  }
+  function planSave(id, patch) {
+    const s = planStore(), c = planGet(id);
+    if (!c) return null;
+    s[id] = c;
+    Object.assign(c, patch || {});
+    let hit = null;
+    (DB.chat || []).forEach(m => {
+      if (!m || m.role !== 'plan') return;
+      try { if (JSON.parse(m.text).id === id) hit = m; } catch (e) { /* 旧格式只存 id */ }
+    });
+    if (hit) { hit.text = JSON.stringify(c); hit.at = new Date().toISOString(); }
+    saveDB();
+    chatRender();
+    return c;
+  }
+  function planShow(card) {
+    planStore()[card.id] = card;
+    pushMsg('plan', JSON.stringify(card), { id: 'pm' + card.id });
+    saveDB();
+    chatRender();
+    const lg = $('chatLog');
+    if (lg) {
+      const top = () => {
+        const el = lg.querySelector('.msg.plan[data-pl-id="' + card.id + '"]');
+        if (!el) return;
+        lg.scrollTop += el.getBoundingClientRect().top - lg.getBoundingClientRect().top - 6;
+      };
+      top();
+      setTimeout(top, 100);
+      setTimeout(top, 320);
+    }
+  }
+  function planGet(id) {
+    const s = planStore();
+    if (s[id]) return s[id];
+    let card = null;
+    (DB.chat || []).forEach(m => {
+      if (!m || m.role !== 'plan') return;
+      try { const c = JSON.parse(m.text); if (c.id === id) card = c; } catch (e) { /* 旧格式 */ }
+    });
+    if (card) s[id] = card;
+    return card;
+  }
+  function planReadRows(id) {
+    const log = $('chatLog');
+    if (!log) return null;
+    const box = log.querySelector('.pl-card[data-pl-id="' + id + '"], .msg.plan[data-pl-id="' + id + '"]');
+    if (!box) return null;
+    return [...box.querySelectorAll('.pl-row.pl-edit')].map(r => ({
+      start: (r.querySelector('.pl-t') || {}).value || '',
+      end: (r.querySelectorAll('.pl-t')[1] || {}).value || '',
+      text: (r.querySelector('.pl-name') || {}).value || ''
+    }));
+  }
+  function planToMin(s) {
+    const p = String(s || '').split(':');
+    if (p.length < 2) return -1;
+    const h = parseInt(p[0], 10), m = parseInt(p[1], 10);
+    return (isNaN(h) || isNaN(m)) ? -1 : h * 60 + m;
+  }
+  function planValidate(card, rows, snap) {
+    if (!rows.length) return '至少留一项，或者点取消。';
+    const list = [];
+    for (let i = 0; i < rows.length; i++) {
+      const b = rows[i], a = planToMin(b.start), z = planToMin(b.end);
+      if (a < 0 || z < 0) return '第 ' + (i + 1) + ' 项的时间没填完整。';
+      if (z <= a) return '第 ' + (i + 1) + ' 项的结束时间要晚于开始。';
+      if (!String(b.text || '').trim()) return '第 ' + (i + 1) + ' 项还没写做什么。';
+      list.push({ a: a, z: z, b: b, i: i });
+    }
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        if (list[i].a < list[j].z && list[j].a < list[i].z) return '第 ' + (i + 1) + ' 项和第 ' + (j + 1) + ' 项时间重叠了。';
       }
+    }
+    const courses = (snap && snap.coursesToday)
+      || (typeof learnSnapshot === 'function' ? (learnSnapshot().coursesToday || []) : []);
+    for (const x of list) {
+      for (const c of courses) {
+        const ca = planToMin(c.start), cz = planToMin(c.end || '');
+        if (ca < 0 || cz <= ca) continue;
+        if (x.a < cz && ca < x.z) return '「' + x.b.text + '」和 ' + c.name + ' ' + c.start + '–' + (c.end || '') + ' 冲突了。';
+      }
+    }
+    return '';
+  }
+  function planApply(id) {
+    const card = planGet(id);
+    if (!card || card.busy || card.status === 'applied' || card.status === 'partial') return Promise.resolve(false);
+    let rows = card.blocks || [];
+    if (card.editing) {
+      rows = planReadRows(id) || rows;
+      rows = rows.map((b, i) => Object.assign({}, card.blocks[i] || {}, {
+        start: b.start, end: b.end, text: String(b.text).trim()
+      }));
+      const snap = cwSnap || {};
+      const bad = planValidate(card, rows, snap);
+      if (bad) { planSave(id, { blocks: rows, err: bad, status: 'error', editing: false }); return Promise.resolve(false); }
+      planSave(id, { blocks: rows, editing: false, status: 'draft', err: '' });
+    }
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') {
+      planSave(id, { status: 'error', err: '这个窗口现在写不进去，回桌宠面板再试一次。' });
+      return Promise.resolve(false);
+    }
+    card.busy = true; card.err = ''; saveDB(); chatRender();
+    const payload = {
+      op_id: 'local:plan:' + id, kind: 'plan_apply', date: card.date || '',
+      blocks: rows.map(b => ({
+        start: b.start, end: b.end, text: b.text,
+        todo_id: b.todo_id || '', mistake_ids: b.mistake_ids || null
+      }))
+    };
+    return Promise.resolve(a.learn_apply(payload)).then(r => {
+      card.busy = false;
+      if (!r || !r.ok) {
+        const msg = (r && (r.err || r.reason)) || '没写进去，稍后再试。';
+        planSave(id, { status: 'error', err: msg });
+        return false;
+      }
+      const data = r.data || {};
+      const skipped = data.skipped || [];
+      const applied = (data.applied || []).length || rows.length;
+      planSave(id, {
+        status: skipped.length ? 'partial' : 'applied',
+        summary: (r.summary || ('已写入 ' + applied + ' 项')) + '。',
+        applied: applied, skipped: skipped
+      });
+      if (typeof cwSnapRefresh === 'function') cwSnapRefresh();
+      return true;
+    }).catch(e => {
+      card.busy = false;
+      planSave(id, { status: 'error', err: '写入失败：' + ((e && e.message) || e) });
+      return false;
+    });
+  }
+  function planRegen(id) {
+    const card = planGet(id);
+    if (!card || card.busy) return Promise.resolve(false);
+    card.busy = true; saveDB(); chatRender();
+    return planData().then(d => {
+      card.busy = false;
+      if (!d) { planSave(id, { status: 'error', err: '现在读不到课表和待办，稍后再试。' }); return false; }
+      if (d.ok === false) { planSave(id, { status: 'error', err: d.reason || d.err || '今晚排不出来', editing: false }); return false; }
       const blocks = d.blocks || [];
-      if (!blocks.length) { pushMsg('pet', d.reason || '今晚不用补什么，留点空也好。'); return; }
-      const lines = blocks.map(b => b.start + '　' + b.text + (b.end ? '–' + b.end : ''));
-      const conf = (d.conflicts || []).length
-        ? '\n要让开：' + d.conflicts.map(x => x.start + ' ' + x.name).join('、') : '';
-      pushMsg('pet', '今晚这么排：\n' + lines.join('\n') + conf + '\n\n要写进待办吗？');
-      localCard('把今晚的安排写进待办（' + (d.date || (s.now && s.now.date) || '') + '）',
-        { kind: 'plan_apply', date: d.date || (s.now && s.now.date) || '', blocks: blocks });
+      planSave(id, {
+        blocks: blocks, conflicts: d.conflicts || [], date: d.date || card.date,
+        status: blocks.length ? 'draft' : 'empty', editing: false, err: '',
+        emptyText: d.reason || '今晚没有要补的事，留点空也好。'
+      });
+      return true;
+    }).catch(e => {
+      card.busy = false;
+      planSave(id, { status: 'error', err: '生成失败：' + ((e && e.message) || e) });
+      return false;
+    });
+  }
+  function localPlanReply(s) {
+    return planData().then(d => {
+      const date = (d && d.date) || (s && s.now && s.now.date) || todayKey();
+      const id = 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const card = {
+        id: id, date: date, blocks: [], conflicts: [], status: 'draft', editing: false,
+        window: (d && d.window) || null, applied: 0, skipped: []
+      };
+      if (!d) {
+        card.status = 'error'; card.err = '现在读不到课表和待办，稍后再试。';
+      } else if (d.ok === false) {
+        card.status = 'error'; card.err = d.reason || d.err || '今晚排不出来';
+      } else {
+        card.blocks = d.blocks || [];
+        card.conflicts = d.conflicts || [];
+        card.status = card.blocks.length ? 'draft' : 'empty';
+        card.emptyText = d.reason || '今晚没有要补的事，留点空也好。';
+      }
+      planShow(card);
     });
   }
   function localFocusReply(s, raw) {
@@ -9964,6 +10216,26 @@
     // 审批卡：允许 / 不了（v122）
     const chatLogEl = $('chatLog');
     if (chatLogEl) chatLogEl.addEventListener('click', e => {
+      const pb = e.target.closest('[data-pl-act]');
+      if (pb) {
+        const id = pb.dataset.pl, act = pb.dataset.plAct;
+        if (act === 'apply') planApply(id);
+        else if (act === 'edit') planSave(id, { editing: true, status: 'draft', err: '' });
+        else if (act === 'fold') planSave(id, { editing: false, status: 'draft' });
+        else if (act === 'cancel') planSave(id, { status: 'cancelled', editing: false });
+        else if (act === 'regen') planRegen(id);
+        else if (act === 'today') cwShow('todo');
+        else if (act === 'del') {
+          const c = planGet(id);
+          if (c) {
+            const cur = planReadRows(id) || c.blocks || [];
+            const i = Number(pb.dataset.i) || 0;
+            const rows = (c.blocks || []).map((b, j) => Object.assign({}, b, cur[j] || {})).filter((_, j) => j !== i);
+            planSave(id, { blocks: rows });
+          }
+        }
+        return;
+      }
       const b = e.target.closest('[data-ap]');
       if (!b) return;
       const yes = b.classList.contains('ap-yes');
@@ -10752,11 +11024,15 @@
     }
   }
   function cwBadges() {
-    const n = ((cwSnap && cwSnap.today) || []).length;
-    ['cwBadgeTodo', 'cwBadgeToday'].forEach(id => {
+    const s = cwSnap || {};
+    const nToday = (s.today || []).length;
+    const nTodo = (s.todos || []).filter(t => !t.done).length;
+    const set = (id, n) => {
       const el = $(id);
-      if (el) { el.hidden = !n; el.textContent = n; }
-    });
+      if (el) { el.hidden = !n; el.textContent = n > 99 ? '99+' : n; }
+    };
+    set('cwBadgeToday', nToday);
+    set('cwBadgeTodo', nTodo);
   }
   function cwRefreshFromMain() {
     return cwFetch().then(r => { cwRenderAll(); return r; });
@@ -10823,7 +11099,8 @@
     const nav = $('cwNav'), menuBtn = $('cwMenuBtn'), scrim = $('cwScrim');
     if (!nav) return;
     document.addEventListener('click', e => {
-      if (e.target.closest('#chatStripBtn') || e.target.closest('#cwAsideAll')
+      if (e.target.closest('#chatStripBtn')) { cwShow('today'); return; }
+      if (e.target.closest('#cwAsideAll')
           || e.target.closest('#cwAsideTodos [data-todo]')) { cwShow('todo'); return; }
       const wend = e.target.closest('#cwFxEnd [data-cwend]');
       if (wend) {
