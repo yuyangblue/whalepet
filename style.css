@@ -2412,3 +2412,126 @@ body.collapsed #miniBar #miniChat.open{flex:1 1 100%;min-width:0}
   padding:2px 6px;border-radius:7px;cursor:pointer;line-height:1.5}
 #chatHistMore:hover{background:#EAF4F9;border-color:#A9C6D8}
 #chatHistMore:disabled{opacity:.5;cursor:default}
+
+/* ================= v155：统一视觉（A 批） =================
+   暖白纸底 + 深海蓝主操作 + 浅海蓝选中；珊瑚只用于逾期/临近，且一定配文字。 */
+:root{
+  --paper:#FBF8F2; --card2:#FFFDF9;
+  --ink:#273746; --ink2:#3C4C59; --mute:#5C6B78;
+  --line:rgba(39,55,70,.10); --line2:rgba(39,55,70,.16);
+  --blue:#286A84; --blue-d:#1F566C; --soft:#E5F0F5;
+  --coral:#BF5238;
+}
+#panel{
+  background:linear-gradient(180deg,rgba(255,253,249,.97),rgba(251,248,242,.95));
+  border:1px solid rgba(255,255,255,.92);
+  box-shadow:0 14px 40px -18px rgba(35,55,70,.38), 0 2px 10px -4px rgba(35,55,70,.14),
+             inset 0 1px 0 rgba(255,255,255,.7);
+}
+#clockBox .hm{color:var(--ink)}
+#clockBox .hm i{color:var(--blue)}
+#clockBox .dt{color:var(--mute)}
+#tabs{background:rgba(39,55,70,.05);border-radius:12px}
+.tab{color:var(--mute);transition:background .16s,color .16s}
+.tab:hover{color:var(--ink2)}
+.tab.on{background:var(--soft);color:var(--blue-d);box-shadow:inset 0 0 0 1px rgba(40,106,132,.18)}
+.wb{border:1px solid transparent}
+.wb:hover,.wb:focus-visible{background:var(--soft);color:var(--blue-d);border-color:rgba(40,106,132,.16)}
+.wb:focus-visible,.tab:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{
+  outline:2px solid rgba(40,106,132,.45);outline-offset:2px;
+}
+#btnQuit:hover{background:rgba(191,82,56,.12);color:var(--coral)}
+
+/* 角色菜单：缩放/动作/换装收进 ⋯，按钮 id 原样保留 */
+#wbtns{position:relative}
+#roleMenu{
+  position:absolute;right:0;top:32px;z-index:12;display:flex;gap:4px;padding:5px;
+  background:var(--card2);border:1px solid var(--line2);border-radius:11px;
+  box-shadow:0 10px 26px -12px rgba(35,55,70,.45);
+}
+#roleMenu[hidden]{display:none}
+#panel.tight #roleMenu{top:27px}
+
+/* 日历页「下一步」：一个主操作，名称与时间，空态给去处 */
+.nextup{
+  display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;
+  background:rgba(229,240,245,.66);border:1px solid rgba(40,106,132,.14);border-radius:11px;
+}
+.nextup .nu-tag{
+  flex:0 0 auto;font-size:9.5px;letter-spacing:.06em;color:var(--blue-d);
+  background:rgba(255,255,255,.8);border-radius:6px;padding:2px 6px;
+}
+.nextup b{flex:1 1 auto;min-width:0;font-size:11.5px;font-weight:600;color:var(--ink);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nextup em{flex:0 0 auto;font-style:normal;font-size:10px;color:var(--mute)}
+.nextup .nu-btn{
+  flex:0 0 auto;border:1px solid rgba(40,106,132,.28);background:#fff;color:var(--blue-d);
+  border-radius:8px;font-size:10.5px;padding:3px 9px;cursor:pointer;font-family:inherit;
+}
+.nextup .nu-btn:hover{background:var(--soft)}
+.nextup.soon{background:rgba(255,240,235,.75);border-color:rgba(191,82,56,.22)}
+.nextup.soon .nu-tag{color:var(--coral);background:#fff}
+
+/* 小窗「今天」：摘要卡收紧，一个主操作 */
+#todayPop{
+  background:linear-gradient(180deg,var(--card2),var(--paper));
+  border:1px solid rgba(255,255,255,.9);
+  box-shadow:0 12px 30px -14px rgba(35,55,70,.45);
+}
+.tp-head b{color:var(--ink);font-size:12.5px}
+.tp-head span{color:var(--mute)}
+.tp-row b{color:var(--ink)}
+.tp-row.soon b{color:var(--coral)}
+.tp-todo:hover{background:var(--soft)}
+.tp-todo .tp-go{color:var(--blue-d)}
+.tp-all{
+  width:100%;margin-top:6px;padding:5px 0;border:1px dashed rgba(40,106,132,.30);
+  border-radius:8px;background:transparent;color:var(--blue-d);font-size:10.5px;
+  font-family:inherit;cursor:pointer;
+}
+.tp-all:hover{background:var(--soft)}
+
+/* 专注页：环、主按钮、结束卡统一 */
+#fxMain{
+  background:var(--blue);color:#fff;border:0;border-radius:11px;padding:9px 20px;
+  font-size:13px;font-weight:600;letter-spacing:.02em;transition:background .16s,transform .12s;
+}
+#fxMain:hover{background:var(--accent-d,#1F566C)}
+#fxMain:active{transform:scale(.97)}
+#fxMain.pause{background:#7A8C99}
+.fxLen{color:var(--mute)}
+.fxLen.on{background:var(--soft);color:var(--blue-d);border-color:rgba(40,106,132,.28)}
+#fxEndCard{
+  background:linear-gradient(180deg,var(--card2),var(--paper));
+  border:1px solid var(--line2);border-radius:12px;
+}
+#fxEndCard b{color:var(--ink)}
+.fxend-btns button{border-radius:9px;font-family:inherit}
+.fxend-btns button:first-child{background:var(--blue);color:#fff;border:0}
+.fxend-btns .ghost{background:#fff;border:1px solid var(--line2);color:var(--ink2)}
+#fxStats b{color:var(--blue-d)}
+#fxTip{color:var(--mute)}
+
+/* v155：专注页绑定的任务名，长名字也不挤掉计时 */
+.fxtask{
+  margin:0 0 6px;text-align:center;font-size:11.5px;color:var(--mute);
+  max-width:86%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.fxtask b{color:var(--ink);font-weight:600}
+
+/* v155 收口：珊瑚只留给「逾期/快到」并且一定带文字；
+   日历有安排改成浅海蓝、今天的数字用深海蓝；页签角标改石墨灰蓝。 */
+#badge{background:#5C7A89}
+.day.has{background:rgba(229,240,245,.9);color:var(--blue-d);font-weight:600}
+.day.today.has{background:var(--blue);color:#fff}
+.day.today{box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)}
+.day.overdue{background:rgba(255,240,235,.85);color:var(--coral)}
+.todo .tm.warn,.due.soon .c{color:var(--coral)}
+
+/* 「暂停」不再变粉：运行/暂停都用深海蓝系，按 hover/暂停区分深浅 */
+#fxMain.run{background:var(--blue)}
+#fxMain.run:hover{background:var(--blue-d)}
+#fxMain.pause:hover{background:#66798A}
+#fxRing .fxDot{background:var(--blue)}
+#tpTodos .tp-todo em{color:var(--mute)}
+#tpTodos .tp-todo em.od{color:var(--coral);font-weight:600}

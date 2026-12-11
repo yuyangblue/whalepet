@@ -479,6 +479,7 @@
       if (li.festivals.length) tip += ' · <b>' + esc(li.festivals.map(f => f.n).join('/')) + '</b>';
     }
     $('calTip').innerHTML = tip;
+    renderNextUp();
     renderSelectedDay();
   }
 
@@ -2847,6 +2848,14 @@
       main.textContent = fx.running ? '暂停'
         : (fx.left === fx.total ? (fx.mode === 'break' ? '开始休息' : '开始专注') : '继续');
       main.classList.toggle('run', fx.running);
+      main.classList.toggle('pause', !fx.running && fx.left !== fx.total);
+    }
+    /* v155：这一轮到底在做什么，始终写在计时上方 */
+    const taskEl = $('fxTask');
+    if (taskEl) {
+      if (fx.mode === 'break') taskEl.textContent = '这轮先休息一下';
+      else if (fxBind) taskEl.innerHTML = '正在做：<b>' + esc(fxBind.text) + '</b>';
+      else taskEl.textContent = '自由专注';
     }
     renderFxFloat();
     renderFocusStats();
@@ -7553,6 +7562,52 @@
     return getTasks().map(t => ({ t: t, done: taskDone(t, ds) }))
       .sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0));
   }
+  /* v155：日历页下面那条「下一步」——从下一节课 / 临近截止 / 待办里挑最该现在做的一件。
+     只挑一件：今天的课优先（马上要出门），其次今晚或明天截止，再其次最早的那件待办。 */
+  function nextUpPick() {
+    const nx = nextClassToday(), due = nextDueInfo(), list = todayTodos();
+    if (nx && nx.today) {
+      return { kind: 'course', text: nx.name, meta: nx.meta.replace('今天 ', ''), act: '看课表', soon: true };
+    }
+    if (due && due.diff <= 1) {
+      return { kind: 'due', text: due.name,
+        meta: due.diff === 0 ? '今晚截止' : '明天截止', act: '看倒数', soon: true };
+    }
+    if (list.length) {
+      const t = list[0];
+      return { kind: 'todo', id: t.id, text: t.text, meta: todoWhen(t) || '今天', act: '开始', soon: false };
+    }
+    if (due) {
+      return { kind: 'due', text: due.name, meta: '还有 ' + due.diff + ' 天', act: '看倒数', soon: due.diff <= 3 };
+    }
+    return { kind: 'none', text: '今天没有安排', meta: '', act: '加待办', soon: false };
+  }
+  function renderNextUp() {
+    const box = $('nextUp'), txt = $('nuText'), mt = $('nuMeta'), btn = $('nuBtn');
+    if (!box || !txt) return null;
+    const it = nextUpPick();
+    box.classList.toggle('soon', !!it.soon);
+    txt.textContent = it.text;
+    txt.title = it.text;
+    if (mt) mt.textContent = it.meta || '';
+    if (btn) {
+      btn.textContent = it.act;
+      btn.hidden = it.kind === 'none' && !it.act;
+      btn.dataset.nuKind = it.kind;
+      btn.dataset.nuId = it.id || '';
+    }
+    return it;
+  }
+  function nextUpAct() {
+    const it = nextUpPick();
+    if (it.kind === 'todo') { startFocusTodo(it.id); return true; }
+    if (it.kind === 'course') { goView('more'); subShow('course'); return true; }
+    if (it.kind === 'due') { goView('more'); subShow('due'); return true; }
+    goView('todo');
+    const inp = $('todoInput');
+    if (inp) setTimeout(() => { try { inp.focus(); } catch (e) { /* ignore */ } }, 60);
+    return true;
+  }
   function renderToday() {
     const list = todayTodos();
     const cks = todayCks();
@@ -7587,12 +7642,17 @@
     const tn = $('tpTodoN');
     if (tn) tn.textContent = list.length ? ' ' + list.length + ' 件' : '';
     if (todosEl) {
-      todosEl.innerHTML = list.length ? list.slice(0, 6).map(t => {
+      todosEl.innerHTML = list.length ? list.slice(0, 3).map(t => {
         const w = todoWhen(t);
         return '<div class="tp-todo" data-ttodo="' + t.id + '" title="开始专注">'
-          + '<b>' + esc(t.text) + '</b>' + (w ? '<em>' + w + '</em>' : '')
+          + '<b>' + esc(t.text) + '</b>' + (w ? '<em' + (w.indexOf('逾期') === 0 ? ' class="od"' : '') + '>' + w + '</em>' : '')
           + '<span class="tp-go">开始 ›</span></div>';
       }).join('') : '<div class="tp-none">今天没有待办，点「✎」加一条</div>';
+      const all = $('tpAll');
+      if (all) {
+        all.hidden = !list.length;
+        all.textContent = list.length > 3 ? '查看全部 ' + list.length + ' 件待办 ›' : '查看全部待办 ›';
+      }
     }
     const ckN = $('tpCkN'), cksEl = $('tpCks');
     if (ckN) ckN.textContent = cks.length ? ' ' + (cks.length - ckOpen) + '/' + cks.length : '';
@@ -7611,7 +7671,12 @@
   function ckStartFocus(id) {
     const ck = getTasks().find(x => x.id === id);
     if (!ck) return false;
-    if (fx.running) { showBubble('这一轮还在走，等它结束再换任务', 2400); return false; }
+    if (fx.running) {
+      todayOpen(false);
+      if (!document.body.classList.contains('collapsed')) goView('focus');
+      showBubble('这一轮还在走，先看本轮计时', 2400);
+      return false;
+    }
     const wasDone = taskDone(ck, todayKey());
     if (!wasDone) toggleCheckin(todayKey(), id);      // 先打卡，再进专注
     fxBind = { id: ck.id, text: ck.name, kind: 'ck' };
@@ -7782,7 +7847,12 @@
   function startFocusTodo(id) {
     const t = (DB.todos || []).filter(x => x.id === id)[0];
     if (!t) return false;
-    if (fx.running) { showBubble('这一轮还在走，等它结束再换任务', 2400); return false; }
+    if (fx.running) {
+      todayOpen(false);
+      if (!document.body.classList.contains('collapsed')) goView('focus');
+      showBubble('这一轮还在走，先看本轮计时', 2400);
+      return false;
+    }
     fxBind = { id: t.id, text: t.text };
     todayOpen(false);
     miniMode(false);
@@ -7849,6 +7919,61 @@
         if (e.key === 'Escape') { e.preventDefault(); $('miniRecall').hidden = true; refreshHitRects(); }
       });
     }
+    /* v155：摘要只展示三件，剩下的去展开面板「待办」页看 */
+    const all = $('tpAll');
+    if (all) all.addEventListener('click', e => {
+      e.stopPropagation();
+      todayOpen(false);
+      miniMode(false);
+      goView('todo');
+    });
+  }
+  /* v155：角色菜单（⋯）+ 日历页「下一步」。两处都只做一件事，键盘也能走。
+     Esc 关菜单并把焦点还给触发按钮；点面板别处也收起来，避免浮层挡视线。 */
+  function bindRoleMenu() {
+    const btn = $('btnRole'), menu = $('roleMenu'), box = $('wbtns');
+    if (!btn || !menu) return;
+    const setOpen = open => {
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(!!open));
+      if (!open) { try { btn.focus({ preventScroll: true }); } catch (e) { btn.blur(); } }
+      setTimeout(refreshHitRects, 30);
+    };
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      setOpen(menu.hidden);
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+        if (e.key !== 'Enter') e.preventDefault();
+        setOpen(true);
+        const first = menu.querySelector('.wb');
+        if (first) first.focus();
+      }
+    });
+    menu.addEventListener('click', e => {
+      e.stopPropagation();
+      if (e.target.closest('.wb')) setTimeout(() => setOpen(false), 80);
+    });
+    menu.addEventListener('keydown', e => {
+      const items = Array.from(menu.querySelectorAll('.wb'));
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); setOpen(false); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); (items[(i + 1) % items.length] || btn).focus(); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); (items[(i - 1 + items.length) % items.length] || btn).focus(); }
+      if (e.key === 'Tab') setTimeout(() => { if (!menu.contains(document.activeElement)) setOpen(false); }, 0);
+    });
+    document.addEventListener('click', e => {
+      if (menu.hidden) return;
+      if (!menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); setOpen(false); }
+    });
+  }
+  function bindNextUp() {
+    const btn = $('nuBtn');
+    if (btn) btn.addEventListener('click', e => { e.stopPropagation(); nextUpAct(); });
   }
 
   window.__todayState = function () {
@@ -7863,6 +7988,27 @@
     };
   };
   window.__todayOpen = todayOpen;
+  /* v155：A 批的观测口，验收脚本用它判断「下一步」挑了谁、菜单开没开、专注页写的什么任务 */
+  window.__nextUp = function () {
+    const it = nextUpPick();
+    return {
+      kind: it.kind, text: it.text, meta: it.meta || '', soon: !!it.soon,
+      btn: (($('nuBtn') || {}).textContent) || '',
+      shown: !!(($('nextUp') || {}).offsetParent),
+    };
+  };
+  window.__nextUpAct = nextUpAct;
+  window.__nextUpRender = renderNextUp;
+  window.__roleMenu = function (open) {
+    const btn = $('btnRole'), menu = $('roleMenu');
+    if (!btn || !menu) return null;
+    if (open !== undefined) btn.click();
+    return { hidden: !!menu.hidden, expanded: btn.getAttribute('aria-expanded') };
+  };
+  window.__fxTaskText = function () {
+    const el = $('fxTask');
+    return el ? el.textContent : '';
+  };
   window.__startFocusTodo = startFocusTodo;
   window.__startFocusCk = ckStartFocus;
   window.__addTodayCk = addTodayCk;
@@ -10032,6 +10178,8 @@
     bindChatWindowChrome();
     bindMini();
     bindToday();
+    bindRoleMenu();
+    bindNextUp();
     bindWeek();
     bindWeekly();
     bindCompanion();

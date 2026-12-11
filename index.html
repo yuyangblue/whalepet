@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=231">
+<link rel="stylesheet" href="style.css?b=234">
 </head>
 <body>
 
@@ -19,10 +19,13 @@
         <div class="wx" id="wxBox" hidden><span id="wxIcon">·</span><span id="wxText">—</span></div>
       </div>
       <div id="wbtns">
-        <button class="wb" id="btnZoomOut" title="缩小角色">－</button>
-        <button class="wb" id="btnZoomIn" title="放大角色">＋</button>
-        <button class="wb" id="btnAct" title="让它做动作">▶</button>
-        <button class="wb" id="btnSkin" title="换皮肤">✿</button>
+        <button class="wb" id="btnRole" title="角色：缩放 / 动作 / 换装" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        <div id="roleMenu" role="menu" aria-label="角色" hidden>
+          <button class="wb" id="btnZoomOut" role="menuitem" title="缩小角色">－</button>
+          <button class="wb" id="btnZoomIn" role="menuitem" title="放大角色">＋</button>
+          <button class="wb" id="btnAct" role="menuitem" title="让它做动作">▶</button>
+          <button class="wb" id="btnSkin" role="menuitem" title="换皮肤">✿</button>
+        </div>
         <button class="wb" id="btnPin" title="置顶">◎</button>
         <button class="wb" id="btnFold" title="收起面板">‹</button>
         <button class="wb" id="btnQuit" title="退出">✕</button>
@@ -52,6 +55,12 @@
           <div id="diChecks"></div>
           <div class="dadd"><input id="diText" placeholder="给这天加待办" maxlength="20"><button class="mini" id="diAdd">＋</button></div>
           <div id="diList"></div>
+        </div>
+        <div id="nextUp" class="nextup">
+          <span class="nu-tag">下一步</span>
+          <b id="nuText">今天没有安排</b>
+          <em id="nuMeta"></em>
+          <button id="nuBtn" class="nu-btn" hidden>开始</button>
         </div>
         <div id="calTip">今天没有安排</div>
       </div>
@@ -83,13 +92,14 @@
 
       <div class="view" data-view="focus">
         <div id="fxWrap">
+          <div id="fxTask" class="fxtask">自由专注</div>
           <div id="fxRing">
             <svg viewBox="0 0 120 120" id="fxSvg">
               <defs>
                 <linearGradient id="fxGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#9CD3E6"></stop>
-                  <stop offset="60%" stop-color="#6BB5CE"></stop>
-                  <stop offset="100%" stop-color="#E58A9C"></stop>
+                  <stop offset="0%" stop-color="#8FB9C9"></stop>
+                  <stop offset="60%" stop-color="#4A8199"></stop>
+                  <stop offset="100%" stop-color="#286A84"></stop>
                 </linearGradient>
               </defs>
               <circle cx="60" cy="60" r="52" class="fxTrack"></circle>
@@ -704,6 +714,7 @@
         <input id="tpCkInput" maxlength="12" placeholder="加一个打卡，比如 背单词">
         <button id="tpCkAdd" title="加打卡">＋</button>
       </div>
+      <button id="tpAll" class="tp-all" type="button">查看全部待办 ›</button>
       <div class="tp-tip">点待办 / 打卡就能开始专注，做完回来写一句回顾</div>
     </div>
 
@@ -741,7 +752,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=6"></script>
-<script src="app.js?b=216"></script>
+<script src="app.js?b=218"></script>
 </body>
 </html>
 
