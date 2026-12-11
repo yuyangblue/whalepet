@@ -705,6 +705,26 @@
   };
   window.__mkRender = function () { renderMistake(); return 1; };
 
+  /* v154：勾掉「过错题」这条待办 → 绑着的错题各推一档（同一条只推一次） */
+  function mkApplyTodo(t) {
+    if (!t || !Array.isArray(t.mkIds) || !t.mkIds.length || t.mkApplied) return 0;
+    const tk = todayKey();
+    let n = 0;
+    t.mkIds.forEach(id => {
+      const m = (DB.mistakes || []).find(x => x.id === id && !x.archived);
+      if (!m) return;
+      const r = PURE.mistakeReview(m, tk);
+      m.stage = r.stage;
+      m.hits = (m.hits || 0) + 1;
+      m.lastAt = new Date().toISOString();
+      if (r.done) { m.archived = true; m.next = ''; } else { m.next = r.next; }
+      n++;
+    });
+    t.mkApplied = true;
+    if (n) { saveDB(); renderMistake(); }
+    return n;
+  }
+
   /* ================= 待办 ================= */
   function renderTodo() {
     const list = DB.todos.slice().sort((a, b) => {
@@ -6735,6 +6755,7 @@
     plan_draft: '排了排今晚', plan_apply: '把安排写进待办',
     week_digest: '翻了翻本周', week_markdown: '写了周复盘', week_save: '导出了周复盘',
     mistake_add: '记进错题本', mistake_list: '翻了错题本', mistake_review: '过了一遍错题', mistake_delete: '划掉一道错题',
+    mistake_quiz: '出了几道错题小测',
     course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
     checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
@@ -6821,9 +6842,11 @@
       }
       snapshot();
       r.hit.done = true;
+      const mk = mkApplyTodo(r.hit);
       saveDB(); renderTodo(); renderCalendar(); renderSelectedDay();
       petReact('done'); bumpAffinity(3, 'todo'); setExp('开心兴奋', 1600);
-      return { ok: true, summary: '「' + r.hit.text.slice(0, 24) + '」划掉了' };
+      return { ok: true, summary: '「' + r.hit.text.slice(0, 24) + '」划掉了'
+        + (mk ? '，绑着的 ' + mk + ' 道错题也往后推了一档' : '') };
     },
     todo_delete(a) {
       const r = toolFind(DB.todos, a.keyword);
@@ -6902,6 +6925,21 @@
         : ('过了一遍，' + r.gap + ' 天后再来：' + String(m.text).slice(0, 14)),
         data: { stage: m.stage, next: m.next, archived: !!m.archived } };
     },
+    mistake_quiz(a) {
+      const subj = String((a && a.subject) || '').trim();
+      const n = Math.max(1, Math.min(8, Number(a && a.count) || 3));
+      let pool = (DB.mistakes || []).filter(m => m && !m.archived);
+      if (subj) pool = pool.filter(m => String(m.subject || '').indexOf(subj) >= 0);
+      if (!pool.length) return { ok: false, summary: subj ? ('「' + subj + '」还没有错题') : '错题本还是空的' };
+      pool.sort((x, y) => String(x.next || '9').localeCompare(String(y.next || '9')));
+      const pick = pool.slice(0, n).map(m => ({ id: m.id, subject: m.subject || '',
+        text: m.text || '', why: m.why || '', stage: m.stage || 0, next: m.next || '' }));
+      return { ok: true,
+               summary: '从「' + (subj || '全部') + '」抽了 ' + pick.length + ' 道：' + pick.map(m => String(m.text).slice(0, 10)).join('、')
+                 + '；一道一道问，答完用 mistake_review 记',
+               data: { items: pick } };
+    },
+
     mistake_delete(a) {
       const id = String((a && a.id) || '');
       const all = DB.mistakes || [];
@@ -6940,6 +6978,18 @@
           return;
         }
         if (!text) { skipped.push('空条目'); return; }
+        // v154：错题块——写成一条待办，勾掉时把这几道错题各推一档
+        if (Array.isArray(b.mistake_ids) && b.mistake_ids.length) {
+          if ((DB.todos || []).some(t => t.at === at && Array.isArray(t.mkIds)
+              && t.mkIds.join(',') === b.mistake_ids.join(',') && !t.done)) {
+            applied.push({ text: text, at: at, existed: true });
+            return;
+          }
+          DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, at: at, done: false,
+                          plan: true, mkIds: b.mistake_ids.slice(0, 8) });
+          applied.push({ text: text, at: at, mistakes: b.mistake_ids.length });
+          return;
+        }
         // 同一句话同一个时刻已经有了就不重复加，重复确认等于没按
         if ((DB.todos || []).some(t => t.text === text && t.at === at && !t.done)) {
           applied.push({ text: text, at: at, existed: true });
@@ -6983,6 +7033,7 @@
       }
       if (typeof a.done === 'boolean' && !!t.done !== a.done) {
         t.done = a.done; changed.push(a.done ? '标完成' : '撤销完成');
+        if (a.done) mkApplyTodo(t);
       }
       if (!changed.length) return { ok: false, summary: '要改什么？内容、日期、提醒时间都没给' };
       // 改了时刻就把「今天已经提醒过」擦掉，不然新时间不会再响
@@ -8349,7 +8400,10 @@
                                           at: t.at || '', done: !!t.done })),
       courses: (getCourses() || [])
         .filter(c => !c.tba && c.start && courseActive(c, wk, today))
-        .map(c => ({ name: c.name, day: c.day, start: c.start, end: c.end || '' }))
+        .map(c => ({ name: c.name, day: c.day, start: c.start, end: c.end || '' })),
+      // v154：到期的错题排在今晚第一块
+      mistakes: PURE.mistakeDue(DB.mistakes || [], String(a.date || today))
+        .map(m => ({ id: m.id, subject: m.subject || '', text: m.text || '' }))
     };
   }
   window.__planDraft = function (a) {
@@ -8390,7 +8444,23 @@
       return { name: t.name, hit: hit, all: all };
     });
     return { weekStart: ds0, weekEnd: ds1, days: days, todos: todos, tasks: taskRows,
-             reviews: (DB.reviews || []).slice(-6) };
+             reviews: (DB.reviews || []).slice(-6),
+             mistakes: weekMistakes(ds0, ds1) };
+  }
+  /* v154：这周过了几道错题（按最后过的那天落周内算），以及本周口径下还有几道到期 */
+  function weekMistakes(ds0, ds1) {
+    const all = DB.mistakes || [];
+    let reviewed = 0;
+    all.forEach(m => {
+      if (!m || !m.lastAt) return;
+      const d = new Date(m.lastAt);
+      if (isNaN(d.getTime())) return;
+      const ds = ymd(d);
+      if (ds >= ds0 && ds <= ds1) reviewed++;
+    });
+    const today = todayKey();
+    const due = (today >= ds0 && today <= ds1) ? PURE.mistakeDue(all, today).length : 0;
+    return { reviewed: reviewed, due: due };
   }
   window.__weekCtx = weekCtxData;
   window.__wkDigest = function (off) {
@@ -9630,7 +9700,7 @@
         if (t) {
           snapshot();
           t.done = !t.done;
-          if (t.done) t.doneAt = Date.now(); else delete t.doneAt;
+          if (t.done) { t.doneAt = Date.now(); mkApplyTodo(t); } else delete t.doneAt;
           saveDB(); renderCalendar(); renderTodo();
           if (t.done) {
             petReact('done');
@@ -9735,6 +9805,7 @@
         if (t) {
           snapshot();
           t.done = !t.done;
+          if (t.done) mkApplyTodo(t);
           saveDB(); renderTodo(); renderCalendar();
           if (t.done) {
             petReact('done');

@@ -183,8 +183,18 @@
       if (b <= a) b = a + 95;
       if (b > from) busy.push({ a: a, b: b, name: x.name || '' });
     });
-    /* 候选：过期的最急，其次今天带提醒的，其次今天没提醒的 */
+    /* 候选：到期的错题插最前面，其次过期待办，其次今天带提醒的，其次今天没提醒的 */
     var cands = [];
+    var mk = (c.mistakes || []).filter(function (m) { return m && m.id; });
+    if (mk.length) {
+      var subs = [];
+      mk.forEach(function (m) {
+        var s = String(m.subject || '').trim();
+        if (s && subs.indexOf(s) < 0) subs.push(s);
+      });
+      cands.push({ id: '', text: trimText('过错题 ' + mk.length + ' 道' + (subs.length ? '：' + subs.join('、') : ''), 24),
+                   w: -1, date: today, mkIds: mk.map(function (m) { return m.id; }).slice(0, 8) });
+    }
     (c.todos || []).forEach(function (t) {
       if (!t || t.done) return;
       var d = String(t.date || '');
@@ -210,7 +220,8 @@
       if (!pick) break;
       used[pick.text] = 1;
       blocks.push({ start: toHm(cur), end: toHm(cur + BLOCK), text: pick.text,
-                    todo_id: pick.id, source: pick.w === 0 ? 'overdue' : (pick.w === 1 ? 'today' : 'today' ) });
+                    todo_id: pick.id || '', mistake_ids: pick.mkIds || null,
+                    source: pick.w === -1 ? 'mistake' : (pick.w === 0 ? 'overdue' : 'today') });
       cur += BLOCK + GAP;
     }
     var conflicts = busy.filter(function (b) { return b.b > from && b.a < to; })
@@ -243,6 +254,8 @@
       checkin: { hit: hit, all: all, rate: all ? Math.round(hit / all * 100) : null },
       bestDay: best ? { date: best.date, focusMin: Number(best.focusMin) || 0 } : null,
       days: days, todos: c.todos || [], tasks: c.tasks || [], reviews: c.reviews || [],
+      mistakes: { reviewed: Number((c.mistakes || {}).reviewed) || 0,
+                  due: Number((c.mistakes || {}).due) || 0 },
       empty: !(focus || done || all)
     };
   }
@@ -288,6 +301,12 @@
       (d.tasks || []).forEach(function (t) {
         md.push('- ' + String(t.name || '') + ' ' + (Number(t.hit) || 0) + '/' + (Number(t.all) || 0));
       });
+      md.push('');
+    }
+    if (d.mistakes && (d.mistakes.reviewed || d.mistakes.due)) {
+      md.push('## 错题', '');
+      if (d.mistakes.reviewed) md.push('- 这周过了 ' + d.mistakes.reviewed + ' 道错题');
+      if (d.mistakes.due) md.push('- 还有 ' + d.mistakes.due + ' 道到期没看');
       md.push('');
     }
     if (extra.progress) { md.push('## 这周的进展', '', String(extra.progress), ''); }

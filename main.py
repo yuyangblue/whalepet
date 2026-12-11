@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v153'
+APP_VERSION = 'v154'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -381,6 +381,13 @@ AGENT_TOOLS += [
         'description': '把一道错题从错题本里删掉（记错了、题不考了）。',
         'parameters': {'type': 'object', 'properties': {
             'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_quiz',
+        'description': ('按科目从错题本抽几道出来做小测（默认 3 道，最多 8）。抽到手后一道一道问用户，'
+                        '别一次把答案倒出来；答完一道用 mistake_review 记。'),
+        'parameters': {'type': 'object', 'properties': {
+            'subject': {'type': 'string', 'description': '科目，比如 离散数学；不填就全体'},
+            'count': {'type': 'integer', 'description': '抽几道，默认 3'}}}}},
 ]
 
 UPD_DIR = _app_dir() / 'update'
