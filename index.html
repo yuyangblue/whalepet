@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=241">
+<link rel="stylesheet" href="style.css?b=242">
 </head>
 <body>
 
@@ -373,6 +373,8 @@
             <div id="wkBars"></div>
             <div id="wkNums"></div>
             <div id="wkTip" class="hint"></div>
+            <div class="wk-sec">按任务</div>
+            <div id="wkTasks"></div>
             <div class="wk-sec">这一周做了什么</div>
             <div id="wkSum" class="hint"></div>
             <div id="wkList"></div>
@@ -724,6 +726,15 @@
           <div id="cwFxNow" class="cwp-live" hidden>
             <span>正在做</span><b id="cwFxNowText">—</b><em id="cwFxNowLeft"></em>
           </div>
+          <div id="cwFxEnd" class="cwp-end" hidden>
+            <div class="cwp-end-h"><b id="cwFxEndT">这轮结束了</b><span id="cwFxEndTask">自由专注</span></div>
+            <div class="cwp-end-b">
+              <button type="button" data-cwend="done">完成</button>
+              <button type="button" data-cwend="again">再来一轮</button>
+              <button type="button" data-cwend="later">稍后继续</button>
+            </div>
+            <input id="cwFxRecall" maxlength="80" placeholder="这轮学会了什么（可选）">
+          </div>
           <div class="cwp-nums">
             <div><b id="cwFxRounds">0</b><span>今日轮次</span></div>
             <div><b id="cwFxMin">0</b><span>今日分钟</span></div>
@@ -828,7 +839,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=6"></script>
-<script src="app.js?b=224"></script>
+<script src="app.js?b=225"></script>
 </body>
 </html>
 

@@ -3104,6 +3104,7 @@
                      cardHidden: !!($('fxEndCard') || {}).hidden } : null;
   };
   window.__fxChoose = function (k) { return fxChoose(k); };
+  window.__fxFinish = function () { fxFinish(); return true; };   // 验收用：把这一轮直接走到结束
   function recordFocus(mins, bind) {
     DB.focus = DB.focus || [];
     const rec = { d: todayKey(), min: mins, at: Date.now(), recall: '' };
@@ -3657,6 +3658,40 @@
           + (recallN ? ' · ' + recallN + ' 条回顾' : ' · 还没有回顾'))
         : '开始第一轮专注后，这里会一行行攒起来';
     }
+    renderWeekTasks(rounds);
+  }
+
+  /* v159：按任务看这一周——各花多久、做了几轮、最后一条回顾、这件事完没完 */
+  function renderWeekTasks(rounds) {
+    const box = $('wkTasks');
+    if (!box) return;
+    if (!rounds.length) {
+      box.innerHTML = '<div class="empty" style="font-size:10px">这周还没有可以按任务看的东西</div>';
+      return;
+    }
+    const map = {};
+    rounds.forEach(r => {
+      const key = r.todoId || ('n:' + (r.todo || ''));
+      const it = map[key] || (map[key] = { name: r.todo || '自由专注', id: r.todoId || '', min: 0, n: 0, recall: '', recallAt: 0 });
+      it.min += Number(r.min) || 0;
+      it.n += 1;
+      /* 轮次是按新到旧排的，回顾要挑「最近一条写过字的」，别被最新的空白轮盖掉 */
+      if (r.recall && (r.at || 0) >= it.recallAt) { it.recallAt = r.at || 0; it.recall = r.recall; }
+    });
+    const list = Object.keys(map).map(k => map[k]).sort((a, b) => b.min - a.min);
+    box.innerHTML = list.map(it => {
+      let done = false;
+      const td = it.id
+        ? (DB.todos || []).filter(t => t.id === it.id)[0]
+        : (DB.todos || []).filter(t => t.text === it.name)[0];
+      if (td) done = !!td.done;
+      return '<div class="wktask' + (done ? ' done' : '') + '">'
+        + '<b>' + esc(it.name) + '</b>'
+        + '<em>' + it.min + ' 分 · ' + it.n + ' 轮</em>'
+        + '<span class="st">' + (done ? '✓ 已完成' : (it.id ? '还没完成' : '没绑待办')) + '</span>'
+        + (it.recall ? '<p>' + esc(it.recall) + '</p>' : '')
+        + '</div>';
+    }).join('');
   }
 
   /* ---- v142 往期周报导出 / 数据备份与恢复 ----
@@ -7872,11 +7907,12 @@
     renderToday();
     return true;
   }
-  let miniRecallAt = 0;
+  let miniRecallAt = 0, miniRecallDirty = false;   // 只有主人真在这格里打过字，才把内容写回那一轮
   function askMiniRecall(rec) {
     const box = $('miniRecall'), lb = $('miniRecallLabel'), inp = $('miniRecallText');
     if (!box || !rec) return false;
     miniRecallAt = rec.at;
+    miniRecallDirty = false;
     if (lb) lb.textContent = (rec.todo ? '「' + rec.todo + '」' : '') + rec.min + ' 分钟，这轮学了什么？';
     if (inp) inp.value = rec.recall || '';
     box.hidden = false;
@@ -7890,10 +7926,12 @@
   function saveMiniRecall() {
     const inp = $('miniRecallText'), box = $('miniRecall');
     const round = (DB.focus || []).find(r => String(r.at) === String(miniRecallAt));
-    if (round) {
+    /* 这格可能只是「结束那会儿」自动摊开的旧内容；主人没动过就别拿空值把别处写的回顾冲掉 */
+    if (round && miniRecallDirty) {
       round.recall = String((inp && inp.value) || '').trim().slice(0, 120);
       saveDB();
     }
+    miniRecallDirty = false;
     if (box) box.hidden = true;
     renderWeekly();
     if (round && round.recall) showBubble('记下了，周报会带上这句', 2400);
@@ -7924,6 +7962,7 @@
     const save = $('miniRecallSave'), inp = $('miniRecallText');
     if (save) save.addEventListener('click', saveMiniRecall);
     if (inp) {
+      inp.addEventListener('input', () => { miniRecallDirty = true; });
       inp.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveMiniRecall(); }
         if (e.key === 'Escape') { e.preventDefault(); $('miniRecall').hidden = true; refreshHitRects(); }
@@ -7994,6 +8033,8 @@
     const tk = todayKey(), nx = nextClassToday(), due = nextDueInfo();
     const list = DB.todos || [];
     const isOd = t => !t.done && ((t.date && t.date < tk) || (t.at && t.at.slice(0, 10) < tk));
+    const wmon = ymd(weekStart());
+    const wend = ymd(new Date(weekStart().getTime() + 6 * 86400000));
     return {
       ok: true,
       now: { date: tk, hm: pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()) },
@@ -8013,12 +8054,26 @@
       focusToday: {
         rounds: (DB.focus || []).filter(r => r && r.d === tk).length,
         mins: focusMinsOn(tk),
-        week: (DB.focus || []).filter(r => r && r.d >= ymd(weekStart())
-          && r.d <= ymd(new Date(weekStart().getTime() + 6 * 86400000)))
+        week: (DB.focus || []).filter(r => r && r.d >= wmon && r.d <= wend)
           .reduce((a, r) => a + (Number(r.min) || 0), 0),
       },
+      /* 独立窗的周复盘靠这份原样对照，自己不读本地那份可能过期的存档 */
+      weekStart: wmon,
+      weekEnd: wend,
+      weekRounds: (DB.focus || []).filter(r => r && r.d >= wmon && r.d <= wend)
+        .map(r => ({ d: r.d, min: Number(r.min) || 0, at: r.at || 0, todo: r.todo || '',
+                     todoId: r.todoId || '', recall: r.recall || '' })),
       focusRounds: (DB.focus || []).filter(r => r && r.d === tk).slice().reverse()
-        .map(r => ({ todo: r.todo || '', min: Number(r.min) || 0, recall: r.recall || '' })),
+        .map(r => ({ todo: r.todo || '', min: Number(r.min) || 0, recall: r.recall || '', at: r.at || 0 })),
+      /* v159：刚走完还没选「完成/再来/稍后」的那一轮，独立窗也要能接手 */
+      ended: fxEnd ? {
+        id: (fxEnd.bind && fxEnd.bind.id) || '',
+        todo: (fxEnd.bind && fxEnd.bind.text) || '',
+        kind: (fxEnd.bind && fxEnd.bind.kind) || '',
+        mins: fxEnd.mins || 0,
+        recAt: (fxEnd.rec && fxEnd.rec.at) || 0,
+        recall: (fxEnd.rec && fxEnd.rec.recall) || '',
+      } : null,
       cks: todayCks().map(x => ({ id: x.t.id, name: x.t.name, done: x.done })),
     };
   }
@@ -8036,15 +8091,28 @@
     const kind = String(op.kind || '');
     let res = null;
     const find = id => (DB.todos || []).filter(t => t && t.id === id)[0];
-    /* Agent 常常只知道待办的名字、不知道 id，这里按名字兜底（只认同名且没完成的第一条） */
+    /* Agent 常常只知道待办的名字（或其中几个字），这里按名字兜底：
+       先找完全同名的，再找唯一包含的；同时命中好几条就不猜，让它回去问清楚 */
+    let fuzzy = 0;
     const pick = () => {
       const hit = find(op.id);
       if (hit) return hit;
       const q = String(op.text || '').trim();
       if (!q) return null;
-      return (DB.todos || []).filter(t => !t.done && t.text === q)[0] || null;
+      const open = (DB.todos || []).filter(t => !t.done);
+      const exact = open.filter(t => t.text === q);
+      if (exact.length) return exact[0];
+      const part = open.filter(t => t.text.indexOf(q) >= 0);
+      fuzzy = part.length;
+      return part.length === 1 ? part[0] : null;
     };
-    const miss = () => ({ ok: false, err: op.text && !op.id ? '找不到叫「' + String(op.text).slice(0, 20) + '」的待办' : '这条待办已经不在了' });
+    const miss = () => ({
+      ok: false,
+      code: 'E_NOTFOUND',
+      err: fuzzy > 1
+        ? '有 ' + fuzzy + ' 条都像「' + String(op.text || '').slice(0, 20) + '」，先说是哪一条'
+        : (op.text && !op.id ? '找不到叫「' + String(op.text).slice(0, 20) + '」的待办' : '这条待办已经不在了'),
+    });
     if (kind === 'todo_add') {
       const text = String(op.text || '').trim().slice(0, 40);
       if (!text) return { ok: false, err: '待办内容空着' };
@@ -8082,6 +8150,22 @@
       fxSetMode('work', [15, 25, 45].indexOf(mins) >= 0 ? mins : fxCfg.work);
       startFocusTodo(t.id);
       res = { ok: true, id: t.id, text: t.text, minutes: Math.round(fx.total / 60), summary: '已开始「' + t.text + '」' };
+    } else if (kind === 'focus_decide') {
+      if (!fxEnd) return { ok: false, err: '这一轮已经处理过了', code: 'E_NO_END' };
+      const act = String(op.action || '');
+      if (['done', 'again', 'later'].indexOf(act) < 0) return { ok: false, err: '不知道要选哪个' };
+      const b = fxEnd.bind || {};
+      fxChoose(act);
+      res = { ok: true, action: act, done: act === 'done',
+              summary: act === 'done' ? ('已完成「' + (b.text || '这一轮') + '」')
+                : act === 'again' ? '再来一轮，已经在走了' : '先放着，待办还在' };
+    } else if (kind === 'focus_recall') {
+      let at = Number(op.at) || 0;
+      const today = (DB.focus || []).filter(r => r && r.d === todayKey());
+      const rec = at ? (DB.focus || []).filter(r => Number(r.at) === at)[0] : today[today.length - 1];
+      if (!rec) return { ok: false, err: '这一轮记录找不到了' };
+      rec.recall = String(op.text || '').trim().slice(0, 200);
+      res = { ok: true, at: rec.at, summary: rec.recall ? '回顾记下了：' + rec.recall.slice(0, 20) : '回顾清空了' };
     } else {
       return { ok: false, err: '这个操作还不支持：' + kind };
     }
@@ -10254,6 +10338,18 @@
       return r;
     }).catch(() => null);
   }
+  /* 周复盘画在「更多」的 .sub 里，用的是 DB.focus / DB.todos 那套老函数；
+     这边只借快照临时铺一下，画完马上还原，绝不让本窗把镜像写回存档 */
+  function cwWeeklyPaint() {
+    if (typeof renderWeekly !== 'function' || !cwSnap) return false;
+    const of = DB.focus, ot = DB.todos;
+    if (Array.isArray(cwSnap.weekRounds)) DB.focus = cwSnap.weekRounds.slice();
+    if (Array.isArray(cwSnap.todos)) {
+      DB.todos = cwSnap.todos.map(t => ({ id: t.id, text: t.text, done: !!t.done, date: t.date, at: t.at }));
+    }
+    try { renderWeekly(); } catch (e) { /* ignore */ } finally { DB.focus = of; DB.todos = ot; }
+    return true;
+  }
   function cwToast(msg, bad) {
     const el = $('cwToast');
     if (!el) return;
@@ -10337,6 +10433,7 @@
     draw('cwTdList', td, 'cwTdN');
     draw('cwLaterList', later, '');
   }
+  let cwFxLeft = 0, cwFxSeenAt = 0;
   function cwRenderFocus() {
     const s = cwSnap || {}, ft = s.focusToday || {};
     if ($('cwFxRounds')) $('cwFxRounds').textContent = Number(ft.rounds) || 0;
@@ -10346,12 +10443,31 @@
     if (live) {
       live.hidden = !f;
       if (f) {
+        cwFxLeft = Number(f.left) || 0;
+        cwFxSeenAt = Date.now();
         if ($('cwFxNowText')) $('cwFxNowText').textContent = f.todo || (f.mode === 'break' ? '休息' : '自由专注');
-        const m = Math.floor((Number(f.left) || 0) / 60), sec = (Number(f.left) || 0) % 60;
-        if ($('cwFxNowLeft')) $('cwFxNowLeft').textContent = (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+        cwPaintLeft();
       }
     }
-    if ($('cwFxNote')) $('cwFxNote').textContent = f ? '这一轮在桌宠里走，结束回那边选结果。' : '要开新的一轮，挑一条待办点「开始」。';
+    /* 刚结束的那一轮：三选一 + 一句回顾，和桌宠里那张卡是同一件事 */
+    const end = s.ended, card = $('cwFxEnd');
+    if (card) {
+      card.hidden = !end;
+      if (end) {
+        if ($('cwFxEndT')) $('cwFxEndT').textContent = '这轮 ' + (end.mins || 0) + ' 分钟，结束了';
+        if ($('cwFxEndTask')) $('cwFxEndTask').textContent = end.todo ? '「' + end.todo + '」' : '自由专注';
+        const rc = $('cwFxRecall');
+        if (rc && rc.dataset.at !== String(end.recAt)) {
+          rc.dataset.at = String(end.recAt);
+          rc.value = end.recall || '';
+        }
+        const db = card.querySelector('[data-cwend="done"]');
+        if (db) db.hidden = !(end.id && end.kind !== 'ck');
+      }
+    }
+    if ($('cwFxNote')) $('cwFxNote').textContent = f
+      ? '这一轮在桌宠那边计时，两边看的是同一轮。'
+      : (end ? '选一个：完成、再来一轮，或先放着。' : '要开新的一轮，挑一条待办点「开始」。');
     const l = $('cwFxList'), rounds = s.focusRounds || [];
     if (l) {
       l.innerHTML = rounds.length
@@ -10360,11 +10476,32 @@
         : '<div class="cwp-empty">今天还没开过专注</div>';
     }
   }
+  function cwPaintLeft() {
+    const el = $('cwFxNowLeft');
+    if (!el) return;
+    const n = Math.max(0, Math.round(cwFxLeft));
+    const m = Math.floor(n / 60), sec = n % 60;
+    el.textContent = (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+  /* 每秒只改数字，每 15 秒回主窗对一次表：结束、暂停都能跟上 */
+  function cwFocusTick() {
+    if (cwAt !== 'focus') return;
+    const f = cwSnap && cwSnap.focus;
+    if (f) {
+      const passed = Math.floor((Date.now() - cwFxSeenAt) / 1000);
+      cwFxLeft = Math.max(0, (Number(f.left) || 0) - passed);
+      cwPaintLeft();
+      if (passed >= 15) cwFetch().then(() => { if (cwAt === 'focus') cwRenderFocus(); });
+    }
+  }
   function cwRenderAll() {
     if (cwAt === 'today') cwRenderToday();
     else if (cwAt === 'todo') cwRenderTodo();
     else if (cwAt === 'focus') cwRenderFocus();
     cwBadges();
+    // 周复盘挂在「更多」的 .sub 里，开着就顺手用新快照重画
+    const wsub = document.querySelector('.sub[data-sub="weekly"]');
+    if (wsub && wsub.getClientRects().length) cwWeeklyPaint();
   }
   function cwBadges() {
     const n = ((cwSnap && cwSnap.today) || []).length;
@@ -10418,6 +10555,9 @@
     subShow(key);
     chatMoreStats();
     cwCloseDrawer();
+    if (key === 'weekly') {
+      cwFetch().then(() => { cwWeeklyPaint(); });
+    }
     setTimeout(refreshHitRects, 40);
     return true;
   }
@@ -10435,6 +10575,13 @@
     const nav = $('cwNav'), menuBtn = $('cwMenuBtn'), scrim = $('cwScrim');
     if (!nav) return;
     document.addEventListener('click', e => {
+      const wend = e.target.closest('#cwFxEnd [data-cwend]');
+      if (wend) {
+        wend.disabled = true;
+        cwApply({ kind: 'focus_decide', action: wend.getAttribute('data-cwend') })
+          .then(() => { wend.disabled = false; });
+        return;
+      }
       const done = e.target.closest('#cwPages [data-done]');
       if (done) {
         done.disabled = true;
@@ -10496,6 +10643,13 @@
         if (btn) btn.click();
       }
     });
+    const rc = $('cwFxRecall');
+    if (rc) rc.addEventListener('change', () => {
+      const at = Number(rc.dataset.at) || 0;
+      if (!at) return;
+      cwApply({ kind: 'focus_recall', at: at, text: rc.value });
+    });
+    setInterval(cwFocusTick, 1000);
     cwShow('chat');
     cwFetch().then(() => cwBadges());
   }
