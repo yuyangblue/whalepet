@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=239">
+<link rel="stylesheet" href="style.css?b=240">
 </head>
 <body>
 
@@ -708,6 +708,11 @@
           <div id="cwpCkList" class="cwp-list"></div>
         </section>
         <section class="cwpage" data-cwp="todo">
+          <div class="cwp-add">
+            <input id="cwAddText" maxlength="20" placeholder="加一条待办">
+            <input id="cwAddDate" type="date" title="哪天做（可选）">
+            <button id="cwAddBtn" type="button">添加</button>
+          </div>
           <div class="cwp-sec">逾期<em id="cwOdN"></em></div>
           <div id="cwOdList" class="cwp-list"></div>
           <div class="cwp-sec">今天<em id="cwTdN"></em></div>
@@ -716,6 +721,9 @@
           <div id="cwLaterList" class="cwp-list"></div>
         </section>
         <section class="cwpage" data-cwp="focus">
+          <div id="cwFxNow" class="cwp-live" hidden>
+            <span>正在做</span><b id="cwFxNowText">—</b><em id="cwFxNowLeft"></em>
+          </div>
           <div class="cwp-nums">
             <div><b id="cwFxRounds">0</b><span>今日轮次</span></div>
             <div><b id="cwFxMin">0</b><span>今日分钟</span></div>
@@ -726,6 +734,7 @@
           <div class="cwp-note" id="cwFxNote">要开新的一轮，回桌宠点待办或打卡。</div>
         </section>
       </div>
+      <div id="cwToast" class="cw-toast" hidden></div>
     </div>
   </section>
 
@@ -819,7 +828,7 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=6"></script>
-<script src="app.js?b=222"></script>
+<script src="app.js?b=223"></script>
 </body>
 </html>
 

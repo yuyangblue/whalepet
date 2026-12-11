@@ -2688,3 +2688,45 @@ body.chatonly #cwScrim[hidden]{display:none}
 /* 抽屉遮罩：默认 display:none 的通用规则优先级更高，这里显式打开 */
 body.chatonly #cwScrim{display:block}
 body.chatonly #cwScrim[hidden]{display:none!important}
+
+/* v157：侧栏可写——加待办行、每条的两个动作、正在做横幅、回执 */
+.cwp-add{display:flex;gap:6px;margin:0 0 4px}
+.cwp-add input{
+  font-family:inherit;font-size:12px;color:var(--ink);background:#fff;
+  border:1px solid rgba(40,106,132,.22);border-radius:9px;padding:7px 9px;min-width:0;
+}
+.cwp-add #cwAddText{flex:1 1 auto}
+.cwp-add #cwAddDate{flex:0 0 116px;font-size:11px;padding:6px 6px;color:#5C7A89}
+.cwp-add button{
+  flex:0 0 auto;font-family:inherit;font-size:11.5px;padding:0 12px;cursor:pointer;
+  border:1px solid rgba(40,106,132,.3);background:var(--soft);color:var(--blue-d);border-radius:9px;
+}
+.cwp-add button:hover{background:#fff}
+.cwp-add input:focus,.cwp-add button:focus-visible{outline:1.5px solid rgba(40,106,132,.55);outline-offset:1px}
+.cwp-act{
+  flex:0 0 auto;font-family:inherit;font-size:10.5px;padding:3px 8px;cursor:pointer;
+  border:1px solid rgba(40,106,132,.22);background:#fff;color:var(--blue-d);border-radius:7px;
+}
+.cwp-act.go{background:var(--blue-d);border-color:var(--blue-d);color:#fff}
+.cwp-act:hover{opacity:.86}
+.cwp-act[disabled]{opacity:.5;cursor:default}
+.cwp-item.done .cwp-act{display:none}
+.cwp-live{
+  display:flex;align-items:baseline;gap:8px;padding:10px 12px;margin-bottom:10px;
+  background:var(--soft);border-left:3px solid var(--blue-d);border-radius:8px;font-size:12px;
+}
+.cwp-live span{font-size:10.5px;color:#5C7A89}
+.cwp-live b{flex:1 1 auto;min-width:0;font-weight:600;color:var(--blue-d);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cwp-live em{font-style:normal;font-variant-numeric:tabular-nums;font-size:13px;color:var(--blue-d)}
+.cwp-live[hidden]{display:none}
+.cw-toast{
+  position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:40;
+  max-width:calc(100% - 40px);padding:7px 14px;border-radius:999px;
+  background:rgba(40,106,132,.94);color:#fff;font-size:11.5px;line-height:1.4;
+  box-shadow:0 8px 20px -10px rgba(20,40,55,.6);pointer-events:none;
+}
+.cw-toast.bad{background:rgba(191,82,56,.95)}
+.cw-toast[hidden]{display:none!important}
+/* 分组头/列表用 hidden 收起时，display:flex 会盖掉 hidden，得显式让位 */
+.cwp-sec[hidden],.cwp-list[hidden]{display:none}

@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v156'
+APP_VERSION = 'v157'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -2068,6 +2068,74 @@ class Api:
 
         return {'ok': True, 'open': getattr(self, '_chat_win', None) is not None}
 
+    # ---- v157：学习数据的窄接口（C 批） ----
+    # 独立聊天窗不直接写 data.json，所有读写都转给桌宠主窗执行，
+    # 主窗再把结果交回来。这样两扇窗看到的永远是同一份已提交状态。
+    _learn_ops = {}
+    _learn_lock = threading.Lock()
+
+    def _call_main_js(self, js, timeout=20):
+        w = getattr(self, '_window', None)
+        if w is None:
+            return {'ok': False, 'err': '桌宠主窗还没就绪'}
+        box = {}
+
+        def work():
+            try:
+                box['v'] = w.evaluate_js(js)
+            except Exception as e:
+                box['e'] = e
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(timeout)
+        if t.is_alive():
+            return {'ok': False, 'err': '桌宠没响应（超时）'}
+        if 'e' in box:
+            _dbg(f'[learn] js fail {box["e"]!r}')
+            return {'ok': False, 'err': str(box['e'])[:160]}
+        v = box.get('v')
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except Exception:
+                return {'ok': False, 'err': '返回格式不对'}
+        return v if isinstance(v, dict) else {'ok': False, 'err': '桌宠没装学习接口'}
+
+    def learn_snapshot(self):
+        '''js_api：学习快照（进行中的专注、逾期待办、今日待办、下一节课、最近截止）。'''
+        return self._call_main_js('window.__learnApi ? window.__learnApi.snapshot() : null')
+
+    def learn_apply(self, op):
+        '''js_api：带操作 ID 的写入。同一 ID 重复提交只执行一次，回同一份结果。'''
+
+        op = op or {}
+        oid = str(op.get('op_id') or '').strip()
+        if not oid:
+            return {'ok': False, 'err': '缺少操作 ID'}
+        with self._learn_lock:
+            cached = self._learn_ops.get(oid)
+        if cached is not None:
+            out = dict(cached)
+            out['dedup'] = True
+            return out
+        js = 'window.__learnApi ? window.__learnApi.apply(%s) : null' % json.dumps(op, ensure_ascii=False)
+        res = self._call_main_js(js, timeout=25)
+        if res.get('ok'):
+            with self._learn_lock:
+                self._learn_ops[oid] = dict(res)
+                if len(self._learn_ops) > 300:
+                    for k in list(self._learn_ops)[:100]:
+                        self._learn_ops.pop(k, None)
+        else:
+            _dbg(f'[learn] op {op.get("kind")!r} fail {res.get("err")!r}')
+        return res
+
+    LEARN_TOOLS = {
+        'todo_add', 'todo_update', 'todo_done', 'checkin_mark', 'countdown_add',
+        'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
+    }
+
     def update_hitmask(self, m):
         '''js_api：前端量出角色实际像素后上报 64×64 透明度掩码。'''
 
@@ -3504,6 +3572,12 @@ class Api:
         win = win or self._window
         if win is None:
             return {'ok': False, 'summary': '页面还没就绪'}
+        # v157：学习类写入统一落到主窗，独立窗里的 Agent 也改同一份状态
+        if win is not self._window and name in self.LEARN_TOOLS:
+            _dbg(f'[learn] redirect tool {name} -> main window')
+            win = self._window
+        if win is None:
+            return {'ok': False, 'summary': '主窗还没就绪'}
         payload = json.dumps({'name': name, 'args': args or {}}, ensure_ascii=False)
         js = 'window.__toolExec ? window.__toolExec(%s) : null' % json.dumps(payload)
         box = {}

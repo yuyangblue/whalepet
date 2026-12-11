@@ -7984,6 +7984,110 @@
     if (btn) btn.addEventListener('click', e => { e.stopPropagation(); nextUpAct(); });
   }
 
+  /* ================= v157：学习数据的窄接口（C 批） =================
+     只给独立窗和 Agent 用。读走 snapshot()，写走 apply(op)：
+     每次操作带一个 op_id，同一 ID 只落一次，重复提交回同一份结果；
+     真正写成功才返回 ok，页面据此决定回执文案。 */
+  function learnSnapshot() {
+    const tk = todayKey(), nx = nextClassToday(), due = nextDueInfo();
+    const list = DB.todos || [];
+    const isOd = t => !t.done && ((t.date && t.date < tk) || (t.at && t.at.slice(0, 10) < tk));
+    return {
+      ok: true,
+      now: { date: tk, hm: pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()) },
+      todos: list.map(t => ({
+        id: t.id, text: t.text, date: t.date || '', at: t.at || '',
+        done: !!t.done, when: todoWhen(t), mk: (t.mkIds || []).length || 0,
+      })),
+      today: list.filter(t => !t.done && ((t.date && t.date <= tk) || (!t.date && !t.at) || (t.at && t.at.slice(0, 10) <= tk))).map(t => t.id),
+      overdue: list.filter(isOd).map(t => t.id),
+      dues: (DB.dues || []).map(d => ({ id: d.id, name: d.name, date: d.date, diff: dayDiff(d.date) })),
+      next: nx, due,
+      focus: fx.running ? {
+        todo: (fxBind && fxBind.text) || '', id: (fxBind && fxBind.id) || '',
+        kind: (fxBind && fxBind.kind) || '', left: fx.left, totalSec: fx.total,
+        minutes: Math.round((Number(fx.total) || 0) / 60), mode: fx.mode,
+      } : null,
+      focusToday: {
+        rounds: (DB.focus || []).filter(r => r && r.d === tk).length,
+        mins: focusMinsOn(tk),
+        week: (DB.focus || []).filter(r => r && r.d >= ymd(weekStart())
+          && r.d <= ymd(new Date(weekStart().getTime() + 6 * 86400000)))
+          .reduce((a, r) => a + (Number(r.min) || 0), 0),
+      },
+      focusRounds: (DB.focus || []).filter(r => r && r.d === tk).slice().reverse()
+        .map(r => ({ todo: r.todo || '', min: Number(r.min) || 0, recall: r.recall || '' })),
+      cks: todayCks().map(x => ({ id: x.t.id, name: x.t.name, done: x.done })),
+    };
+  }
+  function learnTrimOps() {
+    const keys = Object.keys(DB.learnOps || {});
+    if (keys.length <= 200) return;
+    keys.slice(0, keys.length - 200).forEach(k => { delete DB.learnOps[k]; });
+  }
+  function learnApply(op) {
+    op = op || {};
+    const oid = String(op.op_id || '').trim();
+    if (!oid) return { ok: false, err: '缺少操作 ID' };
+    DB.learnOps = DB.learnOps || {};
+    if (DB.learnOps[oid]) return Object.assign({}, DB.learnOps[oid], { dedup: true });
+    const kind = String(op.kind || '');
+    let res = null;
+    const find = id => (DB.todos || []).filter(t => t && t.id === id)[0];
+    if (kind === 'todo_add') {
+      const text = String(op.text || '').trim().slice(0, 40);
+      if (!text) return { ok: false, err: '待办内容空着' };
+      snapshot();
+      const t = { id: uid(), text: text, done: false };
+      if (op.date) t.date = String(op.date).slice(0, 10);
+      if (op.at) t.at = String(op.at).slice(0, 16);
+      DB.todos = DB.todos || [];
+      DB.todos.push(t);
+      res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
+              summary: '已添加「' + t.text + '」' + (t.date ? '（' + t.date + '）' : '') };
+    } else if (kind === 'todo_done') {
+      const t = find(op.id);
+      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      if (t.done) return { ok: true, already: true, id: t.id, summary: '「' + t.text + '」早就完成了' };
+      markTodoDone(t.id);
+      res = { ok: true, id: t.id, summary: '已完成「' + t.text + '」' };
+    } else if (kind === 'todo_update') {
+      const t = find(op.id);
+      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      snapshot();
+      if (op.text !== undefined) t.text = String(op.text).trim().slice(0, 40) || t.text;
+      if (op.date !== undefined) t.date = String(op.date).slice(0, 10);
+      if (op.at !== undefined) t.at = String(op.at).slice(0, 16);
+      res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
+              summary: '已改期「' + t.text + '」' + (t.date ? ' → ' + t.date : '') };
+    } else if (kind === 'focus_start') {
+      const t = find(op.id);
+      if (!t) return { ok: false, err: '这条待办已经不在了' };
+      if (fx.running) {
+        return { ok: false, err: '这一轮还在走，先结束再开', code: 'E_RUNNING',
+                 focus: learnSnapshot().focus };
+      }
+      const mins = Number(op.minutes) || fxCfg.work;
+      fxSetMode('work', [15, 25, 45].indexOf(mins) >= 0 ? mins : fxCfg.work);
+      startFocusTodo(t.id);
+      res = { ok: true, id: t.id, text: t.text, minutes: Math.round(fx.total / 60), summary: '已开始「' + t.text + '」' };
+    } else {
+      return { ok: false, err: '这个操作还不支持：' + kind };
+    }
+    if (res && res.ok) {
+      DB.learnOps[oid] = res;
+      learnTrimOps();
+      saveDB();
+      renderTodo(); renderCalendar(); renderToday();
+      if (typeof renderNextUp === 'function') renderNextUp();
+      if (typeof cwSnapRefresh === 'function') cwSnapRefresh();
+    }
+    return res;
+  }
+  if (!CHAT_ONLY) {
+    window.__learnApi = { snapshot: learnSnapshot, apply: learnApply };
+  }
+
   window.__todayState = function () {
     const nx = nextClassToday(), due = nextDueInfo();
     return {
@@ -10124,41 +10228,81 @@
      只切可见性，所以草稿、滚动位置和正在生成的回复都不会被重建。
      学习三页（今天/待办/专注）在本窗只读，数据来自同一份 DB；
      课表/错题本/周复盘/记忆/任务/文件/插件复用「更多」里的 .sub 面板。 */
-  let cwAt = 'chat', cwChatScroll = 0;
+  let cwAt = 'chat', cwChatScroll = 0, cwSnap = null, cwToastTimer = 0;
 
-  function cwPageEl(name) {
-    return document.querySelector('#cwPages .cwpage[data-cwp="' + name + '"]');
+  function cwApi() {
+    const a = api();
+    return a && typeof a.learn_snapshot === 'function' ? a : null;
+  }
+  /* 读永远走主窗的快照：两扇窗看到的是同一份已提交状态 */
+  function cwFetch() {
+    const a = cwApi();
+    if (!a) { cwSnap = null; return Promise.resolve(null); }
+    return Promise.resolve(a.learn_snapshot()).then(r => {
+      if (r && r.ok !== false) cwSnap = r;
+      return r;
+    }).catch(() => null);
+  }
+  function cwToast(msg, bad) {
+    const el = $('cwToast');
+    if (!el) return;
+    el.textContent = String(msg || '');
+    el.classList.toggle('bad', !!bad);
+    el.hidden = false;
+    clearTimeout(cwToastTimer);
+    cwToastTimer = setTimeout(() => { el.hidden = true; }, bad ? 4200 : 2400);
+  }
+  /* 一次写入 = 一个操作 ID。重复点（双击、断网重试）带同一个 ID 就不会落两次 */
+  function cwApply(op) {
+    const a = cwApi();
+    if (!a || typeof a.learn_apply !== 'function') { cwToast('这个版本没带写入接口', true); return Promise.resolve(null); }
+    if (!op.op_id) op.op_id = 'cw:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    return Promise.resolve(a.learn_apply(op)).then(r => {
+      if (r && r.ok) {
+        cwToast(r.summary || '已保存');
+        return cwFetch().then(() => { cwRenderAll(); return r; });
+      }
+      cwToast((r && (r.err || r.summary)) || '没保存成功', true);
+      return r;
+    }).catch(e => { cwToast('没保存成功：' + ((e && e.message) || e), true); return null; });
   }
   function cwItemRow(it) {
     const when = it.when ? '<em>' + esc(it.when) + '</em>' : '';
+    let acts = '';
+    if (it.id && !it.done) {
+      acts = '<button class="cwp-act" type="button" data-done="' + esc(it.id) + '">完成</button>'
+        + '<button class="cwp-act go" type="button" data-start="' + esc(it.id) + '">开始</button>';
+    }
     return '<div class="cwp-item' + (it.od ? ' od' : '') + (it.done ? ' done' : '') + '">'
-      + '<b>' + esc(it.text) + '</b>' + when + '</div>';
+      + '<b>' + esc(it.text) + '</b>' + when + acts + '</div>';
   }
   function cwRenderToday() {
-    const nx = nextClassToday(), due = nextDueInfo(), list = todayTodos(), cks = todayCks();
+    const s = cwSnap || {}, nx = s.next, due = s.due;
     if ($('cwpNext')) $('cwpNext').textContent = nx ? nx.name : '接下来 7 天没课';
     if ($('cwpNextMeta')) $('cwpNextMeta').textContent = nx ? nx.meta : '';
     if ($('cwpDue')) $('cwpDue').textContent = due ? due.name : '没有临近的事';
     if ($('cwpDueMeta')) $('cwpDueMeta').textContent = due
       ? (due.diff === 0 ? '今晚截止' : '还有 ' + due.diff + ' 天') : '';
+    const ids = s.today || [];
+    const list = (s.todos || []).filter(t => ids.indexOf(t.id) >= 0);
     if ($('cwpTodoN')) $('cwpTodoN').textContent = list.length ? ' ' + list.length + ' 件' : '';
     const tl = $('cwpTodayList');
     if (tl) {
       tl.innerHTML = list.length
-        ? list.map(t => cwItemRow({ text: t.text, when: todoWhen(t), od: todoWhen(t).indexOf('逾期') === 0 })).join('')
+        ? list.map(t => cwItemRow({ text: t.text, when: t.when, od: (s.overdue || []).indexOf(t.id) >= 0, id: t.id })).join('')
         : '<div class="cwp-empty">今天没有待办</div>';
     }
-    const cl = $('cwpCkList');
+    const cl = $('cwpCkList'), cks = s.cks || [];
     if (cl) {
       cl.innerHTML = cks.length
-        ? cks.map(x => '<div class="cwp-item' + (x.done ? ' done' : '') + '"><b>' + esc(x.t.name) + '</b><em>'
-            + (x.done ? '✓ 已打卡' : '连续 ' + taskStreak(x.t) + ' 天') + '</em></div>').join('')
+        ? cks.map(x => '<div class="cwp-item' + (x.done ? ' done' : '') + '"><b>' + esc(x.name) + '</b><em>'
+            + (x.done ? '✓ 已打卡' : '还没打卡') + '</em></div>').join('')
         : '<div class="cwp-empty">还没有打卡任务</div>';
     }
   }
   function cwRenderTodo() {
-    const ds = todayKey();
-    const all = (DB.todos || []).filter(t => !t.done);
+    const s = cwSnap || {}, ds = (s.now && s.now.date) || todayKey();
+    const all = (s.todos || []).filter(t => !t.done);
     const od = [], td = [], later = [];
     all.forEach(t => {
       const d = t.date || (t.at ? t.at.slice(0, 10) : '');
@@ -10174,7 +10318,8 @@
       if (head && head.classList.contains('cwp-sec')) head.hidden = !arr.length;
       el.hidden = !arr.length;
       el.innerHTML = arr.length
-        ? arr.map(t => cwItemRow({ text: t.text, when: todoWhen(t), od: (t.date || '') < ds })).join('')
+        ? arr.map(t => cwItemRow({ text: t.text, when: t.when, id: t.id,
+            od: (t.date || '') < ds || (t.at && t.at.slice(0, 10) < ds) })).join('')
         : '';
     };
     draw('cwOdList', od, 'cwOdN');
@@ -10182,30 +10327,45 @@
     draw('cwLaterList', later, '');
   }
   function cwRenderFocus() {
-    const ds = todayKey();
-    const mon = ymd(weekStart());
-    const end = ymd(new Date(weekStart().getTime() + 6 * 86400000));
-    const rounds = (DB.focus || []).filter(r => r && r.d === ds);
-    const weekMin = (DB.focus || []).filter(r => r && r.d >= mon && r.d <= end)
-      .reduce((a, r) => a + (Number(r.min) || 0), 0);
-    if ($('cwFxRounds')) $('cwFxRounds').textContent = rounds.length;
-    if ($('cwFxMin')) $('cwFxMin').textContent = focusMinsOn(ds);
-    if ($('cwFxWeek')) $('cwFxWeek').textContent = weekMin;
-    const l = $('cwFxList');
+    const s = cwSnap || {}, ft = s.focusToday || {};
+    if ($('cwFxRounds')) $('cwFxRounds').textContent = Number(ft.rounds) || 0;
+    if ($('cwFxMin')) $('cwFxMin').textContent = Number(ft.mins) || 0;
+    if ($('cwFxWeek')) $('cwFxWeek').textContent = Number(ft.week) || 0;
+    const live = $('cwFxNow'), f = s.focus;
+    if (live) {
+      live.hidden = !f;
+      if (f) {
+        if ($('cwFxNowText')) $('cwFxNowText').textContent = f.todo || (f.mode === 'break' ? '休息' : '自由专注');
+        const m = Math.floor((Number(f.left) || 0) / 60), sec = (Number(f.left) || 0) % 60;
+        if ($('cwFxNowLeft')) $('cwFxNowLeft').textContent = (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+      }
+    }
+    if ($('cwFxNote')) $('cwFxNote').textContent = f ? '这一轮在桌宠里走，结束回那边选结果。' : '要开新的一轮，挑一条待办点「开始」。';
+    const l = $('cwFxList'), rounds = s.focusRounds || [];
     if (l) {
       l.innerHTML = rounds.length
-        ? rounds.slice().reverse().map(r => '<div class="cwp-item"><b>' + esc(r.todo || '自由专注') + '</b><em>'
+        ? rounds.map(r => '<div class="cwp-item"><b>' + esc(r.todo || '自由专注') + '</b><em>'
             + (Number(r.min) || 0) + ' 分钟' + (r.recall ? ' · ' + esc(String(r.recall).slice(0, 18)) : '') + '</em></div>').join('')
         : '<div class="cwp-empty">今天还没开过专注</div>';
     }
   }
-  function cwBadges() {
-    const list = todayTodos();
-    const td = $('cwBadgeTodo');
-    if (td) { td.hidden = !list.length; td.textContent = list.length; }
-    const tdy = $('cwBadgeToday');
-    if (tdy) { tdy.hidden = !list.length; tdy.textContent = list.length; }
+  function cwRenderAll() {
+    if (cwAt === 'today') cwRenderToday();
+    else if (cwAt === 'todo') cwRenderTodo();
+    else if (cwAt === 'focus') cwRenderFocus();
+    cwBadges();
   }
+  function cwBadges() {
+    const n = ((cwSnap && cwSnap.today) || []).length;
+    ['cwBadgeTodo', 'cwBadgeToday'].forEach(id => {
+      const el = $(id);
+      if (el) { el.hidden = !n; el.textContent = n; }
+    });
+  }
+  function cwRefreshFromMain() {
+    return cwFetch().then(r => { cwRenderAll(); return r; });
+  }
+  window.cwSnapRefresh = cwRefreshFromMain;
   function cwShow(kind) {
     const pages = $('cwPages');
     const log = $('chatLog');
@@ -10219,9 +10379,9 @@
       if (pages) pages.hidden = false;
       document.querySelectorAll('#cwPages .cwpage').forEach(s => s.classList.toggle('on', s.dataset.cwp === kind));
       if ($('cwpTitle')) $('cwpTitle').textContent = kind === 'today' ? '今天' : (kind === 'todo' ? '待办' : '专注');
-      if (kind === 'today') cwRenderToday();
-      if (kind === 'todo') cwRenderTodo();
-      if (kind === 'focus') cwRenderFocus();
+      /* 先用缓存画一遍避免空屏，再向主窗要最新快照重画 */
+      cwRenderAll();
+      cwFetch().then(() => { if (cwAt === kind) cwRenderAll(); });
     }
     cwAt = kind;
     document.querySelectorAll('#cwNav .cw-item').forEach(b => {
@@ -10264,6 +10424,28 @@
     const nav = $('cwNav'), menuBtn = $('cwMenuBtn'), scrim = $('cwScrim');
     if (!nav) return;
     document.addEventListener('click', e => {
+      const done = e.target.closest('#cwPages [data-done]');
+      if (done) {
+        done.disabled = true;
+        cwApply({ kind: 'todo_done', id: done.getAttribute('data-done') });
+        return;
+      }
+      const start = e.target.closest('#cwPages [data-start]');
+      if (start) {
+        start.disabled = true;
+        cwApply({ kind: 'focus_start', id: start.getAttribute('data-start'), minutes: 25 })
+          .then(() => { start.disabled = false; });
+        return;
+      }
+      if (e.target.closest('#cwAddBtn')) {
+        const tx = $('cwAddText'), dt = $('cwAddDate');
+        const text = tx ? tx.value.trim() : '';
+        if (!text) { cwToast('先写点内容', true); if (tx) tx.focus(); return; }
+        cwApply({ kind: 'todo_add', text: text, date: dt ? dt.value : '' }).then(r => {
+          if (r && r.ok) { if (tx) tx.value = ''; if (dt) dt.value = ''; }
+        });
+        return;
+      }
       const sub = e.target.closest('#cwNav [data-sub]');
       if (sub) { cwOpenSub(sub.getAttribute('data-sub')); return; }
       const cfg = e.target.closest('#cwNav [data-cfg]');
@@ -10295,12 +10477,23 @@
     });
     const back = $('cwpBack');
     if (back) back.addEventListener('click', () => cwShow('chat'));
+    const addTx = $('cwAddText');
+    if (addTx) addTx.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const btn = $('cwAddBtn');
+        if (btn) btn.click();
+      }
+    });
     cwShow('chat');
+    cwFetch().then(() => cwBadges());
   }
   window.__cw = function (kind) { if (kind) cwShow(kind); return { at: cwAt, page: !!document.body.classList.contains('cw-page'),
     navOpen: document.body.classList.contains('cw-navopen'),
     chatScroll: ($('chatLog') || {}).scrollTop || 0 }; };
   window.__cwSub = cwOpenSub;
+  window.__cwSnap = function () { return cwSnap; };
+  window.__cwRefresh = cwRefreshFromMain;
 
   function bootChatOnly() {
     document.body.classList.add('chatonly');
