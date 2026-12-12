@@ -176,7 +176,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v165'
+APP_VERSION = 'v166'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None

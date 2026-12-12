@@ -64,6 +64,13 @@
     d.chat = d.chat || [];      // 聊天记录（窗口里只留最近 60 条，旧的在 chatOld）
     d.chatOld = Array.isArray(d.chatOld) ? d.chatOld.slice(-5000) : [];  // v142：被挤出窗口的原文，留着查和导出
     d.chatResetAt = typeof d.chatResetAt === 'string' ? d.chatResetAt : '';  // v143：清空时的时间点，早于它的消息不再合并回来
+    d.chatCut = Array.isArray(d.chatCut) ? d.chatCut.slice(-500) : [];       // v166：编辑旧消息后，被截掉的 id 不再合并回来
+    if (d.chatCut.length) {
+      const cut = Object.create(null);
+      d.chatCut.forEach(id => { if (id) cut[id] = 1; });
+      d.chat = d.chat.filter(m => !(m && cut[m.id]));
+      d.chatOld = d.chatOld.filter(m => !(m && cut[m.id]));
+    }
     if (d.chatResetAt) {        // 清空后落盘的旧副本（另一窗还留着）读进来也要挡掉
       d.chat = keepAfterReset(d.chat, d.chatResetAt);
       d.chatOld = keepAfterReset(d.chatOld, d.chatResetAt);
@@ -144,7 +151,11 @@
       ? String((a && a.chatResetAt) || '') : String((b && b.chatResetAt) || '');
     const leftOld = (a && a.chatOld) || [], leftChat = (a && a.chat) || [];
     const rightOld = (b && b.chatOld) || [], rightChat = (b && b.chat) || [];
+    const cut = Array.from(new Set(((a && a.chatCut) || []).concat((b && b.chatCut) || []))).slice(-500);
+    const cutSet = Object.create(null);
+    cut.forEach(id => { if (id) cutSet[id] = 1; });
     let all = unionMsgs(leftOld.concat(leftChat), rightOld.concat(rightChat));
+    if (cut.length) all = all.filter(m => !(m && cutSet[m.id]));
     all = keepAfterReset(all, reset);
     if (all.length > 5000) all = all.slice(-5000);
     const over = Math.max(0, all.length - 60);
@@ -152,6 +163,7 @@
       chat: all.slice(over),
       chatOld: over ? all.slice(0, over).slice(-5000) : [],
       chatResetAt: reset,
+      chatCut: cut,
       total: all.length
     };
   }
@@ -202,6 +214,7 @@
           cur.chat = hist.chat;
           cur.chatOld = hist.chatOld;
           cur.chatResetAt = hist.chatResetAt;
+          cur.chatCut = hist.chatCut;
           cur.chatMemo = DB.chatMemo;
           // 这两处也能在这个窗口里改：性格面板、思考/压缩开关。不并回去就被下一条覆盖掉
           cur.persona = DB.persona;
@@ -224,6 +237,7 @@
           DB.chat = hist.chat;
           DB.chatOld = hist.chatOld;
           DB.chatResetAt = hist.chatResetAt;
+          DB.chatCut = hist.chatCut;
         }
       } catch (e) { /* ignore */ }
     }
@@ -5781,10 +5795,17 @@
         + '<div class="thx">' + esc(String(m.think).slice(0, 2000)) + '</div></div>';
     };
     let prevRole = '';
+    const msgActs = role => '<span class="m-act">'
+      + '<button type="button" data-mact="copy" title="复制这条">复制</button>'
+      + (role === 'pet'
+        ? '<button type="button" data-mact="ask" title="把这条带上，接着问">追问</button>'
+        : '<button type="button" data-mact="edit" title="改这条，后面的对话会重来">编辑</button>')
+      + '</span>';
     log.innerHTML = arr.map(m => {
       const cont = prevRole === m.role ? ' cont' : '';
       prevRole = m.role;
-      if (m.role === 'user') return '<div class="msg me' + cont + '">' + esc(m.text) + '</div>';
+      const mid = esc(String(m.id || ''));
+      if (m.role === 'user') return '<div class="msg me' + cont + '" data-mid="' + mid + '">' + msgActs('me') + esc(m.text) + '</div>';
       if (m.role === 'err') return '<div class="msg err' + cont + '">' + esc(m.text) + '</div>';
       if (m.role === 'act') return '<div class="msg act' + cont + '">' + esc(m.text) + '</div>';
       if (m.role === 'in') return '<div class="msg in' + cont + '">' + esc(m.text) + '</div>';
@@ -5807,7 +5828,7 @@
         try { c = JSON.parse(m.text); } catch (e) { c = (DB.planCards || {})[m.text]; }
         return c ? planCardHTML(c) : '';
       }
-      return '<div class="msg pet' + cont + '">' + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
+      return '<div class="msg pet' + cont + '" data-mid="' + mid + '">' + msgActs('pet') + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
     }).join('');
     if (nearBottom) {
       log.scrollTop = log.scrollHeight;
@@ -9516,6 +9537,7 @@
     const n = getChat().length + (DB.chatOld || []).length;
     DB.chat = [];
     DB.chatOld = [];
+    DB.chatCut = [];
     DB.chatResetAt = new Date().toISOString();   // v143：两边合并时不再把清掉的话捞回来
     saveDB();
     chatStoreReset(DB.chatResetAt);              // v144：库里也切一刀，不然搜旧话还能翻出来
@@ -10236,6 +10258,74 @@
     // 审批卡：允许 / 不了（v122）
     const chatLogEl = $('chatLog');
     if (chatLogEl) chatLogEl.addEventListener('click', e => {
+      const mb = e.target.closest('[data-mact]');
+      if (mb) {
+        const act = mb.dataset.mact;
+        const box = mb.closest('.msg');
+        const mid = box ? box.dataset.mid : '';
+        const msg = (DB.chat || []).filter(x => x && x.id === mid)[0] || null;
+        if (act === 'copy' && msg) {
+          const old = mb.textContent;
+          const done = () => { mb.textContent = '已复制'; setTimeout(() => { mb.textContent = old; }, 1100); };
+          const fallback = () => {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = String(msg.text || '');
+              ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+              document.body.appendChild(ta); ta.select();
+              document.execCommand('copy'); document.body.removeChild(ta); done();
+            } catch (err) { showBubble('复制失败，手动选一下吧', 2200); }
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(String(msg.text || '')).then(done, fallback);
+          } else fallback();
+          return;
+        }
+        if (act === 'ask' && msg) {
+          const one = String(msg.text || '').replace(/\s+/g, ' ').trim();
+          const q = one.length > 42 ? one.slice(0, 42) + '…' : one;
+          const inp = $('chatInput');
+          if (inp) {
+            inp.value = '关于「' + q + '」：';
+            inp.focus();
+            try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) { /* ignore */ }
+            if (typeof growInput === 'function') growInput();
+          }
+          return;
+        }
+        if (act === 'edit' && msg && box) {
+          const idx = (DB.chat || []).findIndex(x => x && x.id === mid);
+          const after = idx < 0 ? 0 : Math.max(0, DB.chat.length - idx - 1);
+          box.classList.add('editing');
+          box.innerHTML = '<div class="m-edit-box"><textarea class="m-edit-ta" maxlength="4000">' + esc(msg.text)
+            + '</textarea><div class="m-edit-btns"><button type="button" data-mact="save">保存并重发</button>'
+            + '<button type="button" data-mact="cancel">取消</button>'
+            + '<span class="m-edit-note">' + (after ? '后面 ' + after + ' 条会一起删掉' : '') + '</span></div></div>';
+          const ta = box.querySelector('.m-edit-ta');
+          if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (err) { /* ignore */ } }
+          return;
+        }
+        if (act === 'cancel' && box) { chatRender(); return; }
+        if (act === 'save' && box) {
+          const ta = box.querySelector('.m-edit-ta');
+          const val = ta ? ta.value.trim() : '';
+          if (!val) { if (ta) ta.focus(); return; }
+          const idx = (DB.chat || []).findIndex(x => x && x.id === mid);
+          if (idx < 0) { chatRender(); return; }
+          const oldChat = DB.chat.slice(), oldCut = (DB.chatCut || []).slice();
+          const removed = DB.chat.slice(idx);
+          DB.chat = DB.chat.slice(0, idx);
+          DB.chatCut = (DB.chatCut || []).concat(removed.map(x => x.id)).slice(-500);
+          saveDB();
+          const ok = chatSend(val);
+          if (!ok) {
+            DB.chat = oldChat; DB.chatCut = oldCut;
+            saveDB(); chatRender();
+          }
+          return;
+        }
+        return;
+      }
       const pb = e.target.closest('[data-pl-act]');
       if (pb) {
         const id = pb.dataset.pl, act = pb.dataset.plAct;

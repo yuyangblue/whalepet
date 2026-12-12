@@ -3295,3 +3295,34 @@ body:not(.chatonly) #chatHead .ch-acts button#chatPop::after{content:"放大"}
 @media (max-width:520px){
   body:not(.chatonly) #chatSend{min-width:46px;padding:0 8px;font-size:12px;white-space:nowrap}
 }
+/* 消息操作：复制 / 追问 / 编辑上游 */
+#chatLog .msg.me,#chatLog .msg.pet{position:relative}
+#chatLog .m-act{
+  position:absolute;top:-10px;right:4px;display:flex;gap:3px;z-index:2;
+  opacity:0;pointer-events:none;transition:opacity .12s ease;
+}
+#chatLog .msg:hover .m-act,#chatLog .msg:focus-within .m-act{opacity:1;pointer-events:auto}
+#chatLog .m-act button{
+  border:1px solid #DCE5ED;background:#fff;color:#5D6C7B;border-radius:6px;
+  padding:1px 6px;font-family:inherit;font-size:10px;line-height:1.5;cursor:pointer;
+  box-shadow:0 1px 3px rgba(26,45,66,.08);white-space:nowrap;
+}
+#chatLog .m-act button:hover{background:#F1F6FA;color:#285F86;border-color:#C9DDEB}
+@media (hover:none){
+  #chatLog .m-act{opacity:.6;pointer-events:auto}
+}
+#chatLog .msg.editing{background:#fff;border:1px solid #DCE5ED;border-radius:12px;padding:8px}
+#chatLog .m-edit-box{display:flex;flex-direction:column;gap:6px;max-width:100%}
+#chatLog .m-edit-ta{
+  width:100%;min-height:58px;max-height:180px;resize:vertical;box-sizing:border-box;
+  border:1px solid #CFE0EC;border-radius:8px;padding:7px 9px;background:#FBFDFF;
+  color:#243447;font-family:inherit;font-size:13px;line-height:1.55;outline:none;
+}
+#chatLog .m-edit-ta:focus{border-color:#8FB9D2;box-shadow:0 0 0 3px #E5EFF8}
+#chatLog .m-edit-btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#chatLog .m-edit-btns button{
+  border:1px solid #DCE5ED;border-radius:7px;background:#fff;color:#42505F;
+  padding:4px 9px;font-family:inherit;font-size:11px;cursor:pointer;
+}
+#chatLog .m-edit-btns button[data-mact=save]{background:#285F86;border-color:#285F86;color:#fff}
+#chatLog .m-edit-note{font-size:10px;color:#8B98A7}
