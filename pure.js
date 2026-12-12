@@ -42,12 +42,12 @@
       return 'select_then_propose_focus';
     }
     /* 改期 */
-    if (/(移|改|推|挪).{0,6}(明天|后天|下周|周[一二三四五六日天])/.test(t)) {
+    if (/(移|改|推|挪|放).{0,8}(今天|明天|后天|下周|周[一二三四五六日天])/.test(t)) {
       if (/刚才那(个|项)/.test(t) || c.selectedId) return 'propose_reschedule';
       if (c.twoMatching || (c.candidates || 0) > 1) return 'clarify_candidate';
       return 'propose_reschedule';
     }
-    if (/待办|任务清单|有什么要做|哪些要做/.test(t)) return 'read_todos';
+    if (/待办|任务清单|有什么要做|哪些要做/.test(t) && !/(放|改|移|推|挪)到/.test(t)) return 'read_todos';
     return wantsTools(t) ? 'propose_todo' : 'plain_chat';
   }
   function wantsTools(text) {

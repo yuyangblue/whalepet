@@ -9920,10 +9920,16 @@
   }
   function localRescheduleReply(s, raw) {
     const open = (s.todos || []).filter(t => !t.done);
+    const txt = String(raw || '');
+    const wm = txt.match(/(?:放|改|移|推|挪)到(今天|明天|后天|大后天|下周[一二三四五六日天]|周[一二三四五六日天])/);
+    const target = wm ? wm[1] : '明天';
     let hit = window.__localFocusId ? (open.filter(t => t.id === window.__localFocusId)[0] || null) : null;
     if (!hit) {
-      const m = String(raw).match(/把(.{1,20}?)(?:改|移|推|挪)到/);
-      const q = m ? m[1].replace(/^(刚才那(个|项)|它)/, '').trim() : '';
+      const m = txt.match(/把(.{1,28}?)(?:放|改|移|推|挪)到/);
+      let q = m ? m[1] : '';
+      q = q.replace(/^(今天|明天|后天|大后天|下周[一二三四五六日天]|周[一二三四五六日天])的?/, '')
+        .replace(/的?待办$/, '')
+        .replace(/^(刚才那(个|项)|它)/, '').trim();
       const part = q ? open.filter(t => String(t.text || '').indexOf(q) >= 0) : [];
       if (part.length === 1) hit = part[0];
       if (part.length > 1) {
@@ -9932,12 +9938,26 @@
       }
     }
     if (!hit) { pushMsg('pet', '要改哪一条？把待办名字带上，或者先在待办里点一下它。'); return; }
-    const d = new Date(); d.setDate(d.getDate() + 1);
-    const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const day = new Date();
+    let add = 1;
+    if (target === '今天') add = 0;
+    else if (target === '后天') add = 2;
+    else if (target === '大后天') add = 3;
+    else if (/^周[一二三四五六日天]$/.test(target)) {
+      const map = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 0, '天': 0 };
+      add = (map[target.slice(1)] - day.getDay() + 7) % 7;
+      if (!add) add = 7;
+    } else if (/^下周[一二三四五六日天]$/.test(target)) {
+      const map = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 0, '天': 0 };
+      add = (map[target.slice(2)] - day.getDay() + 7) % 7 + 7;
+    }
+    day.setDate(day.getDate() + add);
+    const ds = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
     const op = { kind: 'todo_update', id: hit.id, date: ds };
     if (hit.at) op.at = ds + String(hit.at).slice(10);
-    pushMsg('pet', '把「' + hit.text + '」改到明天（' + ds + '）？');
-    localCard('把「' + hit.text + '」改到明天', op);
+    const label = target === '今天' ? '今天' : (target === '明天' ? '明天' : target);
+    pushMsg('pet', '把「' + hit.text + '」改到' + label + '（' + ds + '）？');
+    localCard('把「' + hit.text + '」改到' + label, op);
   }
   function chatLocal(raw, kind, inMini) {
     chatBusy = true;
