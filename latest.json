@@ -1,0 +1,8 @@
+{
+  "version": "v196",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/v196/whalepet-v196.zip",
+  "sha256": "fbc099eeb49b5d3a0269c86986b646c29a86948c5f09c6950a791f40e5f5c3e5",
+  "size": 20100040,
+  "notes": "损坏JSON统一SQLite恢复；水合成功才开放写入；收录v167-v195迁移累积",
+  "released": "2026-12-15"
+}

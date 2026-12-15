@@ -23,7 +23,7 @@
 ## 对照当前工作区
 
 ```powershell
-cd C:\Users\29469\WorkBuddy\2026-11-10-20-42-24\pet
+cd <项目根目录>
 python baseline\v175-frontend\verify.py
 ```
 
@@ -39,7 +39,7 @@ npm run typecheck
 npm run build
 cd ..
 # 确认 webui/chat-view.js 与基线一致后，再改 index.html 的缓存号并打包
-python build_release.py --out C:\Users\29469\Doubao\chats\2026-12-09\new-chat-2
+python build_release.py --out <输出目录>
 ```
 
 如果只改宿主 `app.js` / `style.css` / `index.html`，仍需同步提升对应的

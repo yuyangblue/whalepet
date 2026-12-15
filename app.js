@@ -9,7 +9,7 @@
 
   // 更新清单：放在 GitHub 仓库里，外面用 raw 直链；发新版只改这一个 json。
   // 用户改过就用自己的地址，没改过就走这里。
-  const UPD_DEFAULT = 'https://raw.githubusercontent.com/yuyangblue/whalepet-releases/main/latest.json';
+  const UPD_DEFAULT = 'https://raw.githubusercontent.com/yuyangblue/whalepet/main/latest.json';
 
   // 启动阶段异常直接显示在界面上，不必开控制台
   function showErr(msg) {
