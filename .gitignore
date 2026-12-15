@@ -7,3 +7,13 @@ __pycache__/
 *.zip
 _backup_v79/
 release/
+
+# Vue 前端依赖
+frontend/node_modules/
+
+# v195：旧整包构建归档（合计约 1.3GB）与本地日志，不进版本库（文件保留在磁盘）
+dist_v*_hold/
+*.log
+
+# v196：已退出打包与加载的旧编译内核，仅本地留档
+_core/

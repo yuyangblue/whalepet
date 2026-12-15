@@ -1,0 +1,123 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""鲸鱼娘桌宠 · PyInstaller 打包配置
+
+产物：dist/鲸鱼娘/鲸鱼娘.exe（onedir 模式，启动快、资源不会解压到临时目录）
+
+为什么要 onedir 而不是 onefile：
+- onefile 每次启动都要把 5MB 素材解压到 %TEMP%，冷启动要 3~5 秒
+- onedir 直接读磁盘，秒开
+
+assets/ 必须整个带进 _internal/assets，因为页面用相对路径
+（assets/model/c_0120.model3.json）去取模型。
+"""
+import os
+import sys
+from pathlib import Path
+
+BASE = Path(os.path.abspath(SPECPATH))
+
+block_cipher = None
+
+a = Analysis(
+    [str(BASE / "main.py")],
+    pathex=[str(BASE)],
+    binaries=[],
+    datas=[
+        # 整个前端 + 模型 + 第三方库，保持目录结构
+        (str(BASE / "assets"), "assets"),
+        (str(BASE / "index.html"), "."),
+        (str(BASE / "style.css"), "."),
+        (str(BASE / "pure.js"), "."),
+        (str(BASE / "app.js"), "."),
+        # v169：Vue 消息流构建产物，独立目录随包离线加载
+        (str(BASE / "webui"), "webui"),
+        # 内置能力包（v128）：QQ / 微信消息桥，运行时按用户勾选加载
+        (str(BASE / "plugins"), "plugins"),
+        (str(BASE / "AUTHORS.md"), "."),
+        (str(BASE / "NOTICE.md"), "."),
+        # v131：v130 的编译内核，main.py 里 marshal 载入执行
+        (str(BASE / "_core" / "main_core.dat"), "_core"),
+    ],
+    hiddenimports=[
+        "webview.platforms.edgechromium",
+        "webview.platforms.winforms",
+        "schedule_import",
+        "chat_store",
+        "action_center",
+        "domain_store",
+        "plugins",
+        "whu_import",
+        "pystray._win32",
+        "PIL._tkinter_finder",
+        # 内核里 import 的模块不会出现在 main.py 的静态分析里，这里显式列全
+        "ctypes", "ctypes.wintypes", "datetime", "functools", "hashlib",
+        "html", "html.parser", "http.server", "json", "pathlib", "re",
+        "shutil", "socketserver", "subprocess", "tempfile", "threading",
+        "time", "urllib.error", "urllib.parse", "urllib.request",
+        "winreg", "winsound", "zipfile", "marshal",
+    ],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "tkinter", "unittest", "pydoc_data", "test",
+        "numpy", "scipy", "pandas", "matplotlib",
+        # PIL 只用来读托盘图标（PNG/ICO），这些图像插件用不上：
+        # _avif 一个就 7.7MB。Pillow 导入插件失败会自动跳过，不影响功能。
+        "PIL._avif", "PIL._webp", "PIL._imagingcms", "PIL._imagingtk",
+    ],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+# 兜底剔除：excludes 管模块图，这里再按产物名过滤一遍，
+# 防止 hook 直接当二进制/数据收进来（Python.Runtime.xml 是 185KB 的 API 文档）。
+def _slim(entries):
+    out = []
+    for e in entries:
+        dest = e[0].replace("/", os.sep).lower()
+        if dest.startswith(("pil" + os.sep + "_avif", "pil" + os.sep + "_webp",
+                            "pil" + os.sep + "_imagingcms", "pil" + os.sep + "_imagingtk")):
+            continue
+        if dest.endswith("python.runtime.xml"):
+            continue
+        out.append(e)
+    return out
+
+a.binaries = _slim(a.binaries)
+a.datas = _slim(a.datas)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="鲸鱼娘",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,          # 无黑框
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=str(BASE / "assets" / "model" / "icon.png"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="鲸鱼娘",
+)
+

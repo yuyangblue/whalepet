@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=270"><link rel="icon" href="assets/icon-whale.png?b=3">
+<link rel="stylesheet" href="style.css?b=281"><link rel="icon" href="assets/icon-whale.png?b=3">
 </head>
 <body>
 
@@ -565,22 +565,7 @@
             <div><strong>下一步</strong> <span id="chatStripText">—</span></div>
             <button id="chatStripBtn" type="button">查看今天</button>
           </div>
-          <div id="chatWrap">
-            <div id="chatLog"></div>
-            <button id="chatNewMsg" hidden>有新消息 ↓</button>
-          </div>
-          <div id="chatChips">
-            <button class="chip" data-say="今天该干什么好">查今天</button>
-            <button class="chip" data-say="帮我安排今晚">安排今晚</button>
-            <button class="chip" data-say="帮我复盘本周">复盘本周</button>
-          </div>
-          <div id="chatInputRow">
-            <textarea id="chatInput" rows="1" placeholder="说点什么…" title="Enter 发送，Shift+Enter 换行" maxlength="400"></textarea>
-            <div class="ci-btns">
-              <button id="chatStop" class="ghostb" hidden>停止</button>
-              <button id="chatSend">发送</button>
-            </div>
-          </div>
+          <div id="chatMount"></div>
           <div id="chatCfg" hidden>
             <div class="cfg-nav">
               <button type="button" data-cg="look" class="on">外观与角色</button>
@@ -692,13 +677,21 @@
         </div>
       </div>
       <div class="view" data-view="todo">
+        <form id="mainTodoForm" class="todo-form" autocomplete="off">
+          <div class="todo-form-top">
+            <input id="tdText" data-todo-text placeholder="写下要做的事…" aria-label="待办内容" maxlength="40" required>
+            <button id="tdAdd" class="todo-save" type="submit">添加待办</button>
+          </div>
+          <div class="todo-form-options">
+            <button class="todo-date-trigger" data-todo-date-button type="button" aria-haspopup="dialog" aria-expanded="false">选择日期</button>
+            <input data-todo-date type="hidden">
+            <label class="todo-remind-switch"><input type="checkbox" data-todo-remind> <span>提醒</span></label>
+            <button class="todo-form-cancel" data-todo-cancel type="button" hidden>取消编辑</button>
+          </div>
+          <label class="todo-remind-time" data-todo-time-label hidden><span>提醒时间</span><input type="datetime-local" data-todo-time aria-label="提醒日期和时间"></label>
+          <p class="todo-form-status" data-todo-status role="status" hidden></p>
+        </form>
         <div id="todoList"></div>
-        <div class="addrow">
-          <input id="tdText" placeholder="要做的事" maxlength="20">
-          <input id="tdTime" type="datetime-local" title="到点提醒（可选）">
-          <button class="mini" id="tdAdd">＋</button>
-        </div>
-        <div class="hint" id="todoHint">提醒时间可选 · 填了才会到点提醒</div>
         <div class="todo-clear"><button class="ghostb" id="tdClearDone" hidden>清除已完成</button>
           <span id="tdDoneHint" class="hint"></span></div>
       </div>
@@ -712,25 +705,24 @@
       </div>
       <div class="cwp-body">
         <section class="cwpage" data-cwp="today">
-          <div class="cwp-row"><span>下一节课</span><b id="cwpNext">—</b><em id="cwpNextMeta"></em></div>
-          <div class="cwp-row"><span>最近截止</span><b id="cwpDue">—</b><em id="cwpDueMeta"></em></div>
-          <div class="cwp-sec">今天要做<em id="cwpTodoN"></em></div>
-          <div id="cwpTodayList" class="cwp-list"></div>
-          <div class="cwp-sec">今天要打卡</div>
-          <div id="cwpCkList" class="cwp-list"></div>
+          <div id="cwTodayVue"></div>
         </section>
         <section class="cwpage" data-cwp="todo">
-          <div class="cwp-add">
-            <input id="cwAddText" maxlength="20" placeholder="加一条待办">
-            <input id="cwAddDate" type="date" title="哪天做（可选）">
-            <button id="cwAddBtn" type="button">添加</button>
+          <form id="cwTodoForm" class="todo-form" autocomplete="off">
+          <div class="todo-form-top">
+            <input id="cwAddText" data-todo-text placeholder="写下要做的事…" aria-label="待办内容" maxlength="40" required>
+            <button id="cwAddBtn" class="todo-save" type="submit">添加待办</button>
           </div>
-          <div class="cwp-sec">逾期<em id="cwOdN"></em></div>
-          <div id="cwOdList" class="cwp-list"></div>
-          <div class="cwp-sec">今天<em id="cwTdN"></em></div>
-          <div id="cwTdList" class="cwp-list"></div>
-          <div class="cwp-sec">以后</div>
-          <div id="cwLaterList" class="cwp-list"></div>
+          <div class="todo-form-options">
+            <button class="todo-date-trigger" data-todo-date-button type="button" aria-haspopup="dialog" aria-expanded="false">选择日期</button>
+            <input data-todo-date type="hidden">
+            <label class="todo-remind-switch"><input type="checkbox" data-todo-remind> <span>提醒</span></label>
+            <button class="todo-form-cancel" data-todo-cancel type="button" hidden>取消编辑</button>
+          </div>
+          <label class="todo-remind-time" data-todo-time-label hidden><span>提醒时间</span><input type="datetime-local" data-todo-time aria-label="提醒日期和时间"></label>
+          <p class="todo-form-status" data-todo-status role="status" hidden></p>
+        </form>
+          <div id="cwTodoVue"></div>
         </section>
         <section class="cwpage" data-cwp="focus">
           <div id="cwFxNow" class="cwp-live" hidden>
@@ -744,14 +736,13 @@
               <button type="button" data-cwend="later">稍后继续</button>
             </div>
             <input id="cwFxRecall" maxlength="80" placeholder="这轮学会了什么（可选）">
+            <div id="cwFxConflict" class="cwp-conflict" hidden>
+              <span>另一扇窗刚保存了这条回顾。</span>
+              <div><button type="button" data-fxconflict="remote">用对方的</button
+                ><button type="button" data-fxconflict="mine">保留我的</button></div>
+            </div>
           </div>
-          <div class="cwp-nums">
-            <div><b id="cwFxRounds">0</b><span>今日轮次</span></div>
-            <div><b id="cwFxMin">0</b><span>今日分钟</span></div>
-            <div><b id="cwFxWeek">0</b><span>本周分钟</span></div>
-          </div>
-          <div class="cwp-sec">今天每一轮</div>
-          <div id="cwFxList" class="cwp-list"></div>
+          <div id="cwFxStatsVue"></div>
           <div class="cwp-note" id="cwFxNote">要开新的一轮，回桌宠点待办或打卡。</div>
         </section>
       </div>
@@ -850,16 +841,34 @@
 
 </div>
 
+<section id="todoDatePicker" class="todo-picker" role="dialog" aria-label="选择待办日期" hidden>
+  <div class="todo-picker-head">
+    <button type="button" data-picker-month="-1" aria-label="上个月">‹</button>
+    <b id="todoPickerMonth" aria-live="polite"></b>
+    <button type="button" data-picker-month="1" aria-label="下个月">›</button>
+  </div>
+  <div class="todo-picker-week" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+  <div id="todoPickerDays" class="todo-picker-days"></div>
+  <div class="todo-picker-shortcuts">
+    <button type="button" data-picker-shortcut="0">今天</button>
+    <button type="button" data-picker-shortcut="1">明天</button>
+    <button type="button" data-picker-shortcut="">不设日期</button>
+  </div>
+</section>
 <script src="assets/vendor/pixi.min.js"></script>
 <script src="assets/vendor/live2dcubismcore.min.js"></script>
 <script src="assets/vendor/cubism4.min.js"></script>
 <script src="assets/vendor/lunar.js"></script>
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
-<script src="pure.js?b=9"></script>
-<script src="app.js?b=246"></script>
+<script src="pure.js?b=11"></script>
+<script src="webui/chat-view.js?b=19"></script>
+<script src="app.js?b=278"></script>
 </body>
 </html>
+
+
+
 
 
 

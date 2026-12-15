@@ -246,8 +246,88 @@
     // 必须等文件版数据读完再允许写盘：启动时 syncFromHost 会先 saveDB()，
     // 若这时就写，空 DB 会覆盖掉 data.json，刚读出来的待办又丢了。
     if (!nativeDataReady) return;
-    enqueueSave(s);
+    const p = enqueueSave(s);
+    // v185：域数据另走 Python 事务提交（data.json 只是缓存）
+    commitDomains();
+    // v183：领回归档里各域的版本号；旧值被业务层拦下时把权威数据拉回来
+    if (p && typeof p.then === 'function') p.then(r => applySaveResult(r), () => {});
   }
+  /* v183：保存结果里的域版本与「旧值被拦下」处理 */
+  function applySaveResult(r) {
+    if (!r || typeof r !== 'object' || CHAT_ONLY) return;
+    DB.domainRev = DB.domainRev || {};
+    const rv = r.revs;
+    if (rv && typeof rv === 'object') {
+      Object.keys(rv).forEach(k => {
+        const v = Number(rv[k]) || 0;
+        if (v > (Number(DB.domainRev[k]) || 0)) DB.domainRev[k] = v;
+      });
+    }
+    /* 被拦下的旧值由 Python 主动推 __domainSync 对齐；这里绝不再发起新的
+       原生调用——关窗时挂着的 js_api Promise 会把 WebView2 撞崩。 */
+  }
+
+  /* ================= v185：域写入统一交 Python 事务（domain_commit） =================
+     data.json 降级为界面缓存。网页算好各域新值后，跟「上一次已提交」diff，
+     只把真正变化的域交给 Python 在 SQLite 事务里落库并涨域版本。
+     业务层（learn_apply）写过的域由 __domainSync 推回来，同步更新已提交标记，
+     下一次 saveDB 不会把权威值再提交一遍。 */
+  const DOMAIN_PATHS = {
+    memory: () => (DB.mem && DB.mem.items) || [],
+    memory_core: () => (DB.mem && DB.mem.core !== undefined) ? DB.mem.core : null,
+    memory_file: () => DB.memFile !== undefined ? DB.memFile : null,
+    goals: () => DB.goals || [],
+    todos: () => DB.todos || [],
+    dues: () => DB.dues || [],
+    focus: () => DB.focus || [],
+    schedules: () => DB.sched || [],
+    courses: () => DB.courses || [],
+    checkins: () => DB.checkins || {},
+    checkin_tasks: () => DB.ckTasks || [],
+    mistakes: () => DB.mistakes || [],
+    inbox: () => DB.inbox || [],
+    done_days: () => DB.doneDays || {}
+  };
+  let _committedDomain = {};
+  function seedCommittedDomains() {
+    _committedDomain = {};
+    Object.keys(DOMAIN_PATHS).forEach(name => {
+      try { _committedDomain[name] = JSON.stringify(DOMAIN_PATHS[name]()); } catch (e) { /* ignore */ }
+    });
+  }
+  function commitDomains() {
+    if (CHAT_ONLY || !nativeDataReady) return;
+    const a = api();
+    if (!a || typeof a.domain_commit !== 'function') return;
+    const changed = {};
+    Object.keys(DOMAIN_PATHS).forEach(name => {
+      let v;
+      try { v = DOMAIN_PATHS[name](); } catch (e) { return; }
+      const s = JSON.stringify(v);
+      if (_committedDomain[name] === s) return;
+      changed[name] = v;
+      _committedDomain[name] = s;      // 先记下；被拒/失败时回滚，等权威推回或下次重试
+    });
+    const names = Object.keys(changed);
+    if (!names.length) return;
+    const rollback = () => names.forEach(k => { delete _committedDomain[k]; });
+    const op = { op_id: 'wc:' + uid(), action: 'web_commit', domains: changed,
+                 revs: Object.assign({}, DB.domainRev || {}) };
+    try {
+      Promise.resolve(a.domain_commit(op)).then(r => {
+        if (!r || typeof r !== 'object') { rollback(); return; }
+        DB.domainRev = DB.domainRev || {};
+        const rv = r.revs || {};
+        Object.keys(rv).forEach(k => {
+          const v = Number(rv[k]) || 0;
+          if (v > (Number(DB.domainRev[k]) || 0)) DB.domainRev[k] = v;
+        });
+        (r.stale || []).forEach(k => { delete _committedDomain[k]; });
+        if (r.ok === false) rollback();
+      }, rollback);
+    } catch (e) { rollback(); }
+  }
+
   /* 需要拿到结果的写盘：等原生明确成功；返回 false / 抛错 / 超时都给出可重试的原因 */
   function saveTextConfirmed(text, timeoutMs) {
     if (!nativeDataReady) return Promise.resolve({ ok: false, err: '存档还没读完，稍后再试' });
@@ -274,11 +354,15 @@
     const a = api();
     if (!a || !a.load_data) { nativeDataReady = true; return; }
     Promise.resolve(a.load_data()).then(s => {
-      nativeDataReady = true;
-      if (!s) { saveDB(); return; }
+      // v196：水合成功才开放写入。空串（域库也不可用）或解析失败时保持
+      // nativeDataReady=false，saveDB/commitDomains/callSave 全部关闭，
+      // 默认空内存态不会经自动保存覆盖 SQLite；等下次重启恢复后再写。
+      if (!s) { try { a.log('native data unavailable; writes stay closed'); } catch (e) {} return; }
       try {
         const d = normalizeDB(JSON.parse(s));
         DB = d;
+        nativeDataReady = true;
+        seedCommittedDomains();   // v185：权威数据已在库里，启动不必再提交一遍
         localStorage.setItem(KEY, JSON.stringify(DB));
         archiveDone(false);        // 权威存档读进来后再清昨天的，别用 localStorage 的旧副本判断
         renderCalendar(); renderDue(); renderTodo(); renderCheckin(); renderMistake();
@@ -293,8 +377,11 @@
         bgBoot();          // v147：上次没跑完的后台任务，开机说一句
         const a0 = api();
         if (a0 && a0.log) a0.log('native data loaded: todos=' + DB.todos.length + ' tasks=' + DB.ckTasks.length);
-      } catch (e) { /* ignore corrupt file */ }
-    }).catch(() => { nativeDataReady = true; });
+      } catch (e) {
+        nativeDataReady = false;
+        try { a.log('native data parse failed; writes stay closed: ' + e); } catch (e2) {}
+      }
+    }).catch(() => { /* 读取失败：保持写入关闭 */ });
   }
 
   /* ================= 工具 ================= */
@@ -757,23 +844,11 @@
       $('todoList').innerHTML = '<div class="empty">暂无待办</div>';
     } else {
       $('todoList').innerHTML = list.map(t => {
-        let tm = '';
-        if (t.date) {
-          const dd = dayDiff(t.date);
-          const lbl = dd === 0 ? '今天' : dd === 1 ? '明天' : t.date.slice(5).replace('-', '/');
-          tm = '<span class="tm' + (!t.done && dd <= 0 ? ' warn' : '') + '">' + (t.done ? '' : '📅 ') + lbl + '</span>';
-        } else if (t.at) {
-          const dd = dayDiff(t.at.slice(0, 10));
-          const lbl = dd === 0 ? '今天 ' + t.at.slice(11, 16)
-            : dd === 1 ? '明天 ' + t.at.slice(11, 16)
-              : (t.at.slice(5, 10).replace('-', '/') + ' ' + t.at.slice(11, 16));
-          const warn = !t.done && dd <= 0;
-          tm = '<span class="tm' + (warn ? ' warn' : '') + '">' + (t.done ? '' : '⏰ ') + lbl + '</span>';
-        }
-        return '<div class="todo' + (t.done ? ' done' : '') + '">' +
-          '<div class="ck' + (t.done ? ' on' : '') + '" data-ck="' + t.id + '"></div>' +
-          '<div class="tx">' + esc(t.text) + tm + '</div>' +
-          '<button class="x" data-tdel="' + t.id + '">×</button></div>';
+        return '<div class="todo' + (t.done ? ' done' : '') + '">'
+          + '<div class="ck' + (t.done ? ' on' : '') + '" data-ck="' + esc(t.id) + '"></div>'
+          + '<div class="tx">' + esc(t.text) + todoScheduleHTML(t) + '</div>'
+          + '<button class="todo-schedule-edit" type="button" data-todo-schedule="' + esc(t.id) + '">安排</button>'
+          + '<button class="x" data-tdel="' + esc(t.id) + '" aria-label="删除待办">×</button></div>';
       }).join('');
     }
 
@@ -795,6 +870,235 @@
     return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  function validTodoDate(ds) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return false;
+    const d = new Date(ds + 'T00:00:00');
+    return !isNaN(d.getTime()) && ymd(d) === ds;
+  }
+
+  function todoScheduleLabel(ds) {
+    if (!validTodoDate(ds)) return '';
+    const gap = dayDiff(ds);
+    if (gap === 0) return '今天';
+    if (gap === 1) return '明天';
+    const [year, month, day] = ds.split('-').map(Number);
+    return (year === new Date().getFullYear() ? '' : year + ' 年 ') + month + ' 月 ' + day + ' 日';
+  }
+
+  function todoScheduleHTML(t) {
+    const ds = todoScheduleLabel(t.date || '');
+    const at = String(t.at || '');
+    const when = todoScheduleLabel(at.slice(0, 10));
+    const parts = [];
+    if (ds) parts.push('<span>' + esc(ds) + '</span>');
+    if (when) parts.push('<span class="todo-reminder-chip">提醒 · ' + esc(when + ' ' + at.slice(11, 16)) + '</span>');
+    return parts.length ? '<div class="todo-schedule-meta">' + parts.join('') + '</div>' : '';
+  }
+
+  let todoPickerOwner = null;
+  let todoPickerMonth = null;
+
+  function syncTodoForm(form) {
+    const v = window.__todoFormVue && window.__todoFormVue.get(form);
+    if (v) { refreshHitRects(); return; }
+    const date = form.querySelector('[data-todo-date]').value;
+    const button = form.querySelector('[data-todo-date-button]');
+    button.textContent = todoScheduleLabel(date) || '选择日期';
+    button.classList.toggle('selected', !!date);
+    const active = form.querySelector('[data-todo-remind]').checked;
+    form.querySelector('[data-todo-time-label]').hidden = !active;
+    form.querySelector('[data-todo-remind] + span').textContent = active ? '取消提醒' : '提醒（可选）';
+    const time = form.querySelector('[data-todo-time]');
+    time.disabled = !active;
+    time.required = active;
+    setTimeout(refreshHitRects, 40);
+  }
+
+  function closeTodoPicker(restoreFocus) {
+    if (!todoPickerOwner) return;
+    const button = todoPickerOwner.querySelector('[data-todo-date-button]');
+    button.setAttribute('aria-expanded', 'false');
+    todoPickerOwner = null;
+    $('todoDatePicker').hidden = true;
+    if (restoreFocus) button.focus();
+    setTimeout(refreshHitRects, 30);
+  }
+
+  function placeTodoPicker() {
+    if (!todoPickerOwner) return;
+    const picker = $('todoDatePicker');
+    const r = todoPickerOwner.querySelector('[data-todo-date-button]').getBoundingClientRect();
+    if (!r.width) { closeTodoPicker(false); return; }
+    const top = r.bottom + picker.offsetHeight + 8 <= innerHeight
+      ? r.bottom + 5 : r.top - picker.offsetHeight - 5;
+    picker.style.left = Math.max(8, Math.min(r.left, innerWidth - picker.offsetWidth - 8)) + 'px';
+    picker.style.top = Math.max(8, Math.min(top, innerHeight - picker.offsetHeight - 8)) + 'px';
+    refreshHitRects();
+  }
+
+  function renderTodoPicker() {
+    const first = todoPickerMonth;
+    const selected = todoPickerOwner.querySelector('[data-todo-date]').value;
+    const today = todayKey();
+    $('todoPickerMonth').textContent = first.getFullYear() + ' 年 ' + (first.getMonth() + 1) + ' 月';
+    const leading = (first.getDay() + 6) % 7;
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    let content = '<span></span>'.repeat(leading);
+    for (let i = 1; i <= days; i++) {
+      const ds = ymd(new Date(first.getFullYear(), first.getMonth(), i));
+      content += '<button type="button" data-picker-day="' + ds + '" aria-label="' + ds + '" aria-pressed="'
+        + (ds === selected) + '"' + (ds === today ? ' aria-current="date"' : '') + '>' + i + '</button>';
+    }
+    $('todoPickerDays').innerHTML = content;
+    placeTodoPicker();
+  }
+
+  function openTodoPicker(form) {
+    if (todoPickerOwner === form) { closeTodoPicker(true); return; }
+    closeTodoPicker(false);
+    const ds = form.querySelector('[data-todo-date]').value;
+    const d = validTodoDate(ds) ? new Date(ds + 'T00:00:00') : new Date();
+    todoPickerMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+    todoPickerOwner = form;
+    form.querySelector('[data-todo-date-button]').setAttribute('aria-expanded', 'true');
+    $('todoDatePicker').hidden = false;
+    renderTodoPicker();
+    const grid = $('todoPickerDays');
+    const focus = grid.querySelector('[aria-pressed=true], [aria-current=date]') || grid.querySelector('button');
+    if (focus) focus.focus();
+  }
+
+  function resetTodoForm(form) {
+    const v = window.__todoFormVue && window.__todoFormVue.get(form);
+    if (v) { v.reset(); return; }
+    delete form.dataset.todoId;
+    form.reset();
+    form.querySelector('[data-todo-date]').value = '';
+    form.querySelector('[data-todo-status]').hidden = true;
+    form.querySelector('[data-todo-cancel]').hidden = true;
+    form.querySelector('[type=submit]').textContent = '添加待办';
+    syncTodoForm(form);
+  }
+
+  function editTodoSchedule(form, t) {
+    if (!t) return;
+    const v = window.__todoFormVue && window.__todoFormVue.get(form);
+    if (v) { v.edit(t); return; }
+    resetTodoForm(form);
+    form.dataset.todoId = t.id;
+    form.querySelector('[data-todo-text]').value = t.text;
+    form.querySelector('[data-todo-date]').value = t.date || '';
+    form.querySelector('[data-todo-time]').value = t.at || '';
+    form.querySelector('[data-todo-remind]').checked = !!t.at;
+    form.querySelector('[data-todo-cancel]').hidden = false;
+    form.querySelector('[type=submit]').textContent = '保存';
+    syncTodoForm(form);
+    form.querySelector('[data-todo-date-button]').focus();
+  }
+
+  /* v183：界面上的写入统一交给 Python 领域服务（SQLite 事务 + 回执 + 域版本）。
+     网页只负责收集表单、看回执、按 __domainSync 推回来的结果重渲染。 */
+  function applyOp(op) {
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') {
+      return Promise.resolve({ ok: false, err: '这个版本没带写入接口，重启一次再试' });
+    }
+    return Promise.resolve(a.learn_apply(op)).catch(e => ({
+      ok: false, err: (e && e.message) || String(e) }));
+  }
+
+  function bindTodoForms() {
+    const form = $(CHAT_ONLY ? 'cwTodoForm' : 'mainTodoForm');
+    if (!form) return;
+    const vue = window.__todoFormVue;
+    if (vue) {
+      window.__todoFormBridge = {
+        async submit(op, mode) {
+          const result = mode === 'chat' ? await cwApply(op) : await applyOp(op);
+          if (result && result.ok && mode !== 'chat') {
+            renderSelectedDay();
+            showBubble(result.summary || '已保存');
+          }
+          return result;
+        }
+      };
+      vue.mount(form);
+      return;
+    }
+    const remind = form.querySelector('[data-todo-remind]');
+    remind.addEventListener('change', () => syncTodoForm(form));
+    form.querySelector('[data-todo-date-button]').addEventListener('click', () => openTodoPicker(form));
+    form.querySelector('[data-todo-cancel]').addEventListener('click', () => {
+      closeTodoPicker(false);
+      resetTodoForm(form);
+      form.querySelector('[data-todo-text]').focus();
+    });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const button = form.querySelector('[type=submit]');
+      if (button.disabled) return;
+      closeTodoPicker(false);
+      const op = {
+        op_id: 'todo:' + uid(),
+        kind: form.dataset.todoId ? 'todo_update' : 'todo_add',
+        id: form.dataset.todoId,
+        text: form.querySelector('[data-todo-text]').value.trim(),
+        date: form.querySelector('[data-todo-date]').value,
+        at: remind.checked ? form.querySelector('[data-todo-time]').value : ''
+      };
+      const status = form.querySelector('[data-todo-status]');
+      button.disabled = true;
+      try {
+        const result = CHAT_ONLY ? await cwApply(op) : await applyOp(op);
+        if (result && result.ok) {
+          resetTodoForm(form);
+          if (!CHAT_ONLY) {
+            renderSelectedDay();
+            showBubble(result.summary || '已保存');
+          }
+          form.querySelector('[data-todo-text]').focus();
+        } else {
+          status.textContent = (result && (result.err || result.summary)) || '没保存成功，稍后再试';
+          status.hidden = false;
+        }
+      } finally { button.disabled = false; }
+    });
+    $('todoDatePicker').addEventListener('click', e => {
+      const step = e.target.closest('[data-picker-month]');
+      if (step) {
+        todoPickerMonth = new Date(todoPickerMonth.getFullYear(),
+          todoPickerMonth.getMonth() + Number(step.dataset.pickerMonth), 1);
+        renderTodoPicker();
+        return;
+      }
+      const choice = e.target.closest('[data-picker-day], [data-picker-shortcut]');
+      if (!choice) return;
+      let ds = choice.dataset.pickerDay || '';
+      if (choice.dataset.pickerShortcut) {
+        const d = new Date();
+        d.setDate(d.getDate() + Number(choice.dataset.pickerShortcut));
+        ds = ymd(d);
+      }
+      const owner = todoPickerOwner;
+      owner.querySelector('[data-todo-date]').value = ds;
+      syncTodoForm(owner);
+      closeTodoPicker(true);
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!todoPickerOwner || e.target.closest('#todoDatePicker, [data-todo-date-button]')) return;
+      closeTodoPicker(false);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !todoPickerOwner) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeTodoPicker(true);
+    }, true);
+    window.addEventListener('resize', placeTodoPicker);
+    document.addEventListener('scroll', placeTodoPicker, true);
+    resetTodoForm(form);
+  }
 
   /* ================= 提醒 ================= */
   /* v149：一天只说一次——以前记在内存 Set 里，重启就忘了，同一件事又提醒一遍。
@@ -1396,8 +1700,9 @@
      命中这些矩形（面板/迷你底栏/角色包围盒）才收鼠标，否则整窗穿透。
      小窗那行输入以前没上报，点在输入框上会被当成「摸桌宠」——
      v127 起 #miniBar（气泡/输入行）和 #bubble 也算 UI，点它们不再穿透。 */
-  const SOLID_SEL = '#panel, #miniBar, #miniClock, #bubble';
+  const SOLID_SEL = '#panel, #miniBar, #miniClock, #bubble, #todoDatePicker';
   window.__solidSel = SOLID_SEL;          // 验收脚本用它核对「输入区算不算 UI」
+  window.__refreshHitRects = refreshHitRects;
   function refreshHitRects() {
     const rects = [];
     try {
@@ -3056,8 +3361,12 @@
     card.hidden = !show;
     document.body.classList.toggle('fx-ended', show);
     if (show) {
-      const rc = $('fxRecall');
-      if (rc) { rc.hidden = false; rc.open = true; }
+      const vr = window.__fxRecallVue;
+      if (vr) vr.setVisible(true);
+      else {
+        const rc = $('fxRecall');
+        if (rc) { rc.hidden = false; rc.open = true; }
+      }
       const b = fxEnd.bind || {};
       const hasTodo = !!(b.id && b.kind !== 'ck');
       const t = $('fxEndTitle'), task = $('fxEndTask'), done = card.querySelector('[data-fxend="done"]');
@@ -3153,35 +3462,62 @@
       const d = new Date(mon); d.setDate(mon.getDate() + i);
       wsum += focusMinsOn(ymd(d));
     }
-    const box = $('fxRecall'), input = $('fxRecallText');
     const rounds = DB.focus || [];
     const last = rounds[rounds.length - 1];
-    box.hidden = !(fxEnd && last && last.at);
-    if (!box.hidden && input.dataset.round !== String(last.at)) {
-      input.dataset.round = String(last.at);
-      input.value = last.recall || '';
-      $('fxRecallLabel').textContent = '这轮学会了什么？';
-      const history = $('fxRecallHistory');
-      history.textContent = '';
-      rounds.slice(0, -1).filter(r => r.recall).slice(-7).reverse().forEach(r => {
-        const line = document.createElement('li');
-        line.textContent = r.d + ' · ' + r.min + ' 分钟 · ' + r.recall;
-        history.appendChild(line);
-      });
-      history.hidden = !history.childElementCount;
+    const showRecall = !!(fxEnd && last && last.at);
+    const hist = rounds.slice(0, -1).filter(r => r.recall).slice(-7).reverse()
+      .map(r => r.d + ' · ' + r.min + ' 分钟 · ' + r.recall);
+    const vr = window.__fxRecallVue;
+    if (vr) {
+      vr.render({ show: showRecall, at: last ? String(last.at || '') : '',
+                  text: (last && last.recall) || '', label: '这轮学会了什么？', history: hist });
+    } else {
+      const box = $('fxRecall'), input = $('fxRecallText');
+      box.hidden = !showRecall;
+      if (!box.hidden && input.dataset.round !== String(last.at)) {
+        input.dataset.round = String(last.at);
+        input.value = last.recall || '';
+        $('fxRecallLabel').textContent = '这轮学会了什么？';
+        const history = $('fxRecallHistory');
+        history.textContent = '';
+        hist.forEach(line => {
+          const li = document.createElement('li');
+          li.textContent = line;
+          history.appendChild(li);
+        });
+        history.hidden = !history.childElementCount;
+      }
     }
     const a = $('fxToday'), b = $('fxTodayMin'), c = $('fxWeek');
     if (a) a.textContent = focusRoundsOn(today);
     if (b) b.textContent = focusMinsOn(today);
     if (c) c.textContent = wsum;
   }
+  window.__fxRecallBridge = {
+    save(at, text) {
+      const round = (DB.focus || []).find(r => String(r.at) === String(at));
+      if (!round) return false;
+      round.recall = String(text || '').trim().slice(0, 200);
+      round.rev = (Number(round.rev) || 0) + 1;
+      saveDB();
+      renderFocusStats();
+      /* 保存后立即通知独立窗，而不是等它下一次 15 秒对表；rev 用于区分迟到回执。 */
+      const a = api();
+      if (a && typeof a.focus_recall_saved === 'function') {
+        try { a.focus_recall_saved(String(at), round.recall, round.rev); } catch (e) { /* ignore */ }
+      }
+      return true;
+    }
+  };
   function bindFocus() {
-    const input = $('fxRecallText');
-    input.addEventListener('change', () => {
-      const round = (DB.focus || []).find(r => String(r.at) === input.dataset.round);
-      if (round) { round.recall = input.value.trim(); saveDB(); }
-    });
-    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) input.blur(); });
+    if (!window.__fxRecallVue) {
+      const input = $('fxRecallText');
+      input.addEventListener('change', () => {
+        const round = (DB.focus || []).find(r => String(r.at) === input.dataset.round);
+        if (round) { round.recall = input.value.trim(); saveDB(); }
+      });
+      input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) input.blur(); });
+    }
     const main = $('fxMain'), reset = $('fxReset');
     if (main) main.addEventListener('click', fxStartStop);
     [$('fxEndCard'), $('miniEndRow')].forEach(el => {
@@ -3265,6 +3601,19 @@
     if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
     const n = Math.floor((b - a) / 86400000 / 7) + 1;
     return (n >= 1 && n <= 30) ? n : null;
+  }
+  /* 指定日期的课：计划改到明天/后天时，不能只查「今天」的课表 */
+  function coursesOnDate(ds) {
+    const key = String(ds || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return [];
+    const d = new Date(key + 'T00:00:00');
+    if (isNaN(d.getTime())) return [];
+    const wk = weekOfOnlyDate(key);
+    const day = (d.getDay() + 6) % 7 + 1;
+    let all = [];
+    try { all = getCourses() || []; } catch (e) { all = []; }
+    return all.filter(c => c && !c.tba && c.start && Number(c.day) === day
+      && courseActive(c, wk, key)).map(c => ({ name: c.name, start: c.start, end: c.end || '' }));
   }
   /* 课程表看哪一周：DB.csView 0=跟着本周走，N=固定看第 N 周，-1=全部。
      没设「第 1 周周一」时算不出周次，只能退回全部。 */
@@ -4985,9 +5334,7 @@
     // 记事本里改完直接切走也算保存，不用每次记着点按钮
     const memTa = $('mindMem');
     if (memTa) memTa.addEventListener('change', () => {
-      DB.memFile = memNormText(memTa.value);
-      memWriteFile();
-      memSyncFromFile();
+      memApplyText(memTa.value, true);
       showBubble('记事本存好了', 1400);
     });
     if (menu) menu.addEventListener('click', e => {
@@ -5044,9 +5391,7 @@
       }
       if (e.target.closest('#mindSave')) {
         const ta = $('mindMem');
-        if (ta) DB.memFile = memNormText(ta.value);
-        memWriteFile();
-        memSyncFromFile();               // 读回来，把新加的「- 」并进记忆
+        if (ta) memApplyText(ta.value, true);
         showBubble('记事本存好了', 1600);
         return;
       }
@@ -5373,8 +5718,10 @@
     return lines.join('\n');
   }
 
-  /* 面板四件套：只改传来的字段，其余保持；空串表示「清掉这条」 */
-  function personaApply(a) {
+  /* 面板四件套：只改传来的字段，其余保持；空串表示「清掉这条」。
+     v192：本地先改（面板不用等往返），落库交给 Python 的 persona_set——
+     两个窗口都只走这一条写路径，桌宠那边不会再把独立窗的改动盖回去。 */
+  function personaApply(a, quiet) {
     const p = personaCfg();
     const changed = [];
     if (a && a.nick !== undefined && a.nick !== null) {
@@ -5396,7 +5743,32 @@
     }
     saveDB();
     fillPerso();
+    if (changed.length && !quiet) personaPersist(p, changed);
     return changed;
+  }
+
+  /* 把整份四件套交给 Python 落库（幂等：值没变时不产生改动）。
+     失败才回退界面，并且只在没有更新的一次编辑之后才回退。 */
+  function personaPersist(cfg, changed) {
+    const sent = JSON.stringify({ nick: cfg.nick, tone: cfg.tone, cling: Number(cfg.cling), extra: cfg.extra });
+    const op = { op_id: 'perso:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                 kind: 'persona_set', nick: cfg.nick, tone: cfg.tone,
+                 cling: Number(cfg.cling), extra: cfg.extra };
+    const bad = msg => {
+      if (JSON.stringify(personaCfg()) !== sent) return;   // 期间又改过，以最新一次为准
+      showBubble('性格没存上：' + msg, 3200);
+    };
+    try {
+      if (CHAT_ONLY && typeof cwApply === 'function') { cwApply(op); return; }
+      const a = api();
+      if (a && typeof a.learn_apply === 'function') {
+        Promise.resolve(a.learn_apply(op)).then(r => {
+          if (r && r.ok === false) bad((r && (r.err || r.summary)) || '写入被拒');
+        }, e => bad((e && e.message) || e));
+        return;
+      }
+      bad('这个版本没带写入接口');
+    } catch (e) { bad((e && e.message) || e); }
   }
 
   function fillPerso() {
@@ -5420,7 +5792,12 @@
     const changed = personaApply(a || {});
     return { ok: true, summary: changed.length ? changed.join('、') : '没有改动' };
   };
-  window.__personaDefaults = () => { DB.persona = Object.assign({}, PERSONA_DEF); saveDB(); fillPerso(); return window.__personaState(); };
+  window.__personaDefaults = () => {
+    DB.persona = Object.assign({}, PERSONA_DEF);
+    saveDB(); fillPerso();
+    personaPersist(personaCfg(), ['回到默认']);     // v192：默认值同样要落库，不然重启又变回来
+    return window.__personaState();
+  };
 
   /* 两个窗口（桌宠 / 放大聊天窗）都要能改性格，绑定只做一次 */
   function bindPersona() {
@@ -5436,8 +5813,7 @@
       showBubble(changed.length ? '记住啦：' + changed.join('、') : '跟现在一样，没改', 2600);
     });
     if ($('persoReset')) $('persoReset').addEventListener('click', () => {
-      DB.persona = Object.assign({}, PERSONA_DEF);
-      saveDB(); fillPerso();
+      personaApply({ nick: '', tone: 'warm', cling: 1, extra: '' });
       showBubble('回到默认的鲸鱼娘了', 2200);
     });
     fillPerso();
@@ -5516,6 +5892,7 @@
   window.__chatPush = function (role, text, extra) { pushMsg(role, text, extra); return (DB.chat || []).length; };
   window.__chatRender = function () { chatRender(); return true; };
   window.__db = function () { return DB; };    // 验收脚本要改数据，给个正式入口
+  window.__saveNow = function () { saveDB(); return true; };   // 改完数据立刻走一次存档（验收脚本用）
   window.__digestState = function (q) {
     return { n: (DB.digest || []).length, last: (DB.digest || []).slice(-1)[0] || '',
              recall: digestRecall(q || '', 2), ctx: chatContext(q || '') };
@@ -5532,6 +5909,13 @@
     const arr = getChat();
     const m = { id: (extra && extra.id) || newMsgId(), role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
     if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
+    /* v184：附件跟着消息走，重开窗口也能看到当时发的文件 */
+    if (extra && Array.isArray(extra.files) && extra.files.length) {
+      m.files = extra.files.slice(0, 6).map(f => ({
+        name: String((f && f.name) || ''), path: String((f && f.path) || ''),
+        kb: Number((f && f.kb) || 0), kind: String((f && f.kind) || 'other')
+      }));
+    }
     arr.push(m);
     if (arr.length > 60) {
       // 挤出去的旧话别直接扔：原文进 chatOld（可查/可导出），再压一行编年史留着召回
@@ -5567,6 +5951,8 @@
       if (chatStoreN < local.length) {
         chatStorePush(local).then(() => { chatStoreN = Math.max(chatStoreN, local.length); });
       }
+      // v167：v166 只在前端截了分支，旧表还留着原文。启动时按 chatCut 补一次撤下
+      if ((DB.chatCut || []).length) chatStoreHide(DB.chatCut.slice(-500));
       return true;
     }).catch(() => false);
   }
@@ -5575,7 +5961,8 @@
     const list = (msgs || []).filter(m => m && m.id && String(m.text || '').trim());
     if (!a || !list.length) return Promise.resolve(null);
     const one = () => Promise.resolve(a.chat_append(list.map(m => ({
-      id: m.id, role: m.role, text: m.text, at: m.at || '', think: m.think, secs: m.secs
+      id: m.id, role: m.role, text: m.text, at: m.at || '', think: m.think, secs: m.secs,
+      files: m.files || null
     })))).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
     chatQueue = chatQueue.then(one, one).then(r => {
       if (r && r.ok) {
@@ -5588,8 +5975,55 @@
     });
     return chatQueue;
   }
-  function chatStoreReset(at) {
+  function chatStoreEditBranch(mid, msg) {
     const a = chatNative();
+    if (!a || typeof a.chat_edit_branch !== 'function') {
+      return Promise.resolve({ ok: true, hidden: 0, hidden_ids: [], added: 0, id: msg && msg.id });
+    }
+    const step = () => Promise.resolve(a.chat_edit_branch(mid, msg))
+      .catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+    chatQueue = chatQueue.then(step, step).then(r => {
+      if (r && r.ok) {
+        chatStoreN = Math.max(0, chatStoreN - (Number(r.hidden) || 0) + (Number(r.added) || 0));
+      }
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreUnhide(ids) {
+    const a = chatNative();
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (!a || typeof a.chat_unhide !== 'function' || !list.length) return Promise.resolve({ ok: true, shown: 0 });
+    const step = () => Promise.resolve(a.chat_unhide(list)).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+    chatQueue = chatQueue.then(step, step).then(r => {
+      if (r && r.ok) chatStoreN += Number(r.shown) || 0;
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreHide(ids) {
+    const a = chatNative();
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (!a || typeof a.chat_hide !== 'function' || !list.length) return Promise.resolve({ ok: true, hidden: 0 });
+    const step = () => Promise.resolve(a.chat_hide(list)).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+    chatQueue = chatQueue.then(step, step).then(r => {
+      if (r && r.ok) chatStoreN = Math.max(0, chatStoreN - (Number(r.hidden) || 0));
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreHideAfter(mid) {
+    const a = chatNative();
+    const id = String(mid || '');
+    if (!a || typeof a.chat_hide_after !== 'function' || !id) return Promise.resolve({ ok: true, hidden: 0 });
+    const step = () => Promise.resolve(a.chat_hide_after(id)).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+    chatQueue = chatQueue.then(step, step).then(r => {
+      if (r && r.ok) chatStoreN = Math.max(0, chatStoreN - (Number(r.hidden) || 0));
+      return r;
+    });
+    return chatQueue;
+  }
+  function chatStoreReset(at) {    const a = chatNative();
     if (!a || typeof a.chat_reset !== 'function') return Promise.resolve(null);
     const step = () => Promise.resolve(a.chat_reset(at || '')).catch(() => null);
     chatQueue = chatQueue.then(step, step).then(r => {
@@ -5661,11 +6095,16 @@
     return (last && Date.parse(String(last.at || ''))) || 0;
   }
   // 「推荐说点什么」不再常驻：没聊过、或隔了 3 小时以上才摆出来
+  let chipsOn = true;
   function chipsRefresh() {
-    const el = $('chatChips');
-    if (!el) return;
     const idleH = (Date.now() - lastTalkAt()) / 3600000;
-    el.hidden = !(getChat().length === 0 || idleH >= CHIP_IDLE_H);
+    chipsOn = (getChat().length === 0 || idleH >= CHIP_IDLE_H);
+    const v = chatVue();
+    if (v && v.setChips) v.setChips(chipsOn);
+    else {
+      const el = $('chatChips');
+      if (el) el.hidden = !chipsOn;
+    }
   }
 
   // 发给模型的那一段：有摘要时只带摘要之后的新话，回退到最近 12 条
@@ -5674,6 +6113,15 @@
     const all = getChat().filter(m => m.role === 'user' || m.role === 'pet');
     const after = (s.text && s.uptoAt) ? all.filter(m => String(m.at || '') > String(s.uptoAt)) : all;
     return after.slice(-12);
+  }
+
+  /* v184：附件要留在消息里，模型每轮都该知道「这几个文件在哪、用什么工具读」。 */
+  function attachNote(files) {
+    if (!Array.isArray(files) || !files.length) return '';
+    const rows = files.map(f => '- ' + String((f && f.name) || '') + '（' + (Number((f && f.kb) || 0))
+      + ' KB，' + String((f && f.kind) || 'other') + '）：' + String((f && f.path) || '')).join('\n');
+    return '\n\n[本轮附件]\n' + rows
+      + '\n（要看内容就用 file_read；PDF 用 pdf_text，Word 用 docx_text，Excel 用 xlsx_text。）';
   }
 
   function stRefresh() {
@@ -5744,9 +6192,10 @@
     return { sum: !!s.text, sumLen: (s.text || '').length, msgs: used.length, count: s.count || 0 };
   };
   window.__chipsState = function () {
-    const el = $('chatChips');
-    return { hidden: !!(el && el.hidden), idleH: (Date.now() - lastTalkAt()) / 3600000 };
+    return { hidden: !chipsOn, idleH: (Date.now() - lastTalkAt()) / 3600000 };
   };
+  /* v184：探针要核对「附件怎么进模型上下文」，单独把这段说明暴露出来 */
+  window.__attachNote = attachNote;
 
   function stripEmoteTag(t) {
     return String(t || '').replace(/^\s*[【\[（(]([^】\]）)]{1,8})[】\]）)]\s*/, '').trim();
@@ -5769,74 +6218,96 @@
     const b = $('chatNewMsg');
     if (b) b.hidden = !on;
   }
+  function chatPaintView(log, payload) {
+    const v = window.__chatView;
+    if (!v || !v.available) {
+      if (log) log.innerHTML = '<div class="chat-empty"><b>聊天界面没载入</b>'
+        + '<p>重启一次鲸鱼娘；前端资源从包内 webui 目录加载。</p></div>';
+      return Promise.resolve();
+    }
+    return v.setState(payload);
+  }
+  function chatVue() {
+    return window.__chatView && window.__chatView.available ? window.__chatView : null;
+  }
+  function chatUiBusy(on, canStop) {
+    const v = chatVue();
+    if (v) { v.setBusy(!!on, !!canStop); if (!on) v.setProgress(''); }
+    else {
+      const btn = $('chatSend'), stop = $('chatStop');
+      if (btn) btn.disabled = !!on;
+      if (stop) stop.hidden = !canStop;
+    }
+  }
+  /* v192：窗口刚开时聊天列表还停在顶部，历史一长就停在最老那条。
+     第一次画完先贴到底部，之后才按「原本是否在底部」决定跟不跟。 */
+  let chatPainted = false;
   function chatRender() {
     const log = $('chatLog');
     chipsRefresh();
     stRefresh();
     if (!log) return;
     const arr = getChat();
-    const nearBottom = chatAtBottom(log);
+    const nearBottom = chatAtBottom(log) || !chatPainted;
     const keepTop = log.scrollTop;
-    const chips = $('chatChips');
     if (!arr.length) {
-      if (chips) chips.classList.add('empty');
-      log.innerHTML = '<div class="chat-empty">'
-        + '<span class="ce-av" aria-hidden="true"><img src="assets/icon-whale.png" alt=""></span>'
-        + '<b>今天想从哪儿开始？</b>'
-        + '<p>问课表、记一件事，或者只是说说话。说过的事她会记住。</p></div>';
-      chatNewMsgShow(false);
+      chatPaintView(log, { empty: true, items: [] }).then(() => chatNewMsgShow(false));
       return;
     }
-    if (chips) chips.classList.remove('empty');
-    const thinkHTML = m => {
-      if (!m || !m.think) return '';
-      const secs = Number(m.secs) || 0;
-      return '<div class="think"><b>想过' + (secs ? ' ' + secs + ' 秒' : '') + ' ▸</b>'
-        + '<div class="thx">' + esc(String(m.think).slice(0, 2000)) + '</div></div>';
-    };
     let prevRole = '';
-    const msgActs = role => '<span class="m-act">'
-      + '<button type="button" data-mact="copy" title="复制这条">复制</button>'
-      + (role === 'pet'
-        ? '<button type="button" data-mact="ask" title="把这条带上，接着问">追问</button>'
-        : '<button type="button" data-mact="edit" title="改这条，后面的对话会重来">编辑</button>')
-      + '</span>';
-    log.innerHTML = arr.map(m => {
+    const items = arr.map((m, idx) => {
       const cont = prevRole === m.role ? ' cont' : '';
       prevRole = m.role;
       const mid = esc(String(m.id || ''));
-      if (m.role === 'user') return '<div class="msg me' + cont + '" data-mid="' + mid + '">' + msgActs('me') + esc(m.text) + '</div>';
-      if (m.role === 'err') return '<div class="msg err' + cont + '">' + esc(m.text) + '</div>';
-      if (m.role === 'act') return '<div class="msg act' + cont + '">' + esc(m.text) + '</div>';
-      if (m.role === 'in') return '<div class="msg in' + cont + '">' + esc(m.text) + '</div>';
-      if (m.role === 'approve') {
+      const key = String(m.id || ('m' + idx));
+      const item = { key: key, cont: !!cont };
+      if (m.role === 'user') {
+        Object.assign(item, { kind: 'user', role: 'me', id: String(m.id || ''), text: String(m.text || ''),
+          files: Array.isArray(m.files) && m.files.length ? m.files : null });
+      } else if (m.role === 'err') {
+        Object.assign(item, { kind: 'err', text: String(m.text || '') });
+      } else if (m.role === 'act') {
+        Object.assign(item, { kind: 'act', text: String(m.text || '') });
+      } else if (m.role === 'in') {
+        Object.assign(item, { kind: 'in', text: String(m.text || '') });
+      } else if (m.role === 'approve') {
         let a = {};
         try { a = JSON.parse(m.text); } catch (e) { a = {}; }
-        const tag = String(a.token || '').indexOf('lk') === 0
-          ? '<i class="ap-id">#' + esc(String(a.token).slice(-4)) + '</i>' : '';
-        const head = '<div class="ap-t">' + tag
-          + (a.done ? esc((a.done === 'yes' ? '已允许：' : '已取消：') + (a.summary || ''))
-            : '想动手：' + esc(a.desc || '')) + '</div>';
-        const body = a.done ? ''
-          : '<div class="ap-b"><button class="ap-yes" data-ap="' + esc(a.token || '') + '">允许</button>'
-            + '<button class="ap-no" data-ap="' + esc(a.token || '') + '">不了</button></div>';
-        return '<div class="msg approve' + (a.done === 'yes' ? ' ok' : a.done === 'no' ? ' no' : '') + cont + '">'
-          + head + body + '</div>';
-      }
-      if (m.role === 'plan') {
+        const doneHead = a.done === 'yes' ? '已允许：' : a.done === 'no' ? '已取消：' : a.done === 'err' ? '没成：' : '';
+        Object.assign(item, {
+          kind: 'approve',
+          approve: {
+            token: String(a.token || ''),
+            tag: String(a.token || '').indexOf('lk') === 0 ? String(a.token).slice(-4) : '',
+            text: a.done ? String(doneHead + (a.summary || ''))
+              : '想动手：' + String(a.desc || ''),
+            done: String(a.done || '')
+          }
+        });
+      } else if (m.role === 'plan') {
         let c = null;
         try { c = JSON.parse(m.text); } catch (e) { c = (DB.planCards || {})[m.text]; }
-        return c ? planCardHTML(c) : '';
+        Object.assign(item, { kind: c ? 'plan' : 'none', plan: c || null });
+      } else {
+        Object.assign(item, {
+          kind: 'pet', role: 'pet', id: String(m.id || ''), text: stripEmoteTag(m.text),
+          think: m.think ? { text: String(m.think).slice(0, 2000), secs: Number(m.secs) || 0 } : null
+        });
       }
-      return '<div class="msg pet' + cont + '" data-mid="' + mid + '">' + msgActs('pet') + thinkHTML(m) + esc(stripEmoteTag(m.text)) + '</div>';
-    }).join('');
-    if (nearBottom) {
-      log.scrollTop = log.scrollHeight;
-      chatNewMsgShow(false);
-    } else {
-      log.scrollTop = keepTop;
-      chatNewMsgShow(true);
-    }
+      return item;
+    });
+    chatPaintView(log, { empty: false, items: items }).then(() => {
+      /* 页面藏起来时（主窗还没切到聊天页）量不到高度，别当成「画过了」，
+         等真的露出来再贴一次底 */
+      if (log.clientHeight > 0) chatPainted = true;
+      if (nearBottom) {
+        log.scrollTop = log.scrollHeight;
+        chatNewMsgShow(false);
+      } else {
+        log.scrollTop = keepTop;
+        chatNewMsgShow(true);
+      }
+    });
   }
 
   /* 把本地状态一并塞进系统提示，模型才能说出「你还有 3 条待办」这种话 */
@@ -5923,7 +6394,10 @@
       lastUsedAt: typeof x.lastUsedAt === 'string' ? x.lastUsedAt : null,
       uses: Math.max(0, Number(x.uses) || 0),
       source: typeof x.source === 'string' && x.source ? x.source : 'chat',
-      expiresAt: typeof x.expiresAt === 'string' ? x.expiresAt : null
+      expiresAt: typeof x.expiresAt === 'string' ? x.expiresAt : null,
+      // v176：删除用墓碑留在同一份 items 里，旧文件/旧窗口不能再把它带回来。
+      deleted: !!x.deleted,
+      deletedAt: typeof x.deletedAt === 'string' ? x.deletedAt : null
     };
   }
 
@@ -6839,12 +7313,13 @@
     week_digest: '翻了翻本周', week_markdown: '写了周复盘', week_save: '导出了周复盘',
     mistake_add: '记进错题本', mistake_list: '翻了错题本', mistake_review: '过了一遍错题', mistake_delete: '划掉一道错题',
     mistake_quiz: '出了几道错题小测',
+    mistake_check: '对照错题答案', mistake_week: '排了本周该过的错题',
     course_add: '排进课表', course_update: '改课表', course_delete: '删课表',
     checkin_list: '看打卡', checkin_mark: '打卡', checkin_add: '加打卡任务', focus_start: '开专注',
     pet_state: '看了看自己的状态',
     schedule_add: '定了个定时任务', schedule_list: '看定时任务', schedule_delete: '撤掉定时任务',
     schedule_update: '改了定时任务',
-    memory_add: '记进记事本', memory_list: '翻了翻记事本',
+    memory_add: '记进记事本', memory_list: '翻了翻记事本', memory_delete: '划掉一条记事本',
     goal_add: '记下一个目标', goal_list: '看目标', goal_update: '更新目标',
     web_search: '上网查', file_read: '读文件', dir_list: '看目录',
     file_write: '写文件', note_append: '记进笔记',
@@ -6880,12 +7355,8 @@
 
   const TOOL_IMPL = {
     persona_set(a) {
-      // 她自己调：用户说「以后叫我老板 / 别撒娇了」，模型就调这个，改完只报一句结果
-      const changed = personaApply(a || {});
-      const p = personaCfg();
-      return { ok: true,
-               summary: changed.length ? '改了：' + changed.join('、') : '性格没变，和你现在一样',
-               data: { nick: personaName(), tone: p.tone, cling: Number(p.cling), extra: p.extra } };
+      /* v192：写入已经搬到 Python（persona_set + 独立的 persona 域），网页不再算第二份 */
+      return { ok: false, code: 'E_PY_OWNED', summary: '性格的写入交给 Python 了' };
     },
     todo_add(a) {
       const text = String(a.text || '').trim();
@@ -7015,12 +7486,58 @@
       if (subj) pool = pool.filter(m => String(m.subject || '').indexOf(subj) >= 0);
       if (!pool.length) return { ok: false, summary: subj ? ('「' + subj + '」还没有错题') : '错题本还是空的' };
       pool.sort((x, y) => String(x.next || '9').localeCompare(String(y.next || '9')));
+      // v175：只把题干交给模型，答案和 why 留到 mistake_check，答完再对照。
       const pick = pool.slice(0, n).map(m => ({ id: m.id, subject: m.subject || '',
-        text: m.text || '', why: m.why || '', stage: m.stage || 0, next: m.next || '' }));
+        text: m.text || '', stage: m.stage || 0, next: m.next || '' }));
       return { ok: true,
                summary: '从「' + (subj || '全部') + '」抽了 ' + pick.length + ' 道：' + pick.map(m => String(m.text).slice(0, 10)).join('、')
-                 + '；一道一道问，答完用 mistake_review 记',
+                 + '；先一道一道问题干，用户答完再用 mistake_check 对照 why，最后用 mistake_review 记',
                data: { items: pick } };
+    },
+    mistake_check(a) {
+      const id = String((a && a.id) || '');
+      const m = (DB.mistakes || []).filter(x => x.id === id)[0];
+      if (!m) return { ok: false, summary: '没找到这道题' };
+      const why = String(m.why || '').trim();
+      if (!why) return { ok: false, summary: '这道题当时没记错因，先按题干回顾一遍', data: { id: id, why: '' } };
+      return { ok: true, summary: '对照一下：' + why.slice(0, 120),
+               data: { id: id, why: why.slice(0, 120), subject: m.subject || '', text: m.text || '' } };
+    },
+    mistake_week(a) {
+      const subjFilter = String((a && a.subject) || '').trim();
+      const mon = weekStart();
+      const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+      const start = ymd(mon), end = ymd(sun), tk = todayKey();
+      const active = (DB.mistakes || []).filter(m => m && !m.archived);
+      const groups = {};
+      active.forEach(m => {
+        const subj = String(m.subject || '未分类');
+        if (subjFilter && subj.indexOf(subjFilter) < 0) return;
+        const next = String(m.next || '').slice(0, 10);
+        if (!next || next > end) return;          // 过期未过和本周到期都算「该过」
+        (groups[subj] = groups[subj] || []).push({ m: m, next: next, overdue: next < tk });
+      });
+      const names = Object.keys(groups).sort((x, y) => groups[y].length - groups[x].length || x.localeCompare(y));
+      const lines = ['# 错题本周该过', '', start.slice(5) + ' ~ ' + end.slice(5), ''];
+      if (!names.length) {
+        lines.push('这周没有到期的错题，先把记过的错题顺一遍。');
+      } else {
+        names.forEach(subj => {
+          const rows = groups[subj].slice().sort((x, y) => x.next.localeCompare(y.next));
+          lines.push('## ' + subj + ' · ' + rows.length + ' 道', '');
+          rows.forEach((r, i) => {
+            const tag = r.overdue ? ' · 已到期' : '';
+            lines.push((i + 1) + '. ' + String(r.m.text || '').slice(0, 80) + '（' + r.next.slice(5) + tag + '）');
+            if (r.m.why) lines.push('   错因：' + String(r.m.why).slice(0, 100));
+          });
+          lines.push('');
+        });
+      }
+      const count = names.reduce((n, s) => n + groups[s].length, 0);
+      const summary = count ? ('本周该过 ' + count + ' 道：' + names.map(s => s + ' ' + groups[s].length).join('、'))
+        : '这周没有到期的错题';
+      return { ok: true, summary: summary, data: { start: start, end: end, count: count,
+        subjects: names.map(s => ({ subject: s, count: groups[s].length })), markdown: lines.join('\n') } };
     },
 
     mistake_delete(a) {
@@ -7043,9 +7560,16 @@
       return { ok: true, summary: head + tail, data: d };
     },
     plan_apply(a) {
-      const blocks = (a && Array.isArray(a.blocks)) ? a.blocks : [];
+      let blocks = (a && Array.isArray(a.blocks)) ? a.blocks : [];
       if (!blocks.length) return { ok: false, summary: '没有要写的块，先把草案拿出来' };
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.date || '')) ? a.date : todayKey();
+      const rawDate = String((a && a.date) || '');
+      if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        return { ok: false, summary: '日期不是 YYYY-MM-DD，重新生成一次。' };
+      }
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayKey();
+      blocks = blocks.map(b => Object.assign({}, b, { end: (b && b.end) || planEndBy(b && b.start, 45) }));
+      const bad = planValidate({ date: date }, blocks, null);
+      if (bad) return { ok: false, summary: bad };
       const applied = [], skipped = [];
       blocks.forEach(b => {
         const s = String((b && b.start) || '').trim();
@@ -7352,12 +7876,32 @@
       const text = String(a.text || '').trim();
       if (!text) return { ok: false, summary: '要记什么？内容空着' };
       if (!memAppend(text)) return { ok: false, summary: '没写进去' };
-      return { ok: true, summary: '记进记事本了：' + text.slice(0, 30) };
+      const hit = memFindItem(text, '');
+      return { ok: true, summary: '记进记事本了：' + text.slice(0, 30),
+               data: { id: hit.item ? hit.item.id : '', path: 'memory.md' } };
     },
     memory_list() {
-      const lines = memLines(DB.memFile);
-      return { ok: true, summary: '记事本里 ' + lines.length + ' 条',
-               data: { items: lines.slice(-30), path: 'memory.md' } };
+      const items = memActiveItems().slice(-30);
+      return { ok: true, summary: '记事本里 ' + items.length + ' 条',
+               data: { items: items.map(x => ({ id: x.id, text: x.text, source: x.source || '',
+                 weight: x.weight || 3, expiresAt: x.expiresAt || null })), path: 'memory.md' } };
+    },
+    memory_delete(a) {
+      const hit = memFindItem((a && (a.keyword || a.text)) || '', (a && a.id) || '');
+      if (!hit.item) {
+        if (hit.many > 1) return { ok: false, summary: '记忆里有 ' + hit.many + ' 条都能对上，换一个更准的关键词',
+          data: { candidates: hit.cands } };
+        return { ok: false, summary: '记事本里没找到这一条' };
+      }
+      const text = hit.item.text;
+      memDeleteItem(hit.item);
+      return { ok: true, summary: '从记事本删掉了：' + text.slice(0, 30), data: { id: hit.item.id } };
+    },
+    memory_update(a) {
+      const r = memUpdateItem((a && a.from) || '', (a && a.to) || '');
+      return r.ok
+        ? { ok: true, summary: r.summary, data: { id: r.id, text: r.text } }
+        : { ok: false, summary: r.err || '没改成' };
     },
     goal_add(a) {
       const title = String(a.title || '').trim();
@@ -7448,6 +7992,16 @@
     let p = payload;
     if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { return { ok: false, summary: '参数解析失败' }; } }
     const name = String((p && p.name) || '');
+    // v188/v189：这些工具的写入计算已搬进 Python，统一经 learn_apply 落库；
+    // 任何绕过 Python 直调网页的旧路径都在这里被挡下，绝不双写。
+    const PY_OWNED = ['memory_add', 'memory_delete', 'memory_update', 'plan_apply',
+      'todo_delete', 'due_add', 'due_update', 'due_delete',
+      'course_add', 'course_update', 'course_delete', 'inbox_ack',
+      'mistake_add', 'mistake_delete', 'mistake_review',
+      'checkin_add', 'checkin_mark',
+      'schedule_add', 'schedule_update', 'schedule_delete',
+      'goal_add', 'goal_update', 'persona_set'];
+    if (PY_OWNED.indexOf(name) >= 0) return { ok: false, name: name, code: 'E_PY_OWNED', summary: '这个工具已交给 Python 处理' };
     const fn = TOOL_IMPL[name];
     if (!fn) return { ok: false, summary: '没有这个工具：' + name };
     try {
@@ -7492,8 +8046,11 @@
       return;
     }
     if (ev.type === 'approve') {
-      pushMsg('approve', JSON.stringify({ token: ev.token || '', desc: ev.desc || '',
-                                          name: ev.name || '' }));
+      const meta = { token: ev.token || '', desc: ev.desc || '', name: ev.name || '' };
+      if (ev.action_id) meta.action_id = ev.action_id;
+      if (ev.run_id) meta.run_id = ev.run_id;
+      if (ev.step !== undefined && ev.step !== null) meta.step = Number(ev.step) || 0;
+      pushMsg('approve', JSON.stringify(meta));
       chatRender();
       // 收起态看不到面板，只能先提醒一句；点头的操作在「更多 → 任务与审批」里
       if (document.body.classList.contains('collapsed')) {
@@ -7504,18 +8061,35 @@
   };
 
   /* ---- 审批：聊天卡和任务面板共用一条路 ---- */
+  function approveMeta(token) {
+    const list = getChat();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].role !== 'approve') continue;
+      let meta = {};
+      try { meta = JSON.parse(list[i].text); } catch (err) { meta = {}; }
+      if (meta.token === token) return meta;
+    }
+    return null;
+  }
   function doApprove(token, yes) {
     const a = api();
     const lc = LOCAL_CARDS[token];
-    const call = lc
-      ? (yes
+    const meta0 = approveMeta(token) || {};
+    const aid = String(meta0.action_id || '').trim();
+    let call;
+    if (aid && a && a.action_apply) {
+      call = a.action_apply(aid, !!yes);
+    } else if (lc) {
+      call = yes
         ? (a && a.learn_apply
           ? a.learn_apply(Object.assign({ op_id: 'local:' + token }, lc))
           : (window.__learnApi ? window.__learnApi.apply(Object.assign({ op_id: 'local:' + token }, lc)) : null))
-        : { ok: true, summary: '先不做' })
-      : (yes
+        : { ok: true, summary: '先不做' };
+    } else {
+      call = yes
         ? (a && a.approve ? a.approve(token) : null)
-        : (a && a.reject ? a.reject(token) : null));
+        : (a && a.reject ? a.reject(token) : null);
+    }
     return Promise.resolve(call).then(r => {
       const list = getChat();
       for (let i = list.length - 1; i >= 0; i--) {
@@ -7523,12 +8097,13 @@
         let meta = {};
         try { meta = JSON.parse(list[i].text); } catch (err) { meta = {}; }
         if (meta.token !== token || meta.done) continue;
-        meta.done = yes ? 'yes' : 'no';
-        meta.summary = (r && (r.summary || r.err)) || '';
+        meta.done = yes ? ((!r || r.ok !== false) ? 'yes' : 'err') : 'no';
+        meta.summary = (r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || '';
         list[i].text = JSON.stringify(meta);
         break;
       }
-      pushMsg('act', '· ' + (yes ? '允许了：' : '取消了：') + ((r && (r.summary || r.err)) || ''));
+      pushMsg('act', '· ' + (yes ? (r && r.ok === false ? '没成：' : '允许了：') : '取消了：') +
+        ((r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || ''));
       if (lc) {
         delete LOCAL_CARDS[token];
         if (yes && typeof cwSnapRefresh === 'function' && document.body.classList.contains('chatonly')) cwSnapRefresh();
@@ -7734,12 +8309,12 @@
         picked = cur ? [cur].concat(list.filter(t => t.id !== fxBind.id)) : list;
       }
       const cap = narrow ? 1 : 3;
-      todosEl.innerHTML = picked.length ? picked.slice(0, cap).map(t => {
+      // v194：行 DOM 交给 TodayList.vue；这里只负责折叠态置顶/截断和视图模型。
+      const rows = picked.slice(0, cap).map(t => {
         const w = todoWhen(t);
-        return '<div class="tp-todo" data-ttodo="' + t.id + '" title="开始专注">'
-          + '<b>' + esc(t.text) + '</b>' + (w ? '<em' + (w.indexOf('逾期') === 0 ? ' class="od"' : '') + '>' + w + '</em>' : '')
-          + '<span class="tp-go">开始 ›</span></div>';
-      }).join('') : '<div class="tp-none">今天没有待办，点「✎」加一条</div>';
+        return { id: t.id, text: t.text, when: w, od: !!w && w.indexOf('逾期') === 0 };
+      });
+      if (window.__tpLists && window.__tpLists.todos) window.__tpLists.todos(rows);
       const all = $('tpAll');
       if (all) {
         all.hidden = !list.length;
@@ -7749,14 +8324,14 @@
     const ckN = $('tpCkN'), cksEl = $('tpCks');
     if (ckN) ckN.textContent = cks.length ? ' ' + (cks.length - ckOpen) + '/' + cks.length : '';
     if (cksEl) {
-      cksEl.innerHTML = cks.length ? cks.map(x => {
-        const t = x.t;
-        return '<div class="tp-todo' + (x.done ? ' done' : '') + '" data-tck="' + t.id + '"'
-          + ' title="' + (x.done ? '再来一轮专注' : '打卡并开始专注') + '">'
-          + '<b>' + esc(t.name) + '</b>'
-          + '<span class="tk">' + (x.done ? '✓ 已打卡' : '连续 ' + taskStreak(t) + ' 天') + '</span>'
-          + '<span class="tp-go">' + (x.done ? '再来一轮 ›' : '打卡 ›') + '</span></div>';
-      }).join('') : '<div class="tp-none">还没有打卡任务，下面加一个</div>';
+      // v194：打卡行同样交给 TodayList.vue。
+      const rows = cks.map(x => ({
+        id: x.t.id,
+        name: x.t.name,
+        done: !!x.done,
+        streak: taskStreak(x.t)
+      }));
+      if (window.__tpLists && window.__tpLists.cks) window.__tpLists.cks(rows);
     }
     renderWeek();
   }
@@ -7839,25 +8414,28 @@
     if (!body) return;
     const days = nextSevenDays();
     let totalCourses = 0, totalTasks = 0;
-    const html = days.map((x, i) => {
+    // v194：七天分组交给 WeekPop.vue；这里只做日期/课程/逾期计算并组视图模型。
+    const vm = days.map((x, i) => {
       const cs = weekCoursesOn(x.ds), dues = weekDuesOn(x.ds), todos = weekTodosOn(x.ds, x.off);
       totalCourses += cs.length; totalTasks += dues.length + todos.length;
       const label = i === 0 ? '今天' : (i === 1 ? '明天' : (i === 6 ? '周日' : WD_NAMES[((new Date(x.ds + 'T00:00:00').getDay() + 6) % 7)]));
-      const head = '<div class="wkp-dh"><b>' + label + '</b><em>' + x.ds.slice(5).replace('-', '/') + '</em></div>';
       const lines = [];
-      cs.forEach(c => lines.push('<div class="wkp-line"><i>课</i><span>' + (c.start || '待定') + ' ' + esc(c.name)
-        + (c.place ? ' · ' + esc(c.place) : '') + '</span></div>'));
-      dues.forEach(d => lines.push('<div class="wkp-line"><i>截止</i><span class="over">' + esc(d.name) + '</span></div>'));
+      cs.forEach(c => lines.push({
+        tag: '课', mv: null, over: false,
+        text: (c.start || '待定') + ' ' + c.name + (c.place ? ' · ' + c.place : '')
+      }));
+      dues.forEach(d => lines.push({ tag: '截止', mv: null, over: true, text: d.name }));
       todos.forEach(t => {
         const over = !!(t.date && t.date < todayKey()) || !!(t.at && t.at.slice(0, 10) < todayKey());
         const w = todoWhen(t);
-        lines.push('<div class="wkp-line"><i>待办</i><span' + (over ? ' class="over"' : '') + '>' + esc(t.text)
-          + (w ? ' · ' + w : '') + '</span><button class="wkp-mv" data-mv="' + t.id + '" title="挪到明天">→明天</button></div>');
+        lines.push({
+          tag: '待办', mv: t.id, over,
+          text: t.text + (w ? ' · ' + w : '')
+        });
       });
-      if (!lines.length) lines.push('<div class="wkp-none">空着</div>');
-      return '<div class="wkp-day">' + head + lines.join('') + '</div>';
-    }).join('');
-    body.innerHTML = html;
+      return { ds: x.ds, label, md: x.ds.slice(5).replace('-', '/'), lines };
+    });
+    if (window.__wkpPop && window.__wkpPop.setState) window.__wkpPop.setState({ days: vm });
     if (sum) sum.textContent = totalCourses + ' 节课 · ' + totalTasks + ' 件事';
     if (nEl) {
       const n = totalTasks;
@@ -7936,7 +8514,7 @@
     setTimeout(refreshHitRects, 40);
     return !pop.hidden;
   }
-  function startFocusTodo(id) {
+  function startFocusTodo(id, mins) {
     const t = (DB.todos || []).filter(x => x.id === id)[0];
     if (!t) return false;
     if (fx.running) {
@@ -7945,12 +8523,13 @@
       showBubble('这一轮还在走，先看本轮计时', 2400);
       return false;
     }
+    const use = Math.max(1, Math.min(120, Number(mins) || fxCfg.work));
     fxBind = { id: t.id, text: t.text };
     todayOpen(false);
     miniMode(false);
-    fxSetMode('work', fxCfg.work);
+    fxSetMode('work', use);
     fxStartStop();
-    showBubble('开始专注：' + t.text + '（' + fxCfg.work + ' 分钟）', 3200);
+    showBubble('开始专注：' + t.text + '（' + use + ' 分钟）', 3200);
     renderToday();
     return true;
   }
@@ -8111,7 +8690,8 @@
         .map(r => ({ d: r.d, min: Number(r.min) || 0, at: r.at || 0, todo: r.todo || '',
                      todoId: r.todoId || '', recall: r.recall || '' })),
       focusRounds: (DB.focus || []).filter(r => r && r.d === tk).slice().reverse()
-        .map(r => ({ todo: r.todo || '', min: Number(r.min) || 0, recall: r.recall || '', at: r.at || 0 })),
+        .map(r => ({ todo: r.todo || '', min: Number(r.min) || 0, recall: r.recall || '',
+                     at: r.at || 0, rev: Number(r.rev) || 0 })),
       /* v159：刚走完还没选「完成/再来/稍后」的那一轮，独立窗也要能接手 */
       ended: fxEnd ? {
         id: (fxEnd.bind && fxEnd.bind.id) || '',
@@ -8119,6 +8699,7 @@
         kind: (fxEnd.bind && fxEnd.bind.kind) || '',
         mins: fxEnd.mins || 0,
         recAt: (fxEnd.rec && fxEnd.rec.at) || 0,
+        recRev: Number(fxEnd.rec && fxEnd.rec.rev) || 0,
         recall: (fxEnd.rec && fxEnd.rec.recall) || '',
       } : null,
       cks: todayCks().map(x => ({ id: x.t.id, name: x.t.name, done: x.done })),
@@ -8135,7 +8716,11 @@
     if (keys.length <= 200) return;
     keys.slice(0, keys.length - 200).forEach(k => { delete DB.learnOps[k]; });
   }
-  function learnApply(op) {
+  function learnApplyLocal(op) {
+    /* v183：待办/提醒已经由 Python 领域服务接管（SQLite 事务 + 回执 + 域版本），
+       这里只剩还得靠网页状态的几样：专注计时器（focus_start/focus_decide）、
+       计划卡写入（plan_apply）和记事本（memory_*）。
+       不要从这里直接调 `__learnApi.apply`，那会绕回 Python 形成环。 */
     op = op || {};
     const oid = String(op.op_id || '').trim();
     if (!oid) return { ok: false, err: '缺少操作 ID' };
@@ -8150,48 +8735,31 @@
     const pick = () => {
       const hit = find(op.id);
       if (hit) return hit;
-      const q = String(op.text || '').trim();
-      if (!q) return null;
+      const q = String(op.keyword || op.text || op.task || '').trim();
+      if (!q || op.id) return null;
       const open = (DB.todos || []).filter(t => !t.done);
       const exact = open.filter(t => t.text === q);
-      if (exact.length) return exact[0];
+      if (exact.length === 1) return exact[0];
+      if (exact.length > 1) { fuzzy = exact.length; return null; }
       const part = open.filter(t => t.text.indexOf(q) >= 0);
       fuzzy = part.length;
       return part.length === 1 ? part[0] : null;
     };
-    const miss = () => ({
-      ok: false,
-      code: 'E_NOTFOUND',
-      err: fuzzy > 1
-        ? '有 ' + fuzzy + ' 条都像「' + String(op.text || '').slice(0, 20) + '」，先说是哪一条'
-        : (op.text && !op.id ? '找不到叫「' + String(op.text).slice(0, 20) + '」的待办' : '这条待办已经不在了'),
-    });
-    if (kind === 'todo_add') {
-      const text = String(op.text || '').trim().slice(0, 40);
-      if (!text) return { ok: false, err: '待办内容空着' };
-      snapshot();
-      const t = { id: uid(), text: text, done: false };
-      if (op.date) t.date = String(op.date).slice(0, 10);
-      if (op.at) t.at = String(op.at).slice(0, 16);
-      DB.todos = DB.todos || [];
-      DB.todos.push(t);
-      res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
-              summary: '已添加「' + t.text + '」' + (t.date ? '（' + t.date + '）' : '') };
-    } else if (kind === 'todo_done') {
-      const t = pick();
-      if (!t) return miss();
-      if (t.done) return { ok: true, already: true, id: t.id, summary: '「' + t.text + '」早就完成了' };
-      markTodoDone(t.id);
-      res = { ok: true, id: t.id, summary: '已完成「' + t.text + '」' };
-    } else if (kind === 'todo_update') {
-      const t = pick();
-      if (!t) return miss();
-      snapshot();
-      if (op.text !== undefined) t.text = String(op.text).trim().slice(0, 40) || t.text;
-      if (op.date !== undefined) t.date = String(op.date).slice(0, 10);
-      if (op.at !== undefined) t.at = String(op.at).slice(0, 16);
-      res = { ok: true, id: t.id, text: t.text, date: t.date || '', at: t.at || '',
-              summary: '已改期「' + t.text + '」' + (t.date ? ' → ' + t.date : '') };
+    const miss = () => {
+      const label = String(op.text || op.keyword || op.task || '').slice(0, 20);
+      return {
+        ok: false,
+        code: 'E_NOTFOUND',
+        err: fuzzy > 1
+          ? '有 ' + fuzzy + ' 条都像「' + label + '」，先说是哪一条'
+          : (label && !op.id ? '找不到叫「' + label + '」的待办' : '这条待办已经不在了'),
+      };
+    };
+    if (kind === 'todo_add' || kind === 'todo_done' || kind === 'todo_update') {
+      /* v183：待办的写入已经搬到 Python 领域服务（SQLite 事务 + 动作回执 + 域版本）。
+         网页这边不再留第二条写路径，真走到这里说明调用方绕过 pywebview，明确拒绝。 */
+      return { ok: false, code: 'E_PY_OWNED',
+               err: '待办的写入交给 Python 了，这条操作没有在网页侧执行' };
     } else if (kind === 'focus_start') {
       const t = pick();
       if (!t) return miss();
@@ -8200,8 +8768,7 @@
                  focus: learnSnapshot().focus };
       }
       const mins = Number(op.minutes) || fxCfg.work;
-      fxSetMode('work', [15, 25, 45].indexOf(mins) >= 0 ? mins : fxCfg.work);
-      startFocusTodo(t.id);
+      startFocusTodo(t.id, mins);
       res = { ok: true, id: t.id, text: t.text, minutes: Math.round(fx.total / 60), summary: '已开始「' + t.text + '」' };
     } else if (kind === 'focus_decide') {
       if (!fxEnd) return { ok: false, err: '这一轮已经处理过了', code: 'E_NO_END' };
@@ -8213,16 +8780,23 @@
               summary: act === 'done' ? ('已完成「' + (b.text || '这一轮') + '」')
                 : act === 'again' ? '再来一轮，已经在走了' : '先放着，待办还在' };
     } else if (kind === 'focus_recall') {
-      let at = Number(op.at) || 0;
-      const today = (DB.focus || []).filter(r => r && r.d === todayKey());
-      const rec = at ? (DB.focus || []).filter(r => Number(r.at) === at)[0] : today[today.length - 1];
-      if (!rec) return { ok: false, err: '这一轮记录找不到了' };
-      rec.recall = String(op.text || '').trim().slice(0, 200);
-      res = { ok: true, at: rec.at, summary: rec.recall ? '回顾记下了：' + rec.recall.slice(0, 20) : '回顾清空了' };
+      /* v186：回顾写入已搬到 Python 领域服务（SQLite 事务 + base_rev 守卫 + 域版本）。
+         网页不再留第二条写路径，真走到这里说明调用方绕过 pywebview，明确拒绝。 */
+      return { ok: false, code: 'E_PY_OWNED',
+               err: '回顾的写入交给 Python 了，这条操作没有在网页侧执行' };
     } else if (kind === 'plan_apply') {
-      const r = TOOL_IMPL.plan_apply({ blocks: op.blocks || [], date: op.date || '' });
-      if (!r || !r.ok) return r || { ok: false, err: '安排没写进去' };
-      res = r;
+      /* v187：今晚计划写入已搬到 Python 领域服务（planValidate + 事务落库 + 通知重置经域推送）。 */
+      return { ok: false, code: 'E_PY_OWNED',
+               err: '计划的写入交给 Python 了，这条操作没有在网页侧执行' };
+    } else if (kind === 'memory_add' || kind === 'memory_delete' || kind === 'memory_update') {
+      /* v188：记忆写入已搬到 Python 领域服务（事务落库 + memory.md 原子写 + 双域推送）。 */
+      return { ok: false, code: 'E_PY_OWNED',
+               err: '记忆的写入交给 Python 了，这条操作没有在网页侧执行' };
+    } else if (kind === 'persona_set') {
+      /* v192：性格写入已搬到 Python 领域服务（独立 persona 域 + 事务落库），
+         两个窗口都只走这一条写路径。 */
+      return { ok: false, code: 'E_PY_OWNED',
+               err: '性格的写入交给 Python 了，这条操作没有在网页侧执行' };
     } else {
       return { ok: false, err: '这个操作还不支持：' + kind };
     }
@@ -8233,12 +8807,112 @@
       renderTodo(); renderCalendar(); renderToday();
       if (typeof renderNextUp === 'function') renderNextUp();
       if (typeof cwSnapRefresh === 'function') cwSnapRefresh();
+      if (kind === 'focus_recall') {
+        if (typeof renderFocusStats === 'function') renderFocusStats();
+        if (typeof renderFxEnd === 'function') renderFxEnd();
+      }
     }
     return res;
   }
   if (!CHAT_ONLY) {
-    window.__learnApi = { snapshot: learnSnapshot, apply: learnApply };
+    window.__learnApplyLocal = learnApplyLocal;
+    /* 旧名字留着给探针和老调用方：
+       - snapshot 只是页面本地的只读视图（Python 每次写入都会推回来，两边一致）；
+       - apply 转发给 Python，自己不再写数据。 */
+    window.__learnApi = {
+      snapshot() { return learnSnapshot(); },
+      apply(op) {
+        const a = api();
+        if (a && typeof a.learn_apply === 'function') return a.learn_apply(op);
+        return { ok: false, code: 'E_NO_BRIDGE', err: '这个版本没带写入接口，重启一次再试' };
+      }
+    };
   }
+
+  /* ================= v183：学习域交回 Python 之后的两条窄接口 =================
+     Python 负责数据（SQLite 事务 + 回执 + 域版本），网页负责界面：
+     - __liveFocus：只交代计时器这一小段实时态（正在走的一轮、刚结束待决定的一轮）；
+     - __domainSync：业务层提交成功后，把权威数据推回来，界面立刻用已提交的结果渲染。
+     两个都不做写入，写入统一走 pywebview 的 learn_apply。 */
+  window.__liveFocus = function () {
+    return {
+      focus: fx.running ? {
+        todo: (fxBind && fxBind.text) || '', id: (fxBind && fxBind.id) || '',
+        kind: (fxBind && fxBind.kind) || '', left: fx.left, totalSec: fx.total,
+        minutes: Math.round((Number(fx.total) || 0) / 60), mode: fx.mode,
+      } : null,
+      ended: fxEnd ? {
+        id: (fxEnd.bind && fxEnd.bind.id) || '',
+        todo: (fxEnd.bind && fxEnd.bind.text) || '',
+        kind: (fxEnd.bind && fxEnd.bind.kind) || '',
+        mins: fxEnd.mins || 0,
+        recAt: (fxEnd.rec && fxEnd.rec.at) || 0,
+        recRev: Number(fxEnd.rec && fxEnd.rec.rev) || 0,
+        recall: (fxEnd.rec && fxEnd.rec.recall) || '',
+      } : null,
+    };
+  };
+
+  window.__domainSync = function (p) {
+    if (!p || !p.domain) return { ok: false, err: 'bad payload' };
+    if (CHAT_ONLY) return { ok: true };           // 独立窗按自己的节奏重新取快照
+    const name = String(p.domain);
+    const items = p.items;
+    DB.domainRev = DB.domainRev || {};
+    // v185：业务层写入后把权威值推回，落到对应 DB 键并更新「已提交」标记，
+    // 下一次 saveDB 不会把这份权威值再提交一遍。
+    const SET = {
+      todos: v => { DB.todos = v; },
+      dues: v => { DB.dues = v; },
+      focus: v => { DB.focus = v; },
+      courses: v => { DB.courses = v; },
+      schedules: v => { DB.sched = v; },
+      checkin_tasks: v => { DB.ckTasks = v; },
+      checkins: v => { DB.checkins = v; },
+      mistakes: v => { DB.mistakes = v; },
+      goals: v => { DB.goals = v; },
+      inbox: v => { DB.inbox = v; },
+      done_days: v => { DB.doneDays = v; },
+      memory: v => { DB.mem = DB.mem || {}; DB.mem.items = v; },
+      memory_core: v => { DB.mem = DB.mem || {}; DB.mem.core = v; },
+      memory_file: v => { DB.memFile = v; },
+      persona: v => { DB.persona = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; }
+    };
+    let touchedRender = false;
+    if (SET[name]) {
+      SET[name](items);
+      touchedRender = true;
+      try { _committedDomain[name] = JSON.stringify(DOMAIN_PATHS[name]()); } catch (e) { /* ignore */ }
+    }
+    if (p.rev) DB.domainRev[name] = Number(p.rev) || 0;
+    // 改过时间的待办允许再响一次（通知状态是界面的，不该跟着数据一起搬走）
+    if (Array.isArray(p.touched) && p.touched.length) {
+      try {
+        p.touched.forEach(id => {
+          if (!id) return;
+          if (typeof notified !== 'undefined' && notified.delete) notified.delete(id);
+          if (typeof saidForget === 'function') saidForget('todo:' + id);
+        });
+      } catch (e) { /* ignore */ }
+    }
+    if (touchedRender) {
+      try { renderTodo(); renderCalendar(); renderToday(); } catch (e) { /* ignore */ }
+      if (typeof renderDue === 'function') renderDue();
+      if (typeof renderCheckin === 'function') renderCheckin();
+      if (typeof renderMistake === 'function') renderMistake();
+      if (typeof renderCourse === 'function') renderCourse();
+      if (typeof renderMind === 'function') renderMind();
+      if (name === 'focus') {
+        if (typeof renderFocusStats === 'function') renderFocusStats();
+        if (typeof renderFxEnd === 'function') renderFxEnd();
+      }
+      if (name === 'persona') fillPerso();
+      if (typeof renderNextUp === 'function') renderNextUp();
+      if (typeof cwSnapRefresh === 'function') cwSnapRefresh();
+      saveDB();
+    }
+    return { ok: true };
+  };
 
   window.__todayState = function () {
     const nx = nextClassToday(), due = nextDueInfo();
@@ -8925,6 +9599,29 @@
     return ['# 鲸鱼娘的记事本', '',
             '> 这个文件它自己会读也会写。想让它记住什么，直接加一行「- 内容」就行。', '',
             '## 记住的事', ''].join('\n');  }
+  function memKey(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+  function memAllItems() {
+    DB.mem = DB.mem && typeof DB.mem === 'object' ? DB.mem : { items: [] };
+    DB.mem.items = Array.isArray(DB.mem.items) ? DB.mem.items : [];
+    return DB.mem.items;
+  }
+  function memActiveItems() {
+    return memAllItems().filter(x => x && !x.deleted);
+  }
+  function memDeletedKeys() {
+    const out = {};
+    memAllItems().forEach(x => { if (x && x.deleted && x.text) out[memKey(x.text)] = 1; });
+    return out;
+  }
+  function memStripDeleted(text) {
+    const dead = memDeletedKeys();
+    return String(text || '').split('\n').filter(line => {
+      const m = /^\s*-\s+(.+?)\s*$/.exec(line);
+      return !(m && dead[memKey(m[1])]);
+    }).join('\n');
+  }
   function memNormText(text) {
     let t = String(text || '').replace(/\r\n/g, '\n').trim();
     if (!t) t = memHead();
@@ -8938,46 +9635,143 @@
       .map(l => l.replace(/^\s*-\s+/, '').trim())
       .filter(Boolean);
   }
+  let memWriteChain = Promise.resolve();
   function memWriteFile() {
     DB.memFile = memNormText(DB.memFile);
+    const text = DB.memFile;
     const a = api();
     if (a && typeof a.mem_write === 'function') {
-      try { a.mem_write(DB.memFile); } catch (e) { /* ignore */ }
+      memWriteChain = memWriteChain.catch(() => {}).then(() => a.mem_write(text)).catch(() => {});
     }
   }
+  let memSyncSeq = 0;
   function memSyncFromFile() {
+    const seq = memSyncSeq;
     const a = api();
     if (!a || typeof a.mem_read !== 'function') return;
     Promise.resolve(a.mem_read()).then(r => {
+      if (seq !== memSyncSeq) return;   // 用户已经在面板里改过，别让迟到的读文件回写盖掉
       if (!r || !r.ok) return;
-      DB.memFile = memNormText(r.text);
-      // 文件是权威的：把「- 」行并进结构化记忆，聊天召回才用得上
-      const items = (DB.mem && DB.mem.items) || [];
+      // memory.md 是导入/导出视图；文件还没建好时，先用已迁移的 memFile 或结构化条目生成。
+      let raw = memNormText(r.text);
+      if (!String(r.text || '').trim()) {
+        if (memLines(DB.memFile).length) raw = memNormText(DB.memFile);
+        else {
+          const active = memActiveItems();
+          if (active.length) raw = memNormText(memHead() + active.map(x => '- ' + x.text).join('\n') + '\n');
+        }
+      }
+      const items = memAllItems();
       const have = {};
-      items.forEach(it => { have[String(it.text || '').trim()] = 1; });
+      items.forEach(it => { if (it && !it.deleted && it.text) have[memKey(it.text)] = 1; });
+      const dead = memDeletedKeys();
       let add = 0;
-      memLines(DB.memFile).forEach(t => {
-        if (have[t]) return;
-        items.push({ id: 'mf' + (add++) + Date.now().toString(36), text: t, at: Date.now(), from: 'file' });
-        have[t] = 1;
+      memLines(raw).forEach(t => {
+        const key = memKey(t);
+        if (!key || dead[key] || have[key]) return;
+        items.push({ id: 'mf' + (add++) + Date.now().toString(36), text: t, at: Date.now(),
+                     createdAt: new Date().toISOString(), source: 'file', weight: 3, kind: 'fact',
+                     confidence: 0.6, tags: [], aliases: [], uses: 0,
+                     lastUsedAt: null, expiresAt: null, deleted: false, deletedAt: null });
+        have[key] = 1;
       });
-      if (add) { DB.mem = DB.mem || { items: [] }; DB.mem.items = items.slice(-80); saveDB(); }
-      if (!String(r.text || '').trim()) memWriteFile();     // 首启：把模板落成文件
+      const cleaned = memNormText(memStripDeleted(raw));
+      DB.memFile = cleaned;
+      if (add || cleaned !== raw) saveDB();
+      if (!String(r.text || '').trim() || cleaned !== raw) memWriteFile(); // 首启或清掉墓碑行时落盘
       renderMind();
     }).catch(() => {});
   }
-  function memAppend(text) {
-    const line = String(text || '').trim().slice(0, 200);
-    if (!line) return false;
-    if (memLines(DB.memFile).indexOf(line) >= 0) return true;
-    DB.memFile = memNormText(DB.memFile).replace(/\s+$/, '') + '\n- ' + line + '\n';
-    DB.mem = DB.mem || { items: [] };
-    DB.mem.items = (DB.mem.items || [])
-      .concat([{ id: 'm' + Date.now().toString(36), text: line, at: Date.now() }]).slice(-80);
-    saveDB(); memWriteFile(); renderMind();
+  function memFindItem(keyword, id) {
+    const kw = memKey(keyword), slim = s => memKey(s).replace(/\s+/g, ''), want = String(id || '');
+    const list = memActiveItems();
+    if (want) return { item: list.filter(x => x.id === want)[0] || null, many: 0, cands: [] };
+    if (!kw) return { item: null, many: 0, cands: [] };
+    const exact = list.filter(x => memKey(x.text) === kw);
+    if (exact.length === 1) return { item: exact[0], many: 1, cands: [] };
+    const part = list.filter(x => slim(x.text).indexOf(slim(kw)) >= 0);
+    if (part.length === 1) return { item: part[0], many: 1, cands: [] };
+    return { item: null, many: part.length, cands: part.slice(0, 4).map(x => x.text) };
+  }
+  function memAddItem(text, source) {
+    const line = memKey(String(text || '').slice(0, 200));
+    if (!line) return null;
+    const items = memAllItems();
+    // 用户明确重新加同一条，撤掉墓碑，允许它重新生效。
+    items.forEach(it => { if (it && it.deleted && memKey(it.text) === line) it.deleted = false; });
+    const old = items.filter(it => it && !it.deleted && memKey(it.text) === line)[0];
+    if (old) return old;
+    const it = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      text: line, kind: 'fact', tags: [], aliases: [], confidence: 0.6, weight: 3,
+      createdAt: new Date().toISOString(), lastUsedAt: null, uses: 0,
+      source: source || 'chat', expiresAt: null, deleted: false, deletedAt: null };
+    items.push(it);
+    return it;
+  }
+  function memDeleteItem(item) {
+    if (!item) return false;
+    memSyncSeq++;
+    item.deleted = true;
+    item.deletedAt = new Date().toISOString();
+    DB.memFile = memNormText(memStripDeleted(DB.memFile));
+    memWriteFile(); saveDB(); renderMind();
     return true;
   }
-
+  function memUpdateItem(from, to) {
+    const hit = memFindItem(from, '');
+    if (!hit.item) {
+      return { ok: false, err: hit.many > 1 ? '记忆里有好几条都能对上，换一个更准的说法' : '记事本里没找到「' + (from || '') + '」' };
+    }
+    const newText0 = memKey(String(to || ''));
+    if (!newText0) return { ok: false, err: '要改成什么？' };
+    const oldText = hit.item.text;
+    const needle = Array.from(String(from || '')).map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+    let newText = oldText.replace(new RegExp(needle, 'i'), newText0);
+    if (newText === oldText) newText = newText0;
+    hit.item.text = newText;
+    const lines = memLines(DB.memFile).map(t => memKey(t) === memKey(oldText) ? newText : t);
+    DB.memFile = memNormText(memHead() + lines.map(t => '- ' + t).join('\n') + '\n');
+    memWriteFile(); saveDB(); renderMind();
+    return { ok: true, id: hit.item.id, old: oldText, text: newText,
+             summary: '已把「' + oldText.slice(0, 16) + '」改成「' + newText.slice(0, 16) + '」' };
+  }
+  function memApplyText(text, authoritative) {
+    memSyncSeq++;
+    const raw = memNormText(text);
+    const lines = memLines(raw);
+    const lineKeys = {};
+    lines.forEach(t => { lineKeys[memKey(t)] = 1; });
+    const items = memAllItems();
+    if (authoritative) {
+      items.forEach(it => {
+        if (it && !it.deleted && !lineKeys[memKey(it.text)]) {
+          it.deleted = true;
+          it.deletedAt = new Date().toISOString();
+        }
+      });
+    }
+    lines.forEach(t => {
+      const key = memKey(t);
+      if (!key) return;
+      const dead = items.filter(it => it && it.deleted && memKey(it.text) === key)[0];
+      if (dead) dead.deleted = false;
+      if (!items.filter(it => it && !it.deleted && memKey(it.text) === key).length) memAddItem(t, 'file');
+    });
+    DB.memFile = memNormText(memStripDeleted(raw));
+    memWriteFile(); saveDB(); renderMind();
+    return true;
+  }
+  function memAppend(text) {
+    memSyncSeq++;
+    const it = memAddItem(text, 'chat');
+    if (!it) return false;
+    const line = memKey(it.text);
+    if (memLines(DB.memFile).indexOf(line) < 0) {
+      DB.memFile = memNormText(DB.memFile).replace(/\s+$/, '') + '\n- ' + line + '\n';
+    }
+    memWriteFile(); saveDB(); renderMind();
+    return true;
+  }
   function goalList() { DB.goals = Array.isArray(DB.goals) ? DB.goals : []; return DB.goals; }
   function goalSave() {
     const a = api();
@@ -9042,6 +9836,7 @@
 
   window.__mindState = function () {
     return { memPath: '', memLines: memLines(DB.memFile), memText: memNormText(DB.memFile),
+             memItems: memAllItems().map(x => ({ id: x.id, text: x.text, deleted: !!x.deleted })),
              goals: goalList().map(g => ({ id: g.id, title: g.title, status: g.status,
                                            steps: (g.steps || []).map(s => s.text + (s.done ? '✓' : '')) })) };
   };
@@ -9513,6 +10308,8 @@
   window.__mergeChatHist = mergeChatHist;
   window.__chatStore = {                     // v144：库的调试口（追加 / 翻页 / 搜索 / 清空）
     boot: chatStoreBoot, push: chatStorePush, reset: chatStoreReset,
+    hide: chatStoreHide, hideAfter: chatStoreHideAfter,
+    editBranch: chatStoreEditBranch, unhide: chatStoreUnhide,
     search: chatStoreSearch, page: chatStorePage,
     state: () => ({ on: chatStoreOn, n: chatStoreN })
   };
@@ -9551,6 +10348,8 @@
 
   function streamBegin() {
     streamText = '';
+    const v = chatVue();
+    if (v) { v.setProgress('typing', ''); return; }
     const log = $('chatLog');
     if (!log) return;
     const near = chatAtBottom(log);
@@ -9565,12 +10364,21 @@
   }
 
   function streamClear() {
+    const v = chatVue();
+    if (v) { streamText = ''; v.setProgress(''); return; }
     if (streamEl && streamEl.parentNode) streamEl.parentNode.removeChild(streamEl);
     streamEl = null;
     streamText = '';
   }
 
-  window.__chatChunk = function (t) {
+  window.__chatChunk = function (t, reqId) {
+    if (reqId && (!streamCtx || String(reqId) !== String(streamCtx.req))) return;
+    const v = chatVue();
+    if (v) {
+      streamText += String(t || '');
+      v.setProgress('streaming', stripEmoteTag(streamText));
+      return;
+    }
     if (!streamEl) return;
     const log = $('chatLog');
     const near = chatAtBottom(log);
@@ -9584,7 +10392,8 @@
     }
   };
 
-  window.__chatDone = function (full, think, secs) {
+  window.__chatDone = function (full, think, secs, reqId) {
+    if (reqId && (!streamCtx || String(reqId) !== String(streamCtx.req))) return;
     const c = streamCtx;
     streamCtx = null;
     streamClear();
@@ -9596,7 +10405,8 @@
     c.done();
   };
 
-  window.__chatErr = function (msg) {
+  window.__chatErr = function (msg, reqId) {
+    if (reqId && (!streamCtx || String(reqId) !== String(streamCtx.req))) return;
     const c = streamCtx;
     streamCtx = null;
     streamClear();
@@ -9612,13 +10422,19 @@
   function chatAbort() {
     if (!chatBusy) return false;
     const c = streamCtx;
+    const reqId = c && c.req;
+    const mode = c && c.mode;
     streamCtx = null;
     streamClear();
+    const a = api();
+    try {
+      if (mode === 'agent' && a && typeof a.agent_cancel === 'function') a.agent_cancel(reqId);
+      else if (a && typeof a.chat_cancel === 'function') a.chat_cancel(reqId);
+    } catch (e) { /* ignore */ }
     if (c && typeof c.done === 'function') c.done();
     else {
       chatBusy = false;
-      const b = $('chatSend'); if (b) b.disabled = false;
-      const s = $('chatStop'); if (s) s.hidden = true;
+      chatUiBusy(false, false);
     }
     const l = $('chatLog');
     const t = l && l.querySelector('.typing');
@@ -9652,8 +10468,30 @@
     const w = localWhen(t);
     return String(t.text || '') + (w ? '（' + w + '）' : '');
   }
-  function localCard(desc, op) {
+  function localCard(desc, op, runInfo) {
     const token = 'lp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const a = api();
+    if (a && typeof a.action_propose === 'function') {
+      const payload = { kind: String(op && op.kind || ''), args: op || {}, desc: desc, emit: 0 };
+      if (runInfo) {
+        if (runInfo.run_id) payload.run_id = runInfo.run_id;
+        if (runInfo.step !== undefined) payload.step = runInfo.step;
+        if (runInfo.guard) payload.guard = runInfo.guard;
+      }
+      return Promise.resolve(a.action_propose(payload, WIN_TAG)).then(r => {
+        if (!r || !r.ok) {
+          pushMsg('err', (r && (r.err || r.summary)) || '这个动作没排上');
+          chatRender();
+          return r;
+        }
+        LOCAL_CARDS[token] = op;
+        pushMsg('approve', JSON.stringify({ token: token, action_id: r.action_id || r.token,
+                                            run_id: r.run_id || '', step: r.step || 0,
+                                            desc: desc, local: 1 }));
+        chatRender();
+        return r;
+      }).catch(() => null);
+    }
     LOCAL_CARDS[token] = op;
     pushMsg('approve', JSON.stringify({ token: token, desc: desc, local: 1 }));
   }
@@ -9667,77 +10505,6 @@
     return ask;
   }
   function planStore() { DB.planCards = DB.planCards || {}; return DB.planCards; }
-  function planTxtEnd(b) { return b && b.end ? b.end : ''; }
-  function planCardTitle(card) {
-    const d = String(card.date || '');
-    const tk = todayKey();
-    if (!d || d === tk) return '今晚计划';
-    const p = d.split('-');
-    return (+p[1] || 0) + ' 月 ' + (+p[2] || 0) + ' 日计划';
-  }
-  function planSource(b) {
-    if (b.todo_id) return b.existing ? '改期' : '待办';
-    if (b.mistake_ids && b.mistake_ids.length) return '错题';
-    return b.source === 'overdue' ? '逾期' : '待办';
-  }
-  function planCardHTML(card) {
-    const rows = card.blocks || [];
-    const n = rows.length;
-    const editing = !!card.editing && card.status !== 'applied' && card.status !== 'cancelled';
-    let head = '<div class="pl-head"><b>' + esc(planCardTitle(card)) + '</b>'
-      + '<span>' + esc(String(card.date || '').slice(5).replace('-', '/')) + '</span></div>';
-    let body = '';
-    if (rows.length) {
-      body = '<div class="pl-rows">' + rows.map((b, i) => {
-        if (editing) {
-          return '<div class="pl-row pl-edit" data-i="' + i + '">'
-            + '<input class="pl-t" type="time" value="' + esc(b.start || '') + '" aria-label="开始时间">'
-            + '<span class="pl-dash">–</span>'
-            + '<input class="pl-t" type="time" value="' + esc(planTxtEnd(b)) + '" aria-label="结束时间">'
-            + '<input class="pl-name" value="' + esc(b.text || '') + '" maxlength="24" aria-label="事项">'
-            + '<button type="button" class="pl-del" data-pl="' + esc(card.id) + '" data-pl-act="del" data-i="' + i + '" title="删掉这项">×</button>'
-            + '</div>';
-        }
-        return '<div class="pl-row"><b>' + esc(b.start || '') + (b.end ? '–' + esc(b.end) : '') + '</b>'
-          + '<span>' + esc(b.text || '') + '</span><em>' + esc(planSource(b)) + '</em></div>';
-      }).join('') + '</div>';
-    } else {
-      body = '<div class="pl-empty">' + esc(card.emptyText || '今晚没有要补的事，留点空也好。') + '</div>';
-    }
-    const conf = (card.conflicts || []).length
-      ? '<div class="pl-conf">已避开 ' + card.conflicts.map(x => esc((x.start || '') + '–' + (x.end || '') + ' ' + (x.name || ''))).join('、') + '</div>'
-      : '';
-    let status = '';
-    if (card.status === 'applied' || card.status === 'partial') {
-      status = '<div class="pl-result ok">' + esc(card.summary || ('已写入 ' + (card.applied || n) + ' 项'))
-        + ((card.skipped || []).length ? '<em>没写进去：' + card.skipped.map(esc).join('、') + '</em>' : '') + '</div>';
-    } else if (card.status === 'cancelled') {
-      status = '<div class="pl-result no">已取消，存档没有改动。</div>';
-    } else if (card.status === 'error') {
-      status = '<div class="pl-result bad">' + esc(card.err || '这次没排成') + '</div>';
-    }
-    let acts = '';
-    if (card.status === 'applied' || card.status === 'partial') {
-      acts = '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="today">看待办</button>';
-    } else if (card.status === 'cancelled') {
-      acts = '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>';
-    } else if (editing) {
-      acts = '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="apply"' + (card.busy ? ' disabled' : '') + '>'
-        + (card.busy ? '正在写入…' : '写入 ' + n + ' 项待办') + '</button>'
-        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>'
-        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="fold">收起</button>';
-    } else if (card.status === 'error') {
-      acts = (n ? '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="edit">调整时间</button>' : '')
-        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="regen">重新生成</button>';
-    } else {
-      acts = '<button type="button" class="pl-primary" data-pl="' + esc(card.id) + '" data-pl-act="apply"' + (card.busy ? ' disabled' : '') + '>'
-        + (card.busy ? '正在写入…' : '写入 ' + n + ' 项待办') + '</button>'
-        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="edit">调整</button>'
-        + '<button type="button" class="pl-ghost" data-pl="' + esc(card.id) + '" data-pl-act="cancel">取消</button>';
-    }
-    return '<div class="msg plan' + (card.status === 'applied' || card.status === 'partial' ? ' ok' : card.status === 'cancelled' ? ' no' : '') + '" data-pl-id="' + esc(card.id) + '">'
-      + head + body + conf + status + '<div class="pl-acts">' + acts + '</div></div>';
-  }
   function planSave(id, patch) {
     const s = planStore(), c = planGet(id);
     if (!c) return null;
@@ -9800,12 +10567,30 @@
   }
   function planValidate(card, rows, snap) {
     if (!rows.length) return '至少留一项，或者点取消。';
+    const ds = String((card && card.date) || todayKey());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return '计划的日期不对，重新生成一次。';
+    const dt = new Date(ds + 'T00:00:00');
+    if (isNaN(dt.getTime()) || ymd(dt) !== ds) return '计划的日期无效，重新生成一次。';
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const today = todayKey();
+    if (ds < today) return '计划的日期已经过去了，重新生成一次。';
+    const isToday = ds === today;
+    const todoList = (snap && snap.todos)
+      || (typeof learnSnapshot === 'function' ? (learnSnapshot().todos || []) : []);
     const list = [];
     for (let i = 0; i < rows.length; i++) {
       const b = rows[i], a = planToMin(b.start), z = planToMin(b.end);
       if (a < 0 || z < 0) return '第 ' + (i + 1) + ' 项的时间没填完整。';
-      if (z <= a) return '第 ' + (i + 1) + ' 项的结束时间要晚于开始。';
+      if (z > 1440) return '第 ' + (i + 1) + ' 项跨过了午夜，拆成两天再排。';
+      if (z <= a) return '第 ' + (i + 1) + ' 项的结束时间要晚于开始；跨午夜请拆成两天。';
       if (!String(b.text || '').trim()) return '第 ' + (i + 1) + ' 项还没写做什么。';
+      if (b.todo_id && !todoList.some(t => t && t.id === b.todo_id)) {
+        return '第 ' + (i + 1) + ' 项对应的待办已经不在了，重新生成一次再写。';
+      }
+      if (isToday && a < nowMin) {
+        return '第 ' + (i + 1) + ' 项 ' + b.start + ' 已经过去了，改成 ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ' 之后的时间。';
+      }
       list.push({ a: a, z: z, b: b, i: i });
     }
     for (let i = 0; i < list.length; i++) {
@@ -9813,8 +10598,10 @@
         if (list[i].a < list[j].z && list[j].a < list[i].z) return '第 ' + (i + 1) + ' 项和第 ' + (j + 1) + ' 项时间重叠了。';
       }
     }
-    const courses = (snap && snap.coursesToday)
-      || (typeof learnSnapshot === 'function' ? (learnSnapshot().coursesToday || []) : []);
+    const courses = isToday
+      ? ((snap && snap.coursesToday)
+        || (typeof learnSnapshot === 'function' ? (learnSnapshot().coursesToday || []) : []))
+      : (typeof coursesOnDate === 'function' ? coursesOnDate(ds) : []);
     for (const x of list) {
       for (const c of courses) {
         const ca = planToMin(c.start), cz = planToMin(c.end || '');
@@ -9824,22 +10611,34 @@
     }
     return '';
   }
+  function planEndBy(start, mins) {
+    const a = planToMin(start);
+    if (a < 0) return '';
+    const z = a + (Number(mins) || 45);
+    return pad(Math.floor(z / 60)) + ':' + pad(z % 60);
+  }
   function planApply(id) {
     const card = planGet(id);
     if (!card || card.busy || card.status === 'applied' || card.status === 'partial') return Promise.resolve(false);
+    if (!(card.blocks || []).length) {
+      planSave(id, { status: 'empty', editing: false, err: '', emptyText: '没有可写入的时段，先重新生成或调整。' });
+      return Promise.resolve(false);
+    }
     let rows = card.blocks || [];
     if (card.editing) {
       rows = planReadRows(id) || rows;
-      rows = rows.map((b, i) => Object.assign({}, card.blocks[i] || {}, {
-        start: b.start, end: b.end, text: String(b.text).trim()
-      }));
-      const snap = cwSnap || {};
-      const bad = planValidate(card, rows, snap);
-      if (bad) { planSave(id, { blocks: rows, err: bad, status: 'error', editing: false }); return Promise.resolve(false); }
-      planSave(id, { blocks: rows, editing: false, status: 'draft', err: '' });
     }
+    rows = rows.map((b, i) => Object.assign({}, (card.blocks || [])[i] || {}, {
+      start: b.start, end: b.end, text: String(b.text || '').trim()
+    }));
+    const bad = planValidate(card, rows, cwSnap || {});
+    if (bad) {
+      planSave(id, { blocks: rows, err: bad, status: 'error', editing: true });
+      return Promise.resolve(false);
+    }
+    planSave(id, { blocks: rows, editing: false, status: 'draft', err: '' });
     const a = api();
-    if (!a || typeof a.learn_apply !== 'function') {
+    if (!a || (typeof a.action_execute !== 'function' && typeof a.learn_apply !== 'function')) {
       planSave(id, { status: 'error', err: '这个窗口现在写不进去，回桌宠面板再试一次。' });
       return Promise.resolve(false);
     }
@@ -9851,10 +10650,12 @@
         todo_id: b.todo_id || '', mistake_ids: b.mistake_ids || null
       }))
     };
-    return Promise.resolve(a.learn_apply(payload)).then(r => {
+    const call = typeof a.action_execute === 'function' ? a.action_execute(payload) : a.learn_apply(payload);
+    return Promise.resolve(call).then(raw => {
+      const r = (raw && raw.result && typeof raw.result === 'object') ? raw.result : raw;
       card.busy = false;
       if (!r || !r.ok) {
-        const msg = (r && (r.err || r.reason)) || '没写进去，稍后再试。';
+        const msg = (r && (r.err || r.reason)) || (raw && (raw.err || raw.summary)) || '没写进去，稍后再试。';
         planSave(id, { status: 'error', err: msg });
         return false;
       }
@@ -9880,8 +10681,8 @@
     card.busy = true; saveDB(); chatRender();
     return planData().then(d => {
       card.busy = false;
-      if (!d) { planSave(id, { status: 'error', err: '现在读不到课表和待办，稍后再试。' }); return false; }
-      if (d.ok === false) { planSave(id, { status: 'error', err: d.reason || d.err || '今晚排不出来', editing: false }); return false; }
+      if (!d) { planSave(id, { status: 'error', err: '现在读不到课表和待办，稍后再试。', emptyText: '' }); return false; }
+      if (d.ok === false) { planSave(id, { status: 'error', err: d.reason || d.err || '今晚排不出来', editing: false, emptyText: '' }); return false; }
       const blocks = d.blocks || [];
       planSave(id, {
         blocks: blocks, conflicts: d.conflicts || [], date: d.date || card.date,
@@ -9904,9 +10705,9 @@
         window: (d && d.window) || null, applied: 0, skipped: []
       };
       if (!d) {
-        card.status = 'error'; card.err = '现在读不到课表和待办，稍后再试。';
+        card.status = 'error'; card.err = '现在读不到课表和待办，稍后再试。'; card.emptyText = '';
       } else if (d.ok === false) {
-        card.status = 'error'; card.err = d.reason || d.err || '今晚排不出来';
+        card.status = 'error'; card.err = d.reason || d.err || '今晚排不出来'; card.emptyText = '';
       } else {
         card.blocks = d.blocks || [];
         card.conflicts = d.conflicts || [];
@@ -9928,7 +10729,7 @@
         const part = open.filter(t => String(t.text || '').indexOf(q) >= 0);
         if (part.length === 1) hit = part[0];
         if (part.length > 1) {
-          pushMsg('pet', '有两条都像「' + q + '」：' + part.map(t => t.text).join('、') + '。你要哪一条？');
+          pushMsg('pet', '有两条都像「' + q + '」：' + part.map(t => t.text + '（' + (t.date || '无日期') + ' · ' + t.id + '）').join('、') + '。你要哪一条？');
           return;
         }
       }
@@ -9940,7 +10741,7 @@
     localCard('开始一轮专注：' + hit.text + ' · ' + minutes + ' 分钟',
       { kind: 'focus_start', id: hit.id, minutes: minutes });
   }
-  function localRescheduleReply(s, raw) {
+  function localRescheduleFind(s, raw) {
     const open = (s.todos || []).filter(t => !t.done);
     const txt = String(raw || '');
     const wm = txt.match(/(?:放|改|移|推|挪)到(今天|明天|后天|大后天|下周[一二三四五六日天]|周[一二三四五六日天])/);
@@ -9955,11 +10756,10 @@
       const part = q ? open.filter(t => String(t.text || '').indexOf(q) >= 0) : [];
       if (part.length === 1) hit = part[0];
       if (part.length > 1) {
-        pushMsg('pet', '有两条都像「' + q + '」：' + part.map(t => t.text).join('、') + '。你要改哪一条？');
-        return;
+        return { err: '有两条都像「' + q + '」：' + part.map(t => t.text + '（' + (t.date || '无日期') + ' · ' + t.id + '）').join('、') + '。你要改哪一条？' };
       }
     }
-    if (!hit) { pushMsg('pet', '要改哪一条？把待办名字带上，或者先在待办里点一下它。'); return; }
+    if (!hit) return { err: '要改哪一条？把待办名字带上，或者先在待办里点一下它。' };
     const day = new Date();
     let add = 1;
     if (target === '今天') add = 0;
@@ -9975,16 +10775,83 @@
     }
     day.setDate(day.getDate() + add);
     const ds = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
-    const op = { kind: 'todo_update', id: hit.id, date: ds };
-    if (hit.at) op.at = ds + String(hit.at).slice(10);
-    const label = target === '今天' ? '今天' : (target === '明天' ? '明天' : target);
-    pushMsg('pet', '把「' + hit.text + '」改到' + label + '（' + ds + '）？');
-    localCard('把「' + hit.text + '」改到' + label, op);
+    return { hit: hit, target: target, ds: ds, label: target === '今天' ? '今天' : (target === '明天' ? '明天' : target) };
   }
-  function chatLocal(raw, kind, inMini) {
+  function localRescheduleReply(s, raw) {
+    const r = localRescheduleFind(s, raw);
+    if (!r || r.err) { pushMsg('pet', (r && r.err) || '没找到要改的待办。'); return; }
+    const op = { kind: 'todo_update', id: r.hit.id, date: r.ds };
+    if (r.hit.at) op.at = r.ds + String(r.hit.at).slice(10);
+    pushMsg('pet', '把「' + r.hit.text + '」改到' + r.label + '（' + r.ds + '）？');
+    localCard('把「' + r.hit.text + '」改到' + r.label, op,
+      { guard: { todos: [localGuard(r.hit)] } });
+  }
+  function localGuard(t, fields) {
+    const out = { id: t.id, text: t.text, done: !!t.done };
+    (fields || ['date', 'at']).forEach(k => { out[k] = t[k] || ''; });
+    return out;
+  }
+  function localFocusQuery(raw) {
+    let thanks = String(raw || '').replace(/^.*?(?:然后|再|接着|顺便|并|，|,|。|；|;)/, '').trim();
+    thanks = thanks.replace(/^[，,。；;]\s*/, '').replace(/^(?:然后|再|接着|顺便|并)\s*/, '').trim();
+    const m = thanks.match(/^(?:陪|和|跟)?\s*我?\s*(?:一起)?\s*(?:开始|来|搞|做|学|专注|看|读)?\s*(?:(\d{1,2})\s*分钟)?\s*(?:的)?\s*(.+)$/);
+    if (!m) return { q: '', minutes: 25 };
+    const minutes = m[1] ? Math.max(1, Math.min(120, +m[1])) : 25;
+    const q = String(m[2] || '').replace(/(吧|呢|啊|，.*|,.*)$/g, '').trim();
+    return { q: q, minutes: minutes };
+  }
+  function localCompoundReply(s, raw) {
+    const r = localRescheduleFind(s, raw);
+    if (!r || r.err) { pushMsg('pet', (r && r.err) || '没找到要改的待办。'); return; }
+    const f = localFocusQuery(raw);
+    if (!f.q) { pushMsg('pet', '改期之后要一起做哪一条？把待办名字带上。'); return; }
+    const open = (s.todos || []).filter(t => !t.done);
+    const part = open.filter(t => String(t.text || '').indexOf(f.q) >= 0);
+    if (part.length > 1) {
+      pushMsg('pet', '有两条都像「' + f.q + '」：' + part.map(t => t.text + '（' + t.date + ' · ' + t.id + '）').join('、') + '。你要哪一条？');
+      return;
+    }
+    if (!part.length) { pushMsg('pet', '待办里没有叫「' + f.q + '」的，先加一条再开始。'); return; }
+    const focus = part[0];
+    if (focus.done) { pushMsg('pet', '「' + focus.text + '」已经完成了，换一条吧。'); return; }
+    const runId = 'run' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const op1 = { kind: 'todo_update', id: r.hit.id, date: r.ds };
+    if (r.hit.at) op1.at = r.ds + String(r.hit.at).slice(10);
+    const steps = [
+      { kind: 'todo_update', args: op1, desc: '改「' + r.hit.text + '」到' + r.label,
+        guard: { todos: [localGuard(r.hit)] } },
+      { kind: 'focus_start', args: { id: focus.id, minutes: f.minutes },
+        desc: '开始「' + focus.text + '」' + f.minutes + ' 分钟',
+        guard: { todos: [localGuard(focus, focus.id === r.hit.id ? [] : ['date', 'at'])] } }
+    ];
+    pushMsg('pet', '先把「' + r.hit.text + '」改到' + r.label + '，再为「' + focus.text + '」开 '
+      + f.minutes + ' 分钟专注。两步分开确认，做完第一步再点第二步。');
+    const a = api();
+    if (a && typeof a.action_flow === 'function') {
+      const send = steps.map(x => Object.assign({ emit: 0 }, x));
+      return Promise.resolve(a.action_flow({ run_id: runId, steps: send }, WIN_TAG)).then(res => {
+        const acts = (res && res.actions) || [];
+        if (!res || !res.ok || acts.length !== steps.length) {
+          pushMsg('err', (res && (res.err || res.summary)) || '这两步没排上，稍后再试。');
+          return;
+        }
+        acts.forEach((act, i) => {
+          if (!act || !act.ok) return;
+          const token = 'lp' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 5);
+          LOCAL_CARDS[token] = steps[i].args;
+          pushMsg('approve', JSON.stringify({ token: token, action_id: act.action_id || act.token,
+                                              run_id: act.run_id || runId, step: i, desc: steps[i].desc }));
+        });
+        chatRender();
+      });
+    }
+    steps.forEach((x, i) => localCard(x.desc, x.args, { run_id: runId, step: i, guard: x.guard }));
+  }
+
+  function chatLocal(raw, kind, inMini, userMeta) {
     chatBusy = true;
     if (inMini) miniBusy(true);
-    pushMsg('user', raw);
+    pushMsg('user', raw, userMeta);
     chatRender();
     const btn = $('chatSend');
     if (btn) btn.disabled = true;
@@ -10027,6 +10894,8 @@
         return localFocusReply(s, raw);
       } else if (kind === 'resched') {
         return localRescheduleReply(s, raw);
+      } else if (kind === 'compound') {
+        return localCompoundReply(s, raw);
       }
     }).catch(e => {
       pushMsg('err', '本地读取失败：' + ((e && e.message) || e));
@@ -10038,8 +10907,83 @@
     });
   }
 
-  function chatSend(text, mini) {
-    const raw = String(text || '').trim();
+  function chatAccepts(raw) {
+    if (chatBusy) return false;
+    let lk = '';
+    try { lk = PURE.intentOf ? PURE.intentOf(raw, { selectedId: window.__localFocusId || '' }) : ''; } catch (e) { lk = ''; }
+    if (['read_today', 'read_todos', 'read_week', 'read_next_course', 'plan_draft',
+      'select_then_propose_focus', 'propose_focus', 'propose_reschedule',
+      'read_unavailable', 'clarify_candidate'].indexOf(lk) >= 0) return true;
+    return chatReady();
+  }
+  /* v179：删除记忆先停在确认态；不确认就不动记事本。 */
+  let memPendingDelete = null;
+  /* v178：明确「记住/改掉/忘掉」在模型配置检查之前处理，没 Key 也能落本地记事本。 */
+  function chatMemory(raw, intent, inMini, userMeta) {
+    chatBusy = true;
+    if (inMini) miniBusy(true);
+    chatUiBusy(true, false);
+    pushMsg('user', raw, userMeta);
+    chatRender();
+    const done = (text, bad, quiet) => {
+      chatBusy = false;
+      if (inMini) miniBusy(false);
+      chatUiBusy(false, false);
+      if (bad) {
+        pushMsg('err', text);
+        const v = chatVue();
+        if (v && typeof v.setDraft === 'function') v.setDraft(raw);
+        else { const i = $('chatInput'); if (i) i.value = raw; }
+      } else {
+        if (!quiet) pushMsg('act', '已写入本地记事本');
+        pushMsg('pet', text);
+      }
+      chatRender();
+    };
+    if (intent.action === 'ignore') { done('好，这条不记。', false, true); return true; }
+    if (intent.action === 'delete' && !intent.confirmed) {
+      memPendingDelete = { keyword: String(intent.keyword || '') };
+      done('要删掉「' + String(intent.keyword || '这条记忆') + '」吗？回「确认删除」我再删；回「取消」就留着。', false, true);
+      return true;
+    }
+    const op = intent.action === 'add'
+      ? { kind: 'memory_add', text: intent.text }
+      : intent.action === 'update'
+        ? { kind: 'memory_update', from: intent.from, to: intent.to }
+        : { kind: 'memory_delete', keyword: intent.keyword };
+    const local = () => {
+      if (op.kind === 'memory_add') return TOOL_IMPL.memory_add({ text: op.text });
+      if (op.kind === 'memory_update') return TOOL_IMPL.memory_update({ from: op.from, to: op.to });
+      return TOOL_IMPL.memory_delete({ keyword: op.keyword });
+    };
+    const accept = r => {
+      if (!r || r.ok === false) {
+        done('没写进记事本：' + ((r && (r.summary || r.err)) || '存储暂时不可用') + '。这句话留在输入框里。', true);
+        return false;
+      }
+      done(r.summary || '记下了');
+      return true;
+    };
+    const memOp = Object.assign({ op_id: 'mem:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }, op);
+    if (CHAT_ONLY && typeof cwApply === 'function') {
+      cwApply(memOp).then(r => { if (!accept(r) && r) { /* keep input */ } });
+    } else {
+      /* v188：主窗也走 Python（learn_apply），不再在网页侧算记忆写入；local 仅作极旧版本兜底 */
+      const a = api();
+      if (a && typeof a.learn_apply === 'function') {
+        Promise.resolve(a.learn_apply(memOp)).then(accept)
+          .catch(e => done('没写进记事本：' + ((e && e.message) || e), true));
+      } else {
+        Promise.resolve().then(local).then(accept).catch(e => done('没写进记事本：' + ((e && e.message) || e), true));
+      }
+    }
+    return true;
+  }
+
+  function chatSend(text, mini, userMeta, startCbArg, attach) {
+    const pick = Array.isArray(attach) ? attach.filter(f => f && f.path).slice(0, 6) : [];
+    const rawIn = String(text || '').trim();
+    const raw = rawIn || (pick.length ? '发来 ' + pick.length + ' 个文件' : '');
     const inMini = !!mini;
     if (!raw) return false;
     // 对方开口了：重置关心计时，顺手抽一次情绪关键词
@@ -10048,22 +10992,47 @@
     userAffectKeyword(raw);
     const cfgEl = $('chatCfg');
     if (chatBusy) { showBubble('等我回完这句…', 1200); return false; }
+    /* v179：删除记忆的确认回合先于普通意图处理，避免「确认删除」又被模型接走。 */
+    if (memPendingDelete) {
+      const confirm = String(raw || '').replace(/[\s。！!，,、]/g, '');
+      if (/^(确认删除|确定删除|确认|确定|删掉|删除|是|对|好)$/.test(confirm)) {
+        const pending = memPendingDelete;
+        memPendingDelete = null;
+        return chatMemory(raw, { action: 'delete', keyword: pending.keyword, confirmed: true }, inMini, userMeta);
+      }
+      if (/^(取消|不删|算了|先不|不要|留着)$/.test(confirm)) {
+        memPendingDelete = null;
+        pushMsg('user', raw, userMeta);
+        pushMsg('pet', '好，这条记忆留着。');
+        chatRender();
+        return true;
+      }
+      memPendingDelete = null;
+    }
+    /* v178：明确记忆请求在模型配置检查之前走本地，没 Key 也能记住 */
+    const memIntent = PURE.memoryIntentOf ? PURE.memoryIntentOf(raw) : null;
+    if (memIntent) return chatMemory(raw, memIntent, inMini, userMeta);
     /* v161：确定的本地动作先走，不依赖模型配置和网络 */
     const lk = PURE.intentOf ? PURE.intentOf(raw, { selectedId: window.__localFocusId || '' }) : '';
+    // v170：改期 + 专注是一条复合请求，先按两步动作排，不要只命中改期
+    if (/把.+?(?:放|改|移|推|挪)到.+?(?:然后|再|接着|顺便|并|，|,).+(?:分钟|专注|陪|一起)/.test(raw)) {
+      chatLocal(raw, 'compound', inMini, userMeta);
+      return true;
+    }
     const LMAP = {
       read_today: 'today', read_todos: 'todos', read_week: 'week',
       read_next_course: 'next', plan_draft: 'plan',
       select_then_propose_focus: 'focus', propose_focus: 'focus',
       propose_reschedule: 'resched'
     };
-    if (LMAP[lk]) { chatLocal(raw, LMAP[lk], inMini); return true; }
+    if (LMAP[lk]) { chatLocal(raw, LMAP[lk], inMini, userMeta); return true; }
     if (lk === 'read_unavailable') {
-      pushMsg('user', raw); pushMsg('act', '本地课表暂时读不到');
+      pushMsg('user', raw, userMeta); pushMsg('act', '本地课表暂时读不到');
       pushMsg('pet', '现在读不到课表和待办，过一会儿再问我一次；已经记下的东西不会丢。');
       chatRender(); return true;
     }
     if (lk === 'clarify_candidate') {
-      pushMsg('user', raw);
+      pushMsg('user', raw, userMeta);
       pushMsg('pet', '你说的是哪一条？把待办的名字带上，或者先在待办里点一下它。');
       chatRender(); return true;
     }
@@ -10076,18 +11045,22 @@
     }
     chatBusy = true;
     if (inMini) miniBusy(true);
+    chatUiBusy(true, true);
 
-    pushMsg('user', raw);
+    const userMsgId = (userMeta && userMeta.id) || newMsgId();
+    pushMsg('user', raw, Object.assign({}, userMeta || {}, { id: userMsgId, files: pick }));
     chatRender();
     const btn = $('chatSend');
-    if (btn) btn.disabled = true;
+    if (btn && !chatVue()) btn.disabled = true;
     const sb = $('chatStop');
-    if (sb) sb.hidden = false;
+    if (sb && !chatVue()) sb.hidden = false;
     const log = $('chatLog');
-    const tip = document.createElement('div');
-    tip.className = 'msg pet typing';
-    tip.innerHTML = '<span></span><span></span><span></span>';
-    if (log) { log.appendChild(tip); log.scrollTop = log.scrollHeight; }
+    if (!chatVue()) {
+      const tip = document.createElement('div');
+      tip.className = 'msg pet typing';
+      tip.innerHTML = '<span></span><span></span><span></span>';
+      if (log) { log.appendChild(tip); log.scrollTop = log.scrollHeight; }
+    }
 
     const aNow = api();
     const canAct = !!(aNow && typeof aNow.agent_chat === 'function');
@@ -10103,16 +11076,62 @@
           + '如果对方要你记事 / 定提醒，就说一句「说个『提醒我…』我就记下」，别假装已经记了。');
     const msgs = [{ role: 'system', content: sys }];
     ctxTail()
-      .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
+      .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.text || '') + attachNote(m.files) }));
+
+    const reqId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const dropUser = () => {
+      const arr = getChat();
+      const at = arr.findIndex(x => x && x.id === userMsgId);
+      if (at >= 0) arr.splice(at, 1);
+      /* v179：只从数组里删会被 saveDB 的历史合并按 localStorage 旧副本加回来。
+         把这条记进 chatCut，data.json 和历史库都按同一条隐藏，重发成功后才只剩一条。 */
+      DB.chatCut = (DB.chatCut || []).filter(id => id !== userMsgId).concat(userMsgId).slice(-500);
+      saveDB();
+      chatStoreHide([userMsgId]);
+      chatRender();
+    };
 
     const done = () => {
       chatBusy = false;
       if (inMini) miniBusy(false);
-      if (btn) btn.disabled = false;
-      const sb2 = $('chatStop');
-      if (sb2) sb2.hidden = true;
+      chatUiBusy(false, false);
       const t = log && log.querySelector('.typing');
       if (t) t.remove();
+    };
+    /* pywebview 的 JS API 返回 Promise；受理失败可能异步到达，不能只看同步返回值。 */
+    const startCb = typeof startCbArg === 'function' ? startCbArg : null;
+    const startFail = started => {
+      /* 旧请求晚到的受理失败不能清掉新一轮的忙碌状态；停止后 streamCtx 已摘掉。 */
+      if (!streamCtx || String(streamCtx.req) !== String(reqId)) {
+        if (startCb) startCb(false);
+        return false;
+      }
+      streamCtx = null;
+      streamClear();
+      chatBusy = false;
+      if (inMini) miniBusy(false);
+      chatUiBusy(false, false);
+      dropUser();
+      showBubble(((started && started.err) || '上一轮还在收尾') + '，这句先留在输入框里', 3000);
+      if (!startCb) {
+        const v = chatVue();
+        if (v && typeof v.setDraft === 'function') v.setDraft(raw);
+      }
+      if (startCb) startCb(false);
+      return false;
+    };
+    const startOk = started => {
+      if (started && started.ok === false) return startFail(started);
+      if (startCb) startCb(true);
+      return true;
+    };
+    const startCall = ret => {
+      if (ret && typeof ret.then === 'function') {
+        ret.then(r => startOk(r), e => startFail({ ok: false, err: (e && e.message) || String(e) }));
+        return true;
+      }
+      return startOk(ret);
     };
 
     // 收到回复后统一处理：表情、气泡、好感、记忆整理
@@ -10156,37 +11175,23 @@
 
     // 要动手就走 Agent 循环；只是闲聊就走纯流式，首字快、省一轮 token
     if (useAgent) {
-      streamCtx = { finish: finish, done: done, raw: raw };
+      streamCtx = { finish: finish, done: done, raw: raw, req: reqId, mode: 'agent' };
       streamBegin();
       let started = null;
-      try { started = a.agent_chat(msgs, callCfg, WIN_TAG); }
+      try { started = a.agent_chat(msgs, callCfg, WIN_TAG, reqId); }
       catch (e) { started = { ok: false, err: (e && e.message) || String(e) }; }
-      if (started && started.ok === false) {
-        streamCtx = null;
-        streamClear();
-        pushMsg('err', '没连上：' + (started.err || '未知错误'));
-        chatRender(); done();
-        return true;
-      }
-      return true;
+      return startCall(started);
     }
 
     // 其次流式：字一个个出来；原生侧没这个方法就退回一次性请求
     if (typeof a.chat_stream === 'function') {
       // 先铺好承载块再发请求，否则头几个 chunk 会因为没地方写被丢掉
-      streamCtx = { finish: finish, done: done, raw: raw };
+      streamCtx = { finish: finish, done: done, raw: raw, req: reqId, mode: 'stream' };
       streamBegin();
       let started = null;
-      try { started = a.chat_stream(msgs, callCfg, WIN_TAG); }
+      try { started = a.chat_stream(msgs, callCfg, WIN_TAG, reqId); }
       catch (e) { started = { ok: false, err: (e && e.message) || String(e) }; }
-      if (started && started.ok === false) {
-        streamCtx = null;
-        streamClear();
-        pushMsg('err', '没连上：' + (started.err || '未知错误'));
-        chatRender(); done();
-        return true;
-      }
-      return true;
+      return startCall(started);
     }
 
     let req = null;
@@ -10247,85 +11252,113 @@
     if (zOut2) zOut2.addEventListener('click', () => applyChatZoom(chatZoom - 0.1));
     const back = $('chatBackPet');
     if (back) back.addEventListener('click', () => {
+      cwClosing = true;
       const a = api();
-      if (a && typeof a.close_chat === 'function') { a.close_chat(); return; }
+      if (a && typeof a.close_chat === 'function') {
+        Promise.resolve(a.close_chat('back')).then(() => { try { window.close(); } catch (e) {} })
+          .catch(() => { try { window.close(); } catch (e) { /* ignore */ } });
+        return;
+      }
       try { window.close(); } catch (e) { /* ignore */ }
     });
   }
 
+  const editReqCache = new Map();
+  function chatEditRequest(text, mid) {
+    const t = String(text || '').trim();
+    /* v179：缓存键必须带原消息 ID。不同旧消息改成同一正文是两次独立操作；
+       同一条消息同正文重试才复用第一次的替换 ID。 */
+    const key = String(mid || '') + '\u0000' + t;
+    const cached = editReqCache.get(key);
+    if (cached) return cached;
+    const req = { id: newMsgId(), role: 'user', text: t, at: new Date().toISOString() };
+    editReqCache.set(key, req);
+    if (editReqCache.size > 40) editReqCache.delete(editReqCache.keys().next().value);
+    return req;
+  }
+
+  /* Vue MessageEditor 的保存入口：与旧 DOM 编辑共用同一套 chat_store 事务和请求标识。
+     返回 {err} 时保留编辑框；调用方按同一 request 重试会拿到第一次的回执。 */
+  function chatEditSubmit(mid, request) {
+    const text = String(request && request.text || '').trim();
+    if (!text) return Promise.resolve({ err: '内容不能为空。' });
+    if (!chatAccepts(text)) {
+      return Promise.resolve({ err: chatBusy ? '还在回上一条，等它说完再发。' : '模型还没接上，先到 ⚙ → 模型与连接填 Key；这条没有改动。' });
+    }
+    const req = Object.assign({}, request, { text: text });
+    /* v184：改文字不该把这条消息挂的附件弄丢 */
+    const origFiles = ((DB.chat || []).find(x => x && x.id === mid) || {}).files;
+    if (origFiles && origFiles.length) req.files = origFiles;
+    window.__chatEditReqIds = (window.__chatEditReqIds || []).concat(req.id).slice(-20);
+    return Promise.resolve(chatStoreEditBranch(mid, req)).then(r => {
+      if (r && r.ok === false) {
+        return { err: '历史库没撤下来：' + (r.err || '稍后再试') + '。旧对话保持不变。' };
+      }
+      const at = (DB.chat || []).findIndex(x => x && x.id === mid);
+      if (at < 0) return { err: '这条消息已经不在了，重新打开聊天再试。', retryWithNewId: true };
+      const oldChat = DB.chat.slice(), oldCut = (DB.chatCut || []).slice();
+      const removed = DB.chat.slice(at);
+      DB.chat = DB.chat.slice(0, at);
+      DB.chatCut = (DB.chatCut || []).concat(removed.map(x => x.id)).slice(-500);
+      saveDB();
+      /* 上一次失败回滚把替换 ID 记成了隐藏；这次重试要先放出来，否则 saveDB 合并会吃掉新消息。 */
+      DB.chatCut = (DB.chatCut || []).filter(id => id !== req.id);
+      try {
+        const cur = JSON.parse(localStorage.getItem(KEY) || 'null');
+        if (cur) cur.chatCut = (cur.chatCut || []).filter(id => id !== req.id);
+      } catch (e) { /* ignore */ }
+      chatStoreUnhide([req.id]);
+      return new Promise(resolve => {
+        let settled = false;
+        const finishStart = ok => {
+          if (settled) return;
+          settled = true;
+          if (ok) { resolve({}); return; }
+          DB.chat = oldChat;
+          const oldIds = new Set(oldChat.map(x => x && x.id).filter(Boolean));
+          DB.chatCut = (oldCut || []).filter(id => !oldIds.has(id)).slice(-500);
+          /* 分支撤下时 chatCut 已经把旧 id 记进了 localStorage；回滚时先摘掉，
+             否则 saveDB 合并会把旧分支滤掉。替换消息由 dropUser 从聊天数组移除，
+             不再额外写进 chatCut，免得下一次重试的新消息被当成隐藏项。 */
+          try {
+            const cur = JSON.parse(localStorage.getItem(KEY) || 'null');
+            if (cur) {
+              const hid = new Set(r.hidden_ids || []);
+              cur.chatCut = (cur.chatCut || []).filter(id => !hid.has(id) && !oldIds.has(id));
+              cur.chatCut = cur.chatCut.slice(-500);
+            }
+          } catch (e) { /* ignore */ }
+          /* 回滚不能走 saveDB 的历史合并：合并会拿撤分支时写下的 chatCut 再把旧分支滤掉。
+             这里直接把已恢复的聊天快照写回，界面和磁盘都以这次快照为准。 */
+          const snap = dbText();
+          try { localStorage.setItem(KEY, snap); } catch (e) { /* ignore */ }
+          try { enqueueSave(snap); } catch (e) { /* ignore */ }
+          chatRender();
+          if ((r.hidden_ids || []).length) chatStoreUnhide(r.hidden_ids);
+          if (r.added) chatStoreHide([req.id]);
+          resolve({ err: '这条没有发出去，草稿还在。' });
+        };
+        const ok = chatSend(text, false, { id: req.id, at: req.at }, finishStart);
+        if (!ok) finishStart(false);
+      });
+    }).catch(e => ({ err: '历史库暂时不可用，请重试。' }));
+  }
+
   function bindChat() {
-    const send = $('chatSend'), inp = $('chatInput');
-    // 审批卡：允许 / 不了（v122）
+    const vChat = chatVue();
+    if (vChat) {
+      vChat.bind({
+        send: (text, files) => chatSend(text, false, null, null, files),
+        stop: () => chatAbort(),
+        editRequest: chatEditRequest,
+        edit: (mid, request) => chatEditSubmit(mid, request)
+      });
+      /* 回归探针用：和 MessageEditor 走同一条编辑事务，不另开路径。 */
+      window.__chatEditProbe = chatEditSubmit;
+    }
+    /* 旧消息 HTML、编辑表单和发送监听已撤掉；Vue 聊天接管，下面只留计划卡和审批卡的业务分发。 */
     const chatLogEl = $('chatLog');
     if (chatLogEl) chatLogEl.addEventListener('click', e => {
-      const mb = e.target.closest('[data-mact]');
-      if (mb) {
-        const act = mb.dataset.mact;
-        const box = mb.closest('.msg');
-        const mid = box ? box.dataset.mid : '';
-        const msg = (DB.chat || []).filter(x => x && x.id === mid)[0] || null;
-        if (act === 'copy' && msg) {
-          const old = mb.textContent;
-          const done = () => { mb.textContent = '已复制'; setTimeout(() => { mb.textContent = old; }, 1100); };
-          const fallback = () => {
-            try {
-              const ta = document.createElement('textarea');
-              ta.value = String(msg.text || '');
-              ta.style.cssText = 'position:fixed;left:-9999px;top:0';
-              document.body.appendChild(ta); ta.select();
-              document.execCommand('copy'); document.body.removeChild(ta); done();
-            } catch (err) { showBubble('复制失败，手动选一下吧', 2200); }
-          };
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(String(msg.text || '')).then(done, fallback);
-          } else fallback();
-          return;
-        }
-        if (act === 'ask' && msg) {
-          const one = String(msg.text || '').replace(/\s+/g, ' ').trim();
-          const q = one.length > 42 ? one.slice(0, 42) + '…' : one;
-          const inp = $('chatInput');
-          if (inp) {
-            inp.value = '关于「' + q + '」：';
-            inp.focus();
-            try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) { /* ignore */ }
-            if (typeof growInput === 'function') growInput();
-          }
-          return;
-        }
-        if (act === 'edit' && msg && box) {
-          const idx = (DB.chat || []).findIndex(x => x && x.id === mid);
-          const after = idx < 0 ? 0 : Math.max(0, DB.chat.length - idx - 1);
-          box.classList.add('editing');
-          box.innerHTML = '<div class="m-edit-box"><textarea class="m-edit-ta" maxlength="4000">' + esc(msg.text)
-            + '</textarea><div class="m-edit-btns"><button type="button" data-mact="save">保存并重发</button>'
-            + '<button type="button" data-mact="cancel">取消</button>'
-            + '<span class="m-edit-note">' + (after ? '后面 ' + after + ' 条会一起删掉' : '') + '</span></div></div>';
-          const ta = box.querySelector('.m-edit-ta');
-          if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (err) { /* ignore */ } }
-          return;
-        }
-        if (act === 'cancel' && box) { chatRender(); return; }
-        if (act === 'save' && box) {
-          const ta = box.querySelector('.m-edit-ta');
-          const val = ta ? ta.value.trim() : '';
-          if (!val) { if (ta) ta.focus(); return; }
-          const idx = (DB.chat || []).findIndex(x => x && x.id === mid);
-          if (idx < 0) { chatRender(); return; }
-          const oldChat = DB.chat.slice(), oldCut = (DB.chatCut || []).slice();
-          const removed = DB.chat.slice(idx);
-          DB.chat = DB.chat.slice(0, idx);
-          DB.chatCut = (DB.chatCut || []).concat(removed.map(x => x.id)).slice(-500);
-          saveDB();
-          const ok = chatSend(val);
-          if (!ok) {
-            DB.chat = oldChat; DB.chatCut = oldCut;
-            saveDB(); chatRender();
-          }
-          return;
-        }
-        return;
-      }
       const pb = e.target.closest('[data-pl-act]');
       if (pb) {
         const id = pb.dataset.pl, act = pb.dataset.plAct;
@@ -10341,7 +11374,11 @@
             const cur = planReadRows(id) || c.blocks || [];
             const i = Number(pb.dataset.i) || 0;
             const rows = (c.blocks || []).map((b, j) => Object.assign({}, b, cur[j] || {})).filter((_, j) => j !== i);
-            planSave(id, { blocks: rows });
+            if (!rows.length) {
+              planSave(id, { blocks: [], status: 'empty', editing: false, err: '', emptyText: '计划里已经一项不剩，重新生成或取消。' });
+            } else {
+              planSave(id, { blocks: rows });
+            }
           }
         }
         return;
@@ -10351,40 +11388,11 @@
       const yes = b.classList.contains('ap-yes');
       doApprove(b.dataset.ap, yes);
     });
-    const fire = () => {
-      const v = inp ? inp.value : '';
-      if (chatSend(v) && inp) {
-        inp.value = '';                       // 没受理就留着字
-        inp.style.height = 'auto';
-        const lg = $('chatLog');
-        if (lg) lg.scrollTop = lg.scrollHeight;
-        chatNewMsgShow(false);
-      }
-    };
-    if (send) send.addEventListener('click', fire);
-    if (inp) {
-      const grow = () => {
-        inp.style.height = 'auto';
-        inp.style.height = Math.min(inp.scrollHeight, 132) + 'px';
-      };
-      inp.addEventListener('input', grow);
-      inp.addEventListener('keydown', e => {
-        // 中文输入法选字时 keyCode 会是 229，这时回车是确认候选，不能当发送
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
-          e.preventDefault(); fire();
-        }
-      });
-    }
-    const stop = $('chatStop');
-    if (stop) stop.addEventListener('click', () => chatAbort());
     const nm = $('chatNewMsg');
     if (nm) nm.addEventListener('click', () => {
       const lg = $('chatLog');
       if (lg) lg.scrollTop = lg.scrollHeight;
       chatNewMsgShow(false);
-    });
-    document.querySelectorAll('#chatChips [data-say]').forEach(b => {
-      b.addEventListener('click', () => chatSend(b.dataset.say));
     });
 
     // 状态栏：两个开关 + 心情展开 + 思考过程折起（v138）
@@ -10710,24 +11718,17 @@
       saveDB(); renderMistake();
     });
 
-    $('tdAdd').addEventListener('click', () => {
-      const text = $('tdText').value.trim();
-      if (!text) return;
-      // 待办页只有一个可选的「提醒时间」；按日待办从日历点日期添加。
-      // 老数据里可能还有 date 字段，这里不再写入。
-      const at = $('tdTime').value || '';
-      snapshot();
-      DB.todos.push({ id: uid(), text, at: at, done: false });
-      $('tdText').value = ''; $('tdTime').value = '';
-      saveDB(); renderTodo(); renderCalendar(); refreshHitRects();
-      showBubble('记下了');
-      setExp('开心兴奋', 1600);
-    });
+    bindTodoForms();
 
     const tdc = $('tdClearDone');
     if (tdc) tdc.addEventListener('click', () => clearDone());
 
     $('todoList').addEventListener('click', e => {
+      const schedule = e.target.closest('[data-todo-schedule]');
+      if (schedule) {
+        editTodoSchedule($('mainTodoForm'), DB.todos.find(t => t.id === schedule.dataset.todoSchedule));
+        return;
+      }
       const ck = e.target.closest('[data-ck]');
       if (ck) {
         const t = DB.todos.find(x => x.id === ck.dataset.ck);
@@ -10842,18 +11843,20 @@
      DOM 全部保留（很多函数会顺手摸一下按钮），只是 CSS 把桌宠那半收起来。 */
   function loadNativeForChat() {
     const a = api();
-    if (!a || typeof a.load_data !== 'function') { nativeDataReady = true; chatRender(); return; }
+    if (!a || typeof a.load_data !== 'function') { nativeDataReady = true; chatRender(); chatStoreBoot(); return; }
     Promise.resolve(a.load_data()).then(s => {
-      nativeDataReady = true;
+      // v196：与主窗同一规则——解析并应用成功才开放领域写入。
       if (s) {
-        try { DB = normalizeDB(JSON.parse(s)); } catch (e) { /* 读坏了就用 localStorage 那份 */ }
-      }
+        try { DB = normalizeDB(JSON.parse(s)); nativeDataReady = true; }
+        catch (e) { nativeDataReady = false; }
+      } else { nativeDataReady = false; }
       chatRender();
+      chatStoreBoot();
       if (typeof cwBadges === 'function') { cwBadges(); if (cwAt && cwAt !== 'chat') cwShow(cwAt); }
       /* 桌宠那边启动时会把明文 key 搬进凭据并清空 cfg.key，这里必须问一次
          「密钥是不是已经存好了」，否则明明配好了还会被判成没配。 */
       return refreshKeyState().then(() => chatRender());
-    }).catch(() => { nativeDataReady = true; chatRender(); });
+    }).catch(() => { nativeDataReady = false; chatRender(); chatStoreBoot(); });
   }
 
   /* ---- 放大聊天窗：把「更多」那套设置也接过来（v131）----
@@ -10910,7 +11913,11 @@
     const a = cwApi();
     if (!a) { cwSnap = null; return Promise.resolve(null); }
     return Promise.resolve(a.learn_snapshot()).then(r => {
-      if (r && r.ok !== false) cwSnap = r;
+      if (r && r.ok !== false) {
+        cwSnap = r;
+        // 独立窗的 DB 只是只读镜像；同步过来，安排/开始这类本地定位才能找到刚在聊天窗新建的条目。
+        if (CHAT_ONLY && Array.isArray(r.todos)) DB.todos = r.todos.map(t => Object.assign({}, t));
+      }
       return r;
     }).catch(() => null);
   }
@@ -10936,9 +11943,12 @@
     cwToastTimer = setTimeout(() => { el.hidden = true; }, bad ? 4200 : 2400);
   }
   /* 一次写入 = 一个操作 ID。重复点（双击、断网重试）带同一个 ID 就不会落两次 */
+  let cwClosing = false;
   function cwApply(op) {
     const a = cwApi();
     if (!a || typeof a.learn_apply !== 'function') { cwToast('这个版本没带写入接口', true); return Promise.resolve(null); }
+    if (cwClosing) { cwToast('窗口正在关闭，这次没有写入', true); return Promise.resolve(null); }
+    op.win = 'chat';
     if (!op.op_id) op.op_id = 'cw:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     return Promise.resolve(a.learn_apply(op)).then(r => {
       if (r && r.ok) {
@@ -10949,72 +11959,123 @@
       return r;
     }).catch(e => { cwToast('没保存成功：' + ((e && e.message) || e), true); return null; });
   }
-  function cwItemRow(it) {
-    const when = it.when ? '<em>' + esc(it.when) + '</em>' : '';
-    let acts = '';
-    if (it.id && !it.done) {
-      acts = '<button class="cwp-act" type="button" data-done="' + esc(it.id) + '">完成</button>'
-        + '<button class="cwp-act go" type="button" data-start="' + esc(it.id) + '">开始</button>';
-    }
-    return '<div class="cwp-item' + (it.od ? ' od' : '') + (it.done ? ' done' : '') + '">'
-      + '<b>' + esc(it.text) + '</b>' + when + acts + '</div>';
-  }
-  function cwRenderToday() {
-    const s = cwSnap || {}, nx = s.next, due = s.due;
-    if ($('cwpNext')) $('cwpNext').textContent = nx ? nx.name : '接下来 7 天没课';
-    if ($('cwpNextMeta')) $('cwpNextMeta').textContent = nx ? nx.meta : '';
-    if ($('cwpDue')) $('cwpDue').textContent = due ? due.name : '没有临近的事';
-    if ($('cwpDueMeta')) $('cwpDueMeta').textContent = due
-      ? (due.diff === 0 ? '今晚截止' : '还有 ' + due.diff + ' 天') : '';
-    const ids = s.today || [];
-    const list = (s.todos || []).filter(t => ids.indexOf(t.id) >= 0);
-    if ($('cwpTodoN')) $('cwpTodoN').textContent = list.length ? ' ' + list.length + ' 件' : '';
-    const tl = $('cwpTodayList');
-    if (tl) {
-      tl.innerHTML = list.length
-        ? list.map(t => cwItemRow({ text: t.text, when: t.when, od: (s.overdue || []).indexOf(t.id) >= 0, id: t.id })).join('')
-        : '<div class="cwp-empty">今天没有待办</div>';
-    }
-    const cl = $('cwpCkList'), cks = s.cks || [];
-    if (cl) {
-      cl.innerHTML = cks.length
-        ? cks.map(x => '<div class="cwp-item' + (x.done ? ' done' : '') + '"><b>' + esc(x.name) + '</b><em>'
-            + (x.done ? '✓ 已打卡' : '还没打卡') + '</em></div>').join('')
-        : '<div class="cwp-empty">还没有打卡任务</div>';
-    }
-  }
-  function cwRenderTodo() {
+  /* v182：今天 / 待办两页的渲染已交给 Vue（ChatPages.vue），这里只把
+     快照整理成组件要的形状；按钮仍带 data-done / data-start / data-todo-schedule，
+     点击走同一处业务分发。没有 Vue 时只提示，不再拼旧 HTML。 */
+  function cwPageData(kind) {
     const s = cwSnap || {}, ds = (s.now && s.now.date) || todayKey();
+    if (kind === 'today') {
+      const ids = s.today || [];
+      const list = (s.todos || []).filter(t => ids.indexOf(t.id) >= 0);
+      return {
+        next: s.next ? { name: s.next.name || '', meta: s.next.meta || '' } : null,
+        due: s.due ? { name: s.due.name || '', diff: Number(s.due.diff) || 0 } : null,
+        items: list.map(t => ({ id: t.id, text: t.text, when: t.when || '',
+          od: (s.overdue || []).indexOf(t.id) >= 0 })),
+        cks: (s.cks || []).map(x => ({ name: x.name, done: !!x.done }))
+      };
+    }
     const all = (s.todos || []).filter(t => !t.done);
-    const od = [], td = [], later = [];
-    all.forEach(t => {
+    const items = all.map(t => {
       const d = t.date || (t.at ? t.at.slice(0, 10) : '');
-      if (d && d < ds) od.push(t);
-      else if (!d || d === ds) td.push(t);
-      else later.push(t);
+      const group = d && d < ds ? 'od' : (!d || d === ds ? 'td' : 'later');
+      const when = [todoScheduleLabel(t.date || ''), t.at ? ('提醒 · ' + todoScheduleLabel(String(t.at).slice(0, 10))
+        + ' ' + String(t.at).slice(11, 16)) : ''].filter(Boolean).join(' · ');
+      return { id: t.id, text: t.text, when: when, od: group === 'od', group: group };
     });
-    const draw = (id, arr, nid) => {
-      if ($(nid)) $(nid).textContent = arr.length ? ' ' + arr.length + ' 件' : '';
-      const el = $(id);
-      if (!el) return;
-      const head = el.previousElementSibling;
-      if (head && head.classList.contains('cwp-sec')) head.hidden = !arr.length;
-      el.hidden = !arr.length;
-      el.innerHTML = arr.length
-        ? arr.map(t => cwItemRow({ text: t.text, when: t.when, id: t.id,
-            od: (t.date || '') < ds || (t.at && t.at.slice(0, 10) < ds) })).join('')
-        : '';
-    };
-    draw('cwOdList', od, 'cwOdN');
-    draw('cwTdList', td, 'cwTdN');
-    draw('cwLaterList', later, '');
+    return { items: items };
   }
+  function cwRenderPage(kind) {
+    const v = window.__cwPages;
+    if (v && v.setState) {
+      if (v.setState(kind, cwPageData(kind))) return;
+    }
+    const box = kind === 'today' ? $('cwTodayVue') : $('cwTodoVue');
+    if (box) box.textContent = '这一页没载入 Vue 界面，重启一次看。';
+  }
+  function cwRenderToday() { cwRenderPage('today'); }
+  function cwRenderTodo() { cwRenderPage('todo'); }
   let cwFxLeft = 0, cwFxSeenAt = 0;
+  let cwFxSaved = '', cwFxBase = '', cwFxConflictOn = false, cwFxRev = 0;
+  /* 每次输入推进草稿版本；每次提交单独记请求。旧回执只能更新它对应的那次提交，
+     不能把等待期间新写的草稿改回去；服务端 rev 用来判断回执是否比别处保存更旧。 */
+  let cwFxDraftRev = 0, cwFxSaveSeq = 0, cwFxPending = null;
+  function cwFxPaintConflict() {
+    const box = $('cwFxConflict');
+    if (box) box.hidden = !cwFxConflictOn;
+  }
+  function cwFxSaveRecall(text) {
+    const rc = $('cwFxRecall');
+    const at = Number(rc && rc.dataset.at) || 0;
+    if (!at) return Promise.resolve(null);
+    const value = String(text || '').trim();
+    const req = {
+      id: 'fxr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      at: at, text: value, draftRev: cwFxDraftRev, baseRev: cwFxRev, seq: ++cwFxSaveSeq
+    };
+    cwFxPending = req;
+    return cwApply({ op_id: 'fx:' + req.id, kind: 'focus_recall', at: at, text: value,
+                    base_rev: req.baseRev }).then(r => {
+      /* 提交发出后又有新提交或别的窗写入：这次回执已经过期，不能改当前草稿。 */
+      if (req.seq < cwFxSaveSeq) {
+        if (cwFxPending && cwFxPending.seq === req.seq) cwFxPending = null;
+        return r;
+      }
+      if (cwFxPending && cwFxPending.seq !== req.seq) return r;
+      cwFxPending = null;
+      if (r && r.ok) {
+        const serverRev = Number(r.rev) || 0;
+        /* 比别处已保存版本更旧的回执：不能清冲突，也不能拿它当基线。 */
+        /* 同修订号可能正是这次提交刚写下的；只有更小的服务端修订才算旧回执。
+           没有修订号的旧存档才用冲突状态兜底。 */
+        const stale = (serverRev && cwFxRev && serverRev < cwFxRev)
+          || (cwFxConflictOn && !serverRev);
+        if (!stale) {
+          if (serverRev) cwFxRev = serverRev;
+          cwFxSaved = value;
+          cwFxBase = value;
+          if (rc && Number(rc.dataset.at) === at) {
+            if (cwFxDraftRev === req.draftRev && rc.value.trim() === value) {
+              rc.value = value;
+              rc.dataset.dirty = '0';
+            } else {
+              /* 提交后又输入了：保留正文、光标和 dirty，下一次还能保存 */
+              rc.dataset.dirty = '1';
+            }
+          }
+          cwFxConflictOn = false;
+          cwFxPaintConflict();
+        } else if (rc && Number(rc.dataset.at) === at) {
+          rc.dataset.dirty = '1';
+        }
+      } else if (!r) {
+        cwToast('回顾没保存成功，草稿还在', true);
+      }
+      return r;
+    });
+  }
+  function cwFxResolveConflict(which) {
+    const rc = $('cwFxRecall');
+    if (!rc) return;
+    if (which === 'remote') {
+      /* 用户明确选对方：作废本窗还在等的那次旧回执，别让它再把已保存值改回去。 */
+      if (cwFxPending) { cwFxSaveSeq++; cwFxPending = null; }
+      rc.value = cwFxSaved;
+      cwFxBase = cwFxSaved;
+      rc.dataset.dirty = '0';
+      cwFxConflictOn = false;
+      cwFxPaintConflict();
+      return;
+    }
+    cwFxSaveRecall(rc.value);
+  }
   function cwRenderFocus() {
     const s = cwSnap || {}, ft = s.focusToday || {};
-    if ($('cwFxRounds')) $('cwFxRounds').textContent = Number(ft.rounds) || 0;
-    if ($('cwFxMin')) $('cwFxMin').textContent = Number(ft.mins) || 0;
-    if ($('cwFxWeek')) $('cwFxWeek').textContent = Number(ft.week) || 0;
+    const vp = window.__cwPages;
+    if (vp && vp.setState) {
+      vp.setState('focus', { rounds: Number(ft.rounds) || 0, mins: Number(ft.mins) || 0,
+        week: Number(ft.week) || 0, roundsList: s.focusRounds || [] });
+    }
     const live = $('cwFxNow'), f = s.focus;
     if (live) {
       live.hidden = !f;
@@ -11033,24 +12094,56 @@
         if ($('cwFxEndT')) $('cwFxEndT').textContent = '这轮 ' + (end.mins || 0) + ' 分钟，结束了';
         if ($('cwFxEndTask')) $('cwFxEndTask').textContent = end.todo ? '「' + end.todo + '」' : '自由专注';
         const rc = $('cwFxRecall');
-        if (rc && rc.dataset.at !== String(end.recAt)) {
-          rc.dataset.at = String(end.recAt);
-          rc.value = end.recall || '';
+        if (rc) {
+          const same = rc.dataset.at === String(end.recAt);
+          const dirty = rc.dataset.dirty === '1';
+          const nextText = (end.recall === undefined || end.recall === null)
+            ? cwFxSaved : String(end.recall);
+          /* 同一轮别处保存了新正文时也刷新；本窗正在输入时保留草稿，
+             但如果草稿起点和已保存正文分叉，就挂冲突条，失焦不直接覆盖。 */
+          if (!same) {
+            /* 换到新的一轮：上一轮的迟到回执作废。 */
+            cwFxSaveSeq++;
+            cwFxPending = null;
+            rc.dataset.at = String(end.recAt);
+            rc.value = nextText;
+            rc.dataset.dirty = '0';
+            cwFxSaved = nextText;
+            cwFxBase = nextText;
+            cwFxRev = Number(end.recRev) || 0;
+            cwFxConflictOn = false;
+          } else {
+            const snapRev = Number(end.recRev) || 0;
+            /* v186：回顾写入改走 Python 后，域推送是异步的，cwFetch 可能拿到比本窗
+               刚保存的还旧的快照。这种旧快照不能把刚写下的草稿/已保存正文盖回去。 */
+            const staleSnap = !!(snapRev && cwFxRev && snapRev < cwFxRev);
+            if (!staleSnap) {
+              cwFxSaved = nextText;
+              cwFxRev = Math.max(cwFxRev, snapRev);
+              if (!dirty) {
+                rc.value = nextText;
+                cwFxBase = nextText;
+                cwFxConflictOn = false;
+              } else if (nextText !== cwFxBase && nextText !== rc.value) {
+                const own = cwFxPending && Number(cwFxPending.at) === Number(end.recAt)
+                  && cwFxPending.text === nextText;
+                if (!own) cwFxConflictOn = true;
+              }
+            }
+          }
+          cwFxPaintConflict();
         }
         const db = card.querySelector('[data-cwend="done"]');
         if (db) db.hidden = !(end.id && end.kind !== 'ck');
+      } else {
+        cwFxConflictOn = false;
+        cwFxPaintConflict();
       }
     }
     if ($('cwFxNote')) $('cwFxNote').textContent = f
       ? '这一轮在桌宠那边计时，两边看的是同一轮。'
       : (end ? '选一个：完成、再来一轮，或先放着。' : '要开新的一轮，挑一条待办点「开始」。');
-    const l = $('cwFxList'), rounds = s.focusRounds || [];
-    if (l) {
-      l.innerHTML = rounds.length
-        ? rounds.map(r => '<div class="cwp-item"><b>' + esc(r.todo || '自由专注') + '</b><em>'
-            + (Number(r.min) || 0) + ' 分钟' + (r.recall ? ' · ' + esc(String(r.recall).slice(0, 18)) : '') + '</em></div>').join('')
-        : '<div class="cwp-empty">今天还没开过专注</div>';
-    }
+    /* 今天每一轮那段列表也搬到 Vue（上面对调用了 setState('focus')）。 */
   }
   function cwPaintLeft() {
     const el = $('cwFxNowLeft');
@@ -11176,9 +12269,14 @@
     setTimeout(refreshHitRects, 30);
   }
   function cwCloseDrawer() {
+    const was = document.body.classList.contains('cw-navopen');
     document.body.classList.remove('cw-navopen');
     const sc = $('cwScrim');
     if (sc) sc.hidden = true;
+    if (was) {
+      const mb = $('cwMenuBtn');
+      if (mb) setTimeout(() => { try { mb.focus(); } catch (e) { /* ignore */ } }, 0);
+    }
     setTimeout(refreshHitRects, 30);
   }
   function cwOpenSub(key) {
@@ -11212,6 +12310,11 @@
       if (e.target.closest('#chatStripBtn')) { cwShow('today'); return; }
       if (e.target.closest('#cwAsideAll')
           || e.target.closest('#cwAsideTodos [data-todo]')) { cwShow('todo'); return; }
+      const conf = e.target.closest('#cwFxConflict [data-fxconflict]');
+      if (conf) {
+        cwFxResolveConflict(conf.getAttribute('data-fxconflict'));
+        return;
+      }
       const wend = e.target.closest('#cwFxEnd [data-cwend]');
       if (wend) {
         wend.disabled = true;
@@ -11232,13 +12335,9 @@
           .then(() => { start.disabled = false; });
         return;
       }
-      if (e.target.closest('#cwAddBtn')) {
-        const tx = $('cwAddText'), dt = $('cwAddDate');
-        const text = tx ? tx.value.trim() : '';
-        if (!text) { cwToast('先写点内容', true); if (tx) tx.focus(); return; }
-        cwApply({ kind: 'todo_add', text: text, date: dt ? dt.value : '' }).then(r => {
-          if (r && r.ok) { if (tx) tx.value = ''; if (dt) dt.value = ''; }
-        });
+      const schedule = e.target.closest('#cwPages [data-todo-schedule]');
+      if (schedule) {
+        editTodoSchedule($('cwTodoForm'), (cwSnap && cwSnap.todos || []).find(t => t.id === schedule.dataset.todoSchedule));
         return;
       }
       const sub = e.target.closest('#cwNav [data-sub]');
@@ -11272,20 +12371,49 @@
     });
     const back = $('cwpBack');
     if (back) back.addEventListener('click', () => cwShow('chat'));
-    const addTx = $('cwAddText');
-    if (addTx) addTx.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const btn = $('cwAddBtn');
-        if (btn) btn.click();
-      }
-    });
+    bindTodoForms();
     const rc = $('cwFxRecall');
-    if (rc) rc.addEventListener('change', () => {
-      const at = Number(rc.dataset.at) || 0;
-      if (!at) return;
-      cwApply({ kind: 'focus_recall', at: at, text: rc.value });
-    });
+    if (rc) {
+      rc.addEventListener('input', () => { cwFxDraftRev++; rc.dataset.dirty = '1'; });
+      rc.addEventListener('change', () => {
+        const at = Number(rc.dataset.at) || 0;
+        if (!at) return;
+        if (cwFxConflictOn) {
+          cwToast('另一扇窗刚保存了这条回顾，先用「保留我的」或「用对方的」确认', true);
+          return;
+        }
+        if (rc.dataset.dirty === '1' && cwFxSaved !== cwFxBase && rc.value !== cwFxSaved) {
+          cwFxConflictOn = true;
+          cwFxPaintConflict();
+          cwToast('另一扇窗刚保存了这条回顾，先用「保留我的」或「用对方的」确认', true);
+          return;
+        }
+        cwFxSaveRecall(rc.value);
+      });
+      rc.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); rc.blur(); }
+      });
+    }
+    /* 主窗保存回顾后由 Python 直接叫醒这边，避免只等 15 秒轮询 */
+    window.__fxRemoteRecall = function (at, text, rev) {
+      const next = String(text || '');
+      const serverRev = Number(rev) || 0;
+      /* 迟到的旧广播不能把已更新的值改回去。 */
+      if (serverRev && cwFxRev && serverRev < cwFxRev) return Promise.resolve(false);
+      /* 别的窗已经写入：本窗还在路上的提交（包括刚发出的 A）全部作废。 */
+      cwFxSaveSeq++;
+      cwFxPending = null;
+      if (serverRev) cwFxRev = serverRev;
+      cwFxSaved = next;
+      if (cwSnap && cwSnap.ended && String(cwSnap.ended.recAt) === String(at)) {
+        cwSnap.ended.recall = next;
+        cwSnap.ended.recRev = serverRev || (Number(cwSnap.ended.recRev) || 0);
+      }
+      return cwFetch().then(() => {
+        if (cwAt === 'focus') cwRenderFocus();
+        return true;
+      });
+    };
     setInterval(cwFocusTick, 1000);
     cwShow('chat');
     cwFetch().then(() => { cwBadges(); cwPaintNow(); cwPaintChrome(); });
@@ -11293,6 +12421,7 @@
   window.__cw = function (kind) { if (kind) cwShow(kind); return { at: cwAt, page: !!document.body.classList.contains('cw-page'),
     navOpen: document.body.classList.contains('cw-navopen'),
     chatScroll: ($('chatLog') || {}).scrollTop || 0 }; };
+  window.__planCheck = function (card, rows, snap) { return planValidate(card, rows, snap || cwSnap || {}); };
   window.__cwSub = cwOpenSub;
   window.__cwSnap = function () { return cwSnap; };
   window.__cwRefresh = cwRefreshFromMain;
@@ -11323,6 +12452,7 @@
       try {
         const d = JSON.parse(e.newValue);
         if (d && Array.isArray(d.chat)) DB.chat = d.chat;
+        if (d && Array.isArray(d.chatCut)) DB.chatCut = d.chatCut.slice(-500);
         if (d && Array.isArray(d.chatOld)) DB.chatOld = d.chatOld;
         if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
         if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {
@@ -11382,6 +12512,7 @@
       try {
         const d = JSON.parse(e.newValue);
         if (d && Array.isArray(d.chat)) DB.chat = d.chat;
+        if (d && Array.isArray(d.chatCut)) DB.chatCut = d.chatCut.slice(-500);
         if (d && Array.isArray(d.chatOld)) DB.chatOld = d.chatOld;
         if (d && typeof d.chatResetAt === 'string') DB.chatResetAt = d.chatResetAt;
         if (d && (Array.isArray(d.chat) || Array.isArray(d.chatOld))) {

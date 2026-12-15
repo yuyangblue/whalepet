@@ -54,6 +54,22 @@
     return TOOL_INTENT.test(String(text == null ? '' : text));
   }
 
+  /* v178：明确记忆请求先走本地，不依赖模型 Key。
+     add=记住…，update=把…改成…，delete=忘掉…，ignore=不用记…。
+     只认句首的动作，避免把转述或问句当成写入。 */
+  function memoryIntentOf(text) {
+    var t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    if (/^(不用记|别记|不要记|不用保存|别保存|先别记|忘了这条|忘掉这条)/.test(t)) return { action: 'ignore' };
+    var up = /^把(.{1,40}?)(?:改成|改为|换成)(.{1,40})$/.exec(t);
+    if (up) return { action: 'update', from: up[1].trim(), to: up[2].trim() };
+    var del = /^(?:忘掉|忘了|删掉记忆|删掉)[：:，,\s]*(.+)$/.exec(t);
+    if (del) return { action: 'delete', keyword: del[1].trim() };
+    var add = /^(?:请|帮我|麻烦)?(?:记住|记一下|记下|记下来|帮我记住|别忘了)[：:，,\s]*(.+)$/.exec(t);
+    if (add && add[1].trim()) return { action: 'add', text: add[1].trim() };
+    return null;
+  }
+
   var FG_SELF = '鲸鱼娘.exe';
   var FG_RULES = [
     ['写代码', ['code.exe', 'cursor.exe', 'pycharm64.exe', 'idea64.exe', 'clion64.exe',
@@ -405,6 +421,7 @@
 
   return {
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools, intentOf: intentOf,
+    memoryIntentOf: memoryIntentOf,
     FG_SELF: FG_SELF, FG_RULES: FG_RULES, fgKindOf: fgKindOf, isFun: isFun,
     bigrams: bigrams, scoreLines: scoreLines, recallLines: recallLines,
     vtuple: vtuple, cmpVer: cmpVer, isNewer: isNewer,

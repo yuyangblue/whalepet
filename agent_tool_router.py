@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+"""Python Agent 的统一工具入口。
+
+Agent 只认识一个出口：`AgentToolRouter.call()`。具体落到哪一层由路由决定：
+
+- `backend`：搜索、读文件、写文件、列目录，直接在 Python 里执行；
+- `plugin`：插件宿主注册的工具；
+- `learn_confirm`：需要主人点头的学习写入，交给 ActionCenter 出确认卡；
+- `learn_ui`：学习类 UI 动作，独立聊天窗里重定向到主窗；
+- `ui`：页面里的 `window.__toolExec`。
+
+路由只负责分发，不改变原有审批、窗口和返回格式。保留这些边界是有意的：
+后端工具仍由 `_tool_backend` 执行，文件写入由 ActionCenter 生成动作卡
+（`autoApprove` 时仍直接写），学习写入仍由 `learn_propose` 生成 action_id，
+插件/UI 的有副作用动作会先包装成 `plugin_tool` / `ui_tool` 动作卡，
+只读工具直接执行；UI 工具仍有 25 秒看门狗。
+"""
+from __future__ import annotations
+
+import json
+import threading
+
+
+BACKEND = "backend"
+PLUGIN = "plugin"
+LEARN_CONFIRM = "learn_confirm"
+LEARN_UI = "learn_ui"
+UI = "ui"
+
+# 有副作用的插件/UI 工具：路由先交给 ActionCenter 出卡，确认后再执行。
+# 只读工具不在这里，避免把查状态也变成审批。
+PLUGIN_CONFIRM = {
+    "app_open", "clip_set", "code_run", "fs_write", "fs_trash",
+    "qq_send", "wx_send",
+    # 插件宿主对外暴露的是带 px_ 前缀的名字；两套都收，避免不同入口漏审批。
+    "px_app_open", "px_clip_set", "px_code_run", "px_fs_write", "px_fs_trash",
+    "px_qq_send", "px_wx_send",
+}
+UI_CONFIRM = {
+    "persona_set", "todo_delete", "week_save", "mistake_add", "mistake_delete",
+    "due_update", "due_delete", "course_add", "course_update", "course_delete",
+    "due_add", "checkin_mark", "checkin_add", "schedule_add", "schedule_update",
+    "schedule_delete", "memory_add", "memory_delete", "goal_add", "goal_update", "inbox_ack",
+}
+
+SCOPE_LABELS = {
+    BACKEND: "Python 后端",
+    PLUGIN: "插件",
+    LEARN_CONFIRM: "学习写入（确认卡）",
+    LEARN_UI: "学习 UI（主窗）",
+    UI: "页面 UI",
+}
+
+
+class ToolRoute:
+    """一次工具调用的静态路由信息。"""
+
+    __slots__ = ("name", "scope", "approval", "known")
+
+    def __init__(self, name, scope, approval="none", known=True):
+        self.name = str(name or "")
+        self.scope = scope
+        self.approval = approval
+        self.known = bool(known)
+
+    def as_dict(self):
+        return {
+            "name": self.name,
+            "scope": self.scope,
+            "label": SCOPE_LABELS.get(self.scope, self.scope),
+            "approval": self.approval,
+            "known": self.known,
+        }
+
+
+class AgentToolRouter:
+    """把 Agent 工具分发给 Python、插件、ActionCenter 或页面。"""
+
+    def __init__(self, api, backend_tools, learn_tools, learn_confirm,
+                 plugin_host=None, plugin_confirm=(), ui_confirm=(),
+                 declared_tools=(), timeout=25):
+        self.api = api
+        self.backend_tools = set(backend_tools or ())
+        self.learn_tools = set(learn_tools or ())
+        self.learn_confirm = set(learn_confirm or ())
+        self.plugin_confirm = set(plugin_confirm or ())
+        self.ui_confirm = set(ui_confirm or ())
+        self._plugin_host = plugin_host or (lambda: None)
+        self.declared_tools = set(declared_tools or ())
+        self.timeout = max(1, int(timeout or 25))
+
+    # ---------- 路由 ----------
+    def _host(self):
+        try:
+            host = self._plugin_host() if callable(self._plugin_host) else self._plugin_host
+            return host
+        except Exception:
+            return None
+
+    def resolve(self, name):
+        name = str(name or "").strip()
+        if name in self.backend_tools:
+            approval = "owner" if name in ("file_write", "note_append") else "none"
+            return ToolRoute(name, BACKEND, approval)
+        host = self._host()
+        if host is not None and host.has_tool(name):
+            approval = "confirm" if name in self.plugin_confirm else "none"
+            return ToolRoute(name, PLUGIN, approval)
+        if name in self.learn_confirm:
+            return ToolRoute(name, LEARN_CONFIRM, "confirm")
+        if name in self.learn_tools:
+            approval = "confirm" if name in self.ui_confirm else "none"
+            return ToolRoute(name, LEARN_UI, approval)
+        approval = "confirm" if name in self.ui_confirm else "none"
+        return ToolRoute(name, UI, approval, known=(name in self.declared_tools))
+
+    def describe(self, name):
+        return self.resolve(name).as_dict()
+
+    def catalog(self, plugin_specs=None):
+        """返回声明工具的路由表；插件工具按当前实际注册情况动态追加。"""
+
+        names = set(self.declared_tools)
+        names.update(self.backend_tools)
+        names.update(self.learn_tools)
+        names.update(self.learn_confirm)
+        if plugin_specs is None:
+            host = self._host()
+            try:
+                plugin_specs = host.tool_specs() if host is not None else []
+            except Exception:
+                plugin_specs = []
+        for spec in plugin_specs or []:
+            try:
+                fn = spec.get("function") or {}
+                if fn.get("name"):
+                    names.add(str(fn["name"]))
+            except Exception:
+                continue
+        items = []
+        for name in sorted(names):
+            route = self.resolve(name)
+            item = route.as_dict()
+            item["available"] = bool(route.known or route.scope == PLUGIN)
+            items.append(item)
+        return items
+
+    # ---------- 执行 ----------
+    def call(self, name, args=None, win=None, approved=False):
+        name = str(name or "").strip()
+        args = args if isinstance(args, dict) else {}
+        route = self.resolve(name)
+
+        # 插件/UI 的有副作用动作：先交给 ActionCenter 出确认卡。
+        # 学习写入有自己的 learn_propose 和任务 guard，不能包成通用 UI 动作。
+        if (route.approval == "confirm" and not approved
+                and route.scope in (PLUGIN, LEARN_UI, UI)):
+            return self._propose_tool_action(route, name, args, win)
+
+        if route.scope == BACKEND:
+            return self.api._tool_backend(name, args, win)
+
+        if route.scope == PLUGIN:
+            return self.execute_plugin(name, args)
+
+        if route.scope == LEARN_CONFIRM:
+            win = win or getattr(self.api, "_window", None)
+            if win is None:
+                return {"ok": False, "summary": "页面还没就绪"}
+            pr = self.api.learn_propose(name, args, win)
+            if pr.get("ok"):
+                return {
+                    "ok": False,
+                    "need_approve": True,
+                    "token": pr["token"],
+                    "summary": "已在聊天里摆好确认卡：%s。主人点「允许」才算做成，先别说已经办好了。" % pr.get("desc"),
+                }
+            return pr
+
+        if route.scope == LEARN_UI and not approved:
+            win = win or getattr(self.api, "_window", None)
+            if win is None:
+                return {"ok": False, "summary": "页面还没就绪"}
+            main = getattr(self.api, "_window", None)
+            if win is not main and main is not None:
+                log = getattr(self.api, "_dbg", None)
+                if callable(log):
+                    log("[learn] redirect tool %s -> main window" % name)
+                win = main
+            if win is None:
+                return {"ok": False, "summary": "主窗还没就绪"}
+
+        # UI 工具：页面执行 + 看门狗。已确认的 UI 动作也走这里。
+        return self.execute_ui(name, args, win)
+
+    def _propose_tool_action(self, route, name, args, win):
+        kind = "plugin_tool" if route.scope == PLUGIN else "ui_tool"
+        payload = {"kind": kind, "args": {"name": name, "args": args}}
+        desc_fn = getattr(self.api, "_tool_action_desc", None)
+        if callable(desc_fn):
+            payload["desc"] = desc_fn(kind, payload["args"])
+        rec = self.api.action_propose(payload, win=win)
+        if rec.get("ok"):
+            return {
+                "ok": False,
+                "need_approve": True,
+                "token": rec.get("action_id") or "",
+                "action_id": rec.get("action_id") or "",
+                "summary": rec.get("summary") or (payload.get("desc") or name) + "，等主人点头",
+            }
+        return rec
+
+    def execute_plugin(self, name, args=None):
+        host = self._host()
+        if host is None:
+            return {"ok": False, "summary": "插件宿主没起来"}
+        return host.call_tool(str(name or ""), args if isinstance(args, dict) else {})
+
+    def execute_ui(self, name, args=None, win=None):
+        name = str(name or "").strip()
+        args = args if isinstance(args, dict) else {}
+        win = win or getattr(self.api, "_window", None)
+        if win is None:
+            return {"ok": False, "summary": "页面还没就绪"}
+        payload = json.dumps({"name": name, "args": args}, ensure_ascii=False)
+        js = "window.__toolExec ? window.__toolExec(%s) : null" % json.dumps(payload)
+        box = {}
+
+        def work():
+            try:
+                box["v"] = win.evaluate_js(js)
+            except Exception as ex:  # noqa: BLE001
+                box["e"] = ex
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        thread.join(self.timeout)
+        if thread.is_alive():
+            return {"ok": False, "summary": "工具「%s」超时没返回" % name}
+        if "e" in box:
+            log = getattr(self.api, "_dbg", None)
+            if callable(log):
+                log("[agent] tool %s error %r" % (name, box["e"]))
+            return {"ok": False, "summary": "工具执行出错：%s" % str(box["e"])[:100]}
+        value = box.get("v")
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except Exception:
+                return {"ok": False, "summary": str(value)[:160]}
+        if isinstance(value, dict):
+            return value
+        if value is None:
+            return {"ok": False, "summary": "页面没有 __toolExec（版本太旧）"}
+        return {"ok": bool(value), "summary": str(value)[:160]}

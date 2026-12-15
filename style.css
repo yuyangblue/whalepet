@@ -936,6 +936,7 @@ body.collapsed #miniClock{bottom:-54px}
 #chatBox{
   display:flex;flex-direction:column;height:100%;min-height:0;position:relative;
 }
+#chatMount{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 #chatHead{
   display:flex;align-items:center;gap:6px;flex:0 0 auto;
   padding:0 2px 6px;border-bottom:1px solid var(--line);margin-bottom:6px;
@@ -1055,6 +1056,53 @@ body.chatonly #chatStatus{display:flex}
 }
 #chatSend:hover{filter:brightness(1.06)}
 #chatSend:disabled{opacity:.55;cursor:default;filter:none}
+
+/* v184：附件。拖进来 / 粘贴 / 回形针三条路都落到同一条「先放收件箱」的通道，
+   输入框上方只显示文件名、大小和一个 ×，不占聊天区高度。 */
+#chatAttach{
+  flex:0 0 auto;border:1px solid var(--line);background:rgba(255,255,255,.8);
+  border-radius:9px;padding:0 8px;cursor:pointer;font-size:12px;line-height:1;
+  color:var(--ink);
+}
+#chatAttach:hover{border-color:var(--blue);background:#fff}
+#chatAttach:disabled{opacity:.5;cursor:default}
+.attach-bar{
+  display:flex;flex-wrap:wrap;gap:4px;align-items:center;
+  padding:3px 2px 4px;flex:0 0 auto;
+}
+.attach-bar[hidden]{display:none}
+.attach-chip{
+  display:inline-flex;align-items:center;gap:4px;max-width:100%;
+  background:#eef3ff;border:1px solid #cfdcf7;border-radius:8px;
+  padding:2px 5px;font-size:10px;color:#2c3f66;
+}
+.attach-chip b{
+  font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;cursor:pointer;
+}
+.attach-chip b:hover{text-decoration:underline}
+.attach-chip i{font-style:normal;color:#6a7a9c;font-size:9px;flex:0 0 auto}
+.attach-chip .ax{
+  border:0;background:transparent;color:#7b88a8;cursor:pointer;
+  font-size:11px;line-height:1;padding:0 1px;
+}
+.attach-chip .ax:hover{color:#c0453f}
+.attach-tip{font-size:9.5px;color:var(--mute)}
+.attach-err{font-size:9.5px;color:#c0453f}
+.drop-hint{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  border:1px dashed var(--blue);border-radius:9px;background:#eaf2ffd9;
+  font-size:11px;color:#3d5182;pointer-events:none;z-index:4;
+}
+#chatInputRow{position:relative}
+.msg-files{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
+.msg-file{
+  display:inline-flex;align-items:center;gap:3px;max-width:100%;
+  background:#eef3ff;border:1px solid #cfdcf7;border-radius:7px;
+  padding:1px 5px;font-size:9.5px;color:#2c3f66;
+}
+.msg-file i{font-style:normal;color:#6a7a9c;font-size:9px}
+body.chatonly .attach-chip,body.chatonly .msg-file{background:#e9efff;border-color:#d4dcf6;}
 #chatCfg{
   /* 留出头部那 33px：不然浮层把 ⚙ 盖住，只能靠「收起」关，点了没反应像坏了 */
   position:absolute;inset:33px 0 0 0;z-index:5;overflow-y:auto;
@@ -1733,6 +1781,7 @@ body.chatonly #chatStatus{display:flex}
   padding:7px 9px;margin:6px 0;font-size:10.5px;color:#5A4A32}
 .msg.approve.ok{background:rgba(232,244,235,.96);border-color:#BFDCC8}
 .msg.approve.no{background:rgba(246,238,234,.96);border-color:#E0CDC4}
+.msg.approve.bad{background:rgba(252,238,238,.96);border-color:#E7C4C4}
 .ap-t{line-height:1.45}
 .ap-id{font-style:normal;float:right;margin-left:6px;font-size:9px;letter-spacing:.04em;
   color:#8A7860;background:rgba(255,255,255,.75);border:1px solid #E6D3A8;border-radius:5px;padding:0 4px}
@@ -2754,6 +2803,16 @@ body.chatonly #cwScrim[hidden]{display:none!important}
   border:1px solid rgba(40,106,132,.2);border-radius:8px;padding:6px 9px;background:#fff;
 }
 .cwp-end input:focus{outline:1.5px solid rgba(40,106,132,.5);outline-offset:1px}
+.cwp-conflict{
+  margin-top:6px;padding:7px 8px;border:1px solid rgba(191,82,56,.35);border-radius:8px;
+  background:#FFF8F5;font-size:11px;color:#7A3B2A;
+}
+.cwp-conflict[hidden]{display:none}
+.cwp-conflict>div{display:flex;gap:6px;margin-top:5px}
+.cwp-conflict button{
+  font-family:inherit;font-size:10.5px;padding:4px 7px;cursor:pointer;
+  border:1px solid rgba(191,82,56,.3);background:#fff;color:#7A3B2A;border-radius:7px;
+}
 
 /* 周报按任务 */
 .wktask{
@@ -2833,6 +2892,11 @@ body.fx-ended .fxend-btns button{
   background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.24);color:#EEF5FB;
 }
 body.fx-ended .fxend-btns button:first-child{background:#F8FAFC;color:#223653;border-color:#F8FAFC;font-weight:600}
+@media (max-width: 460px){
+  body.fx-ended .fxend-btns{gap:4px;flex-wrap:wrap}
+  body.fx-ended .fxend-btns button{padding:6px 2px;font-size:10.5px;letter-spacing:-.2px}
+  body.fx-ended .fxend-btns button:first-child{flex:1 0 100%}
+}
 body.fx-ended #fxRecall{margin:2px 0 0;color:#D7E4F0}
 body.fx-ended #fxRecall summary{color:#D7E4F0;font-size:11px}
 body.fx-ended #fxRecall input{
@@ -3326,3 +3390,164 @@ body:not(.chatonly) #chatHead .ch-acts button#chatPop::after{content:"放大"}
 }
 #chatLog .m-edit-btns button[data-mact=save]{background:#285F86;border-color:#285F86;color:#fff}
 #chatLog .m-edit-note{font-size:10px;color:#8B98A7}
+/* v167：窄窗抽屉关闭后不该留导航列。后面的 A 方案规则会覆盖早期窄窗规则，
+   所以这一组必须放在文件末尾，专门把单列布局钉住。 */
+@media (max-width:699px){
+  body.chatonly #panel{display:grid;grid-template-columns:minmax(0,1fr)}
+  body.chatonly #views{grid-column:1;min-width:0}
+  body.chatonly #cwPages{left:0}
+  body.chatonly #cwNav{
+    position:fixed;inset:0 auto 0 0;width:186px;z-index:40;
+    transform:translateX(-102%);transition:transform .16s ease;
+    box-shadow:10px 0 28px -14px rgba(20,30,40,.4);
+  }
+  body.chatonly.cw-navopen #cwNav{transform:none}
+}
+
+/* 待办安排。日期只决定哪天做，提醒开关决定是否写入提醒时刻。 */
+.todo-form {
+  display:grid; gap:8px; margin:0 0 12px; padding:10px;
+  border:1px solid #dce5f4; border-radius:14px; background:#f7faff;
+}
+.todo-form-top,.todo-form-options { display:flex; align-items:center; flex-wrap:wrap; gap:7px; min-width:0; }
+.todo-form-top input,.todo-remind-time input {
+  min-width:0; min-height:32px; padding:6px 9px; border:1px solid #cddaf0;
+  border-radius:8px; background:#fff; color:#213450; font:inherit;
+}
+.todo-form-top input { flex:1 1 125px; }
+.todo-form button,.todo-schedule-edit {
+  border:0; border-radius:8px; padding:6px 9px; cursor:pointer; font:inherit;
+}
+.todo-form .todo-save {
+  min-height:32px; color:white; font-weight:650; background:linear-gradient(110deg,#3c69c3,#5351b4);
+}
+.todo-form button:disabled { opacity:.55; cursor:wait; }
+.todo-form .todo-date-trigger,.todo-schedule-edit {
+  color:#24447a; background:#eaf0fd; font-size:11.5px;
+}
+.todo-form .todo-date-trigger::after { content:"▾"; margin-left:7px; color:#5271aa; }
+.todo-form .todo-date-trigger.selected { background:#e1eafd; }
+.todo-form .todo-form-cancel { color:#655c83; background:#f0edf7; font-size:11.5px; }
+.todo-remind-switch,.todo-remind-time { display:flex; align-items:center; gap:6px; color:#394d71; font-size:11.5px; }
+.todo-remind-switch { border-radius:8px; padding:4px 7px; min-height:28px; background:#eef2f9; cursor:pointer; }
+.todo-remind-switch:has(input:checked) { color:#3c337c; background:#ede9fc; }
+.todo-remind-switch input { width:13px; height:13px; margin:0; accent-color:#544eba; cursor:pointer; }
+.todo-remind-time { flex-wrap:wrap; }
+.todo-remind-time[hidden],.todo-form [hidden] { display:none; }
+.todo-form-status { margin:0; font-size:11.5px; color:#a23d55; }
+.todo-schedule-meta { display:flex; flex-wrap:wrap; gap:4px; margin-top:3px; }
+.todo-schedule-meta span { font-size:10px; color:#41567e; background:#eaf0fc; padding:2px 6px; border-radius:6px; }
+.todo-schedule-meta .todo-reminder-chip { background:#f2eafa; color:#5b3f84; }
+body:not(.chatonly) .todo-schedule-edit { flex:none; padding:4px 6px; }
+.cwp-item-text { flex:1 1 110px; min-width:0; overflow-wrap:anywhere; }
+#cwPages .cwp-item-text b { display:block; }
+#cwPages .cwp-item:has(.todo-schedule-meta) { flex-wrap:wrap; }
+#cwPages .todo-form { padding:13px; border-radius:16px; font-size:13px; }
+#cwPages .todo-form .todo-save { padding-inline:13px; }
+.todo-picker {
+  position:fixed; z-index:150; width:min(280px,calc(100vw - 16px)); max-height:calc(100vh - 16px);
+  overflow:auto; padding:11px; border:1px solid #d1def6; border-radius:17px;
+  background:#fbfcff; color:#202f55; box-shadow:0 16px 38px rgba(33,48,101,.23);
+}
+.todo-picker[hidden] { display:none; }
+.todo-picker-head,.todo-picker-shortcuts { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.todo-picker-head { padding:2px 3px 8px; color:#303d75; }
+.todo-picker-head b { font-size:13px; }
+.todo-picker button { border:0; background:transparent; font:inherit; color:inherit; border-radius:8px; cursor:pointer; }
+.todo-picker-head button { width:29px; height:29px; background:#eaf0ff; font-size:18px; line-height:1; }
+.todo-picker-week,.todo-picker-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; text-align:center; }
+.todo-picker-week { padding:3px 0; color:#586685; font-size:10px; }
+.todo-picker-days button { min-height:30px; font-size:12px; font-variant-numeric:tabular-nums; }
+.todo-picker-days button[aria-current="date"] { box-shadow:inset 0 0 0 1px #839fea; color:#294c91; }
+.todo-picker button:hover { background:#e5edff; }
+.todo-picker-days button[aria-pressed="true"] { background:linear-gradient(135deg,#426ad1,#6555bd); color:#fff; font-weight:650; }
+.todo-picker-shortcuts { margin-top:8px; padding-top:8px; border-top:1px solid #e3e9fa; }
+.todo-picker-shortcuts button { padding:5px 6px; font-size:11px; color:#394e88; }
+.todo-form :focus-visible,.todo-picker :focus-visible,.todo-schedule-edit:focus-visible {
+  outline:2px solid #536be0; outline-offset:1px;
+}
+
+/* 聊天工作台。蓝紫光晕和深色导航分隔区域，消息与计划卡仍使用清晰的实色阅读面。 */
+body.chatonly {
+  --chat-ink:#223052; --chat-muted:#515f7f; --chat-edge:#d8def1; --chat-accent:#375ec4;
+  color:var(--chat-ink); background:#eef2ff;
+}
+body.chatonly #panel { background:#eef2ff; }
+body.chatonly #cwNav {
+  color:#dce5ff; border-right:1px solid #3b4778;
+  background:radial-gradient(ellipse at 4% 0%, #4558ac 0%, transparent 48%),
+             radial-gradient(ellipse at 100% 82%, #36336a 0%, transparent 58%),
+             linear-gradient(160deg,#1d284f,#1a2548 58%,#29234c);
+}
+body.chatonly .cw-brand { padding-bottom:15px; }
+body.chatonly .cw-brand b { color:#f5f7ff; }
+body.chatonly .cw-brand em { color:#aebeea; }
+body.chatonly .cw-av { background:#e9edff; box-shadow:0 0 0 2px #9fb2ff88,0 3px 12px #151c3f75; }
+body.chatonly #cwNav .cw-item { color:#dce5ff; border-radius:9px; padding-left:10px; }
+body.chatonly #cwNav .cw-item:hover,body.chatonly .cw-fold summary:hover { background:#a4b7ff24; color:white; }
+body.chatonly #cwNav .cw-item.on {
+  color:#fff; font-weight:650; background:linear-gradient(110deg,#4566c4,#5951ae);
+  box-shadow:0 4px 12px #0e193b53,inset 0 0 0 1px #bdc6ff38;
+}
+body.chatonly .cw-item em { color:#f2f5ff; background:#899bdb35; }
+body.chatonly .cw-fold,.cw-bottom { border-top-color:#8294ce42; }
+body.chatonly .cw-fold summary,body.chatonly .cw-fold summary::after { color:#bccef1; }
+body.chatonly #cwScrim { background:rgba(26,34,60,.24); backdrop-filter:blur(2px); }
+body.chatonly #views,body.chatonly #chatBox { background:#f0f3ff; }
+body.chatonly #chatHead {
+  background:radial-gradient(ellipse at 84% 0%,#d9e3ff 0%, transparent 72%),
+             linear-gradient(108deg,#f8faff,#efedff);
+  border-bottom:1px solid #dbe2f7;
+}
+body.chatonly #chatHead .ch-av { background:#e4edfe; box-shadow:0 0 0 1px #9aaee7; }
+body.chatonly #chatHead .ch-id b { color:#263561; }
+body.chatonly #chatHead .ch-state span { color:#525f80; }
+body.chatonly #chatHead .ch-acts button { color:#425790; }
+body.chatonly #chatHead .ch-acts button:hover { background:#e2e9ff; border-color:#cbd6f6; }
+body.chatonly #chatStrip {
+  background:linear-gradient(95deg,#e4edff,#eeebff 65%,#eaf4ff);
+  border-bottom:1px solid #d3ddf6; color:#3b4b73;
+}
+body.chatonly #chatStrip strong { color:#364ea6; font-weight:700; }
+body.chatonly #chatStrip span,body.chatonly #chatStrip button { color:#344b7e; }
+body.chatonly #chatWrap {
+  background:radial-gradient(ellipse at 88% 1%,#dbe7ff 0%,transparent 43%),
+             radial-gradient(ellipse at 6% 94%,#e6e1fa 0%,transparent 50%),
+             linear-gradient(150deg,#f3f7ff,#f5f5ff 63%,#edf2ff);
+}
+body.chatonly #chatLog { background:transparent; }
+body.chatonly #chatLog .msg.pet {
+  color:#233254; background:#fff; border:1px solid #dbe2f5; border-radius:4px 15px 15px 15px;
+  box-shadow:0 3px 12px #313f7c11; padding:9px 12px;
+}
+body.chatonly #chatLog .msg.me {
+  color:#213666; background:linear-gradient(110deg,#dce9ff,#e7ddff);
+  border:1px solid #ccd9f8; border-radius:15px 4px 15px 15px;
+}
+body.chatonly #chatLog .msg.act,body.chatonly #chatLog .msg.sys { color:#4e6087; }
+body.chatonly #chatLog .msg.plan { border-color:#cad6f2; border-radius:15px; box-shadow:0 6px 20px #38498814; }
+body.chatonly #chatLog .msg.plan .pl-head { background:linear-gradient(105deg,#e8eeff,#f4efff); }
+body.chatonly #chatLog .msg.plan .pl-head b { color:#304782; }
+body.chatonly #chatLog .msg.plan .pl-acts { background:#f4f6fd; }
+body.chatonly #chatLog .msg.plan .pl-primary { color:#fff; background:linear-gradient(115deg,#3c66bd,#554bb2); }
+body.chatonly #chatLog .msg.plan .pl-primary:disabled { opacity:.6; }
+body.chatonly #chatChips,body.chatonly #chatInputRow { background:#f5f7ff; }
+body.chatonly #chatChips .chip {
+  background:#e9efff; color:#3d5182; border-color:#d4dcf6;
+}
+body.chatonly #chatInput { background:#fff; border-color:#cbd8f3; color:#223052; }
+body.chatonly #chatInput:focus { border-color:#7189d8; box-shadow:0 0 0 3px #cbd6fb90; }
+body.chatonly #chatSend {
+  color:#fff; background:linear-gradient(125deg,#395fc0,#604eac); box-shadow:0 3px 9px #3a51923c;
+}
+body.chatonly #chatSend:hover { background:linear-gradient(125deg,#2b4da9,#514299); }
+body.chatonly #cwPages,body.chatonly #cwAside { background:#f2f5ff; border-color:#d8def1; }
+body.chatonly .cwp-head { background:linear-gradient(100deg,#e3edff,#f0ebff); }
+body.chatonly :is(button,textarea,summary,input):focus-visible { outline:2px solid #617ade; outline-offset:2px; }
+
+/* Vue 聊天区沿用原窗口的弹性布局。 */
+#chatMount{display:contents}
+#chatLog > .chat-vue{
+  display:flex;flex-direction:column;gap:6px;width:100%;min-height:100%;flex:1 1 auto;
+}
+#chatLog > .chat-vue > .msg-slot{display:contents}

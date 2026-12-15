@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS msgs (
   at     TEXT,
   at_ms  INTEGER NOT NULL DEFAULT 0,
   think  TEXT,
-  secs   INTEGER
+  secs   INTEGER,
+  hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_msgs_at ON msgs(at_ms, seq);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -48,6 +49,23 @@ E_DB = 'E_DB'
 def _hash_id(role, at, text):
     raw = ('%s\x01%s\x01%s' % (role or '', at or '', text or '')).encode('utf-8')
     return 'h' + hashlib.sha1(raw).hexdigest()[:16]
+
+
+def _files_json(files):
+    """附件只留名字/路径/大小/类型，最多 6 条；不存正文，别把库撑大。"""
+    if not isinstance(files, list) or not files:
+        return None
+    out = []
+    for f in files[:6]:
+        if not isinstance(f, dict):
+            continue
+        name = str(f.get('name') or '')[:200]
+        path = str(f.get('path') or '')[:500]
+        if not name and not path:
+            continue
+        out.append({'name': name, 'path': path, 'kb': int(f.get('kb') or 0),
+                    'kind': str(f.get('kind') or 'other')[:20]})
+    return json.dumps(out, ensure_ascii=False) if out else None
 
 
 def _at_ms(at):
@@ -93,6 +111,16 @@ class ChatStore:
             except Exception:
                 pass
             self._db.executescript(SCHEMA)
+            try:
+                cols = [r['name'] for r in self._db.execute('PRAGMA table_info(msgs)').fetchall()]
+                if 'hidden' not in cols:
+                    self._db.execute('ALTER TABLE msgs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
+                # v184：附件的名字/路径跟着消息存一份，重开窗口和搜索都还能看到当时发了什么
+                if 'files' not in cols:
+                    self._db.execute('ALTER TABLE msgs ADD COLUMN files TEXT')
+                self._db.execute('CREATE INDEX IF NOT EXISTS idx_msgs_visible ON msgs(hidden, at_ms, seq)')
+            except Exception:
+                pass
             self._db.commit()
         return self._db
 
@@ -130,10 +158,11 @@ class ChatStore:
                         skipped += 1
                         continue
                     db.execute(
-                        'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs) VALUES(?,?,?,?,?,?,?,?)',
+                        'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,files) VALUES(?,?,?,?,?,?,?,?,?)',
                         (mid, seq, role, text[:12000], at, _at_ms(at),
                          (str(m.get('think'))[:2000] if m.get('think') else None),
-                         (int(m.get('secs') or 0) if m.get('secs') else None)))
+                         (int(m.get('secs') or 0) if m.get('secs') else None),
+                         _files_json(m.get('files'))))
                     seq += 1
                     added += 1
                     rows.append(mid)
@@ -157,10 +186,10 @@ class ChatStore:
                 if not r:
                     return {'ok': False, 'err': '没有这条消息：%s' % before_id, 'code': E_BAD_ARG}
                 cur = db.execute(
-                    'SELECT * FROM msgs WHERE (at_ms < ?) OR (at_ms = ? AND seq < ?) '
+                    'SELECT * FROM msgs WHERE hidden=0 AND ((at_ms < ?) OR (at_ms = ? AND seq < ?)) '
                     'ORDER BY at_ms DESC, seq DESC LIMIT ?', (r['at_ms'], r['at_ms'], r['seq'], limit + 1))
             else:
-                cur = db.execute('SELECT * FROM msgs ORDER BY at_ms DESC, seq DESC LIMIT ?', (limit + 1,))
+                cur = db.execute('SELECT * FROM msgs WHERE hidden=0 ORDER BY at_ms DESC, seq DESC LIMIT ?', (limit + 1,))
             rows = [self._row(x) for x in cur.fetchall()]
         has = len(rows) > limit
         rows = rows[:limit]
@@ -175,7 +204,7 @@ class ChatStore:
         with self._lock:
             db = self._conn()
             cur = db.execute(
-                "SELECT * FROM msgs WHERE text LIKE ? ORDER BY at_ms DESC, seq DESC LIMIT ?",
+                "SELECT * FROM msgs WHERE hidden=0 AND text LIKE ? ORDER BY at_ms DESC, seq DESC LIMIT ?",
                 ('%' + key.replace('%', r'\%').replace('_', r'\_') + '%', limit))
             rows = [self._row(x) for x in cur.fetchall()]
         return {'ok': True, 'rows': list(reversed(rows)), 'n': len(rows)}
@@ -183,7 +212,7 @@ class ChatStore:
     def count(self):
         with self._lock:
             db = self._conn()
-            n = db.execute('SELECT COUNT(*) AS n FROM msgs').fetchone()['n']
+            n = db.execute('SELECT COUNT(*) AS n FROM msgs WHERE hidden=0').fetchone()['n']
         return {'ok': True, 'n': int(n)}
 
     def tail(self, n=60):
@@ -192,7 +221,7 @@ class ChatStore:
     def all(self):
         with self._lock:
             db = self._conn()
-            cur = db.execute('SELECT * FROM msgs ORDER BY at_ms ASC, seq ASC')
+            cur = db.execute('SELECT * FROM msgs WHERE hidden=0 ORDER BY at_ms ASC, seq ASC')
             return [self._row(x) for x in cur.fetchall()]
 
     @staticmethod
@@ -202,7 +231,142 @@ class ChatStore:
             out['think'] = r['think']
         if r['secs']:
             out['secs'] = int(r['secs'])
+        try:
+            files = json.loads(r['files']) if ('files' in r.keys() and r['files']) else None
+        except Exception:
+            files = None
+        if files:
+            out['files'] = files
         return out
+
+    # ---------- 分支撤下（v167） ----------
+    def hide_ids(self, ids):
+        """按稳定 id 撤下旧分支消息。记录还在库里，只从普通历史/搜索/导出里隐藏。"""
+        if isinstance(ids, str):
+            ids = [ids]
+        ids = [str(x) for x in (ids or []) if str(x or '').strip()]
+        if not ids:
+            return {'ok': True, 'hidden': 0}
+        with self._lock:
+            db = self._conn()
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                marks = ','.join('?' for _ in ids)
+                cur = db.execute('UPDATE msgs SET hidden=1 WHERE hidden=0 AND id IN (%s)' % marks, ids)
+                n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                db.commit()
+            except Exception as ex:
+                db.rollback()
+                return {'ok': False, 'err': '撤下失败：%s' % ex, 'code': E_DB}
+        return {'ok': True, 'hidden': n}
+
+    def hide_after(self, mid):
+        """编辑某条后撤下它和它之后的整条旧分支。按 (at_ms, seq) 定顺序。"""
+        mid = str(mid or '')
+        if not mid:
+            return {'ok': False, 'err': '没有消息 id', 'code': E_BAD_ARG}
+        with self._lock:
+            db = self._conn()
+            r = db.execute('SELECT at_ms, seq FROM msgs WHERE id=?', (mid,)).fetchone()
+            if not r:
+                return {'ok': True, 'hidden': 0, 'missing': True}
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                cur = db.execute(
+                    'UPDATE msgs SET hidden=1 WHERE hidden=0 AND '
+                    '((at_ms > ?) OR (at_ms = ? AND seq >= ?))',
+                    (r['at_ms'], r['at_ms'], r['seq']))
+                n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                db.commit()
+            except Exception as ex:
+                db.rollback()
+                return {'ok': False, 'err': '撤下失败：%s' % ex, 'code': E_DB}
+        return {'ok': True, 'hidden': n}
+
+    def replace_branch(self, mid, msg):
+        """编辑上游：同一事务里撤下 mid 及之后，并写入重发的新用户消息。"""
+        mid = str(mid or '')
+        if not mid:
+            return {'ok': False, 'err': '没有消息 id', 'code': E_BAD_ARG}
+        if not isinstance(msg, dict):
+            return {'ok': False, 'err': '新消息格式不对', 'code': E_BAD_ARG}
+        text = str(msg.get('text') or '')
+        if not text.strip():
+            return {'ok': False, 'err': '新消息是空的', 'code': E_NO_TEXT}
+        role = str(msg.get('role') or 'user')
+        at = str(msg.get('at') or '')
+        new_id = str(msg.get('id') or '') or _hash_id(role, at, text)
+        receipt_key = 'branch_edit:' + new_id
+        request = [mid, role, at, text, msg.get('think'), msg.get('secs')]
+        fingerprint = hashlib.sha256(
+            json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        ).hexdigest()
+        with self._lock:
+            db = self._conn()
+            hidden_ids = []
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                cached = db.execute('SELECT v FROM meta WHERE k=?', (receipt_key,)).fetchone()
+                if cached:
+                    receipt = json.loads(cached['v'])
+                    db.commit()
+                    if receipt['fingerprint'] != fingerprint:
+                        return {'ok': False, 'err': '编辑标识已用于另一条操作。', 'code': E_BAD_ARG}
+                    return receipt['result']
+                r = db.execute('SELECT at_ms, seq, hidden FROM msgs WHERE id=?', (mid,)).fetchone()
+                if r and r['hidden']:
+                    db.rollback()
+                    return {'ok': False, 'err': '这条消息的分支已经被更新，刷新后再编辑。', 'code': E_BAD_ARG}
+                if db.execute('SELECT id FROM msgs WHERE id=?', (new_id,)).fetchone():
+                    db.rollback()
+                    return {'ok': False, 'err': '新消息标识已存在，刷新后再编辑。', 'code': E_BAD_ARG}
+                if r:
+                    rows = db.execute(
+                        'SELECT id FROM msgs WHERE hidden=0 AND '
+                        '((at_ms > ?) OR (at_ms = ? AND seq >= ?))',
+                        (r['at_ms'], r['at_ms'], r['seq'])).fetchall()
+                    hidden_ids = [x['id'] for x in rows]
+                    db.execute(
+                        'UPDATE msgs SET hidden=1 WHERE hidden=0 AND '
+                        '((at_ms > ?) OR (at_ms = ? AND seq >= ?))',
+                        (r['at_ms'], r['at_ms'], r['seq']))
+                seq = self._next_seq(db)
+                db.execute(
+                    'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,hidden,files) '
+                    'VALUES(?,?,?,?,?,?,?,?,0,?)',
+                    (new_id, seq, role, text[:12000], at, _at_ms(at),
+                     (str(msg.get('think'))[:2000] if msg.get('think') else None),
+                     (int(msg.get('secs') or 0) if msg.get('secs') else None),
+                     _files_json(msg.get('files'))))
+                result = {'ok': True, 'hidden': len(hidden_ids), 'hidden_ids': hidden_ids,
+                          'added': 1, 'id': new_id}
+                db.execute('INSERT INTO meta(k,v) VALUES(?,?)', (
+                    receipt_key, json.dumps({'fingerprint': fingerprint, 'result': result}, ensure_ascii=False)))
+                db.commit()
+            except Exception as ex:
+                db.rollback()
+                return {'ok': False, 'err': '编辑分支失败：%s' % ex, 'code': E_DB}
+        return result
+
+    def unhide_ids(self, ids):
+        """失败回滚：把刚撤下的分支重新放回普通历史。"""
+        if isinstance(ids, str):
+            ids = [ids]
+        ids = [str(x) for x in (ids or []) if str(x or '').strip()]
+        if not ids:
+            return {'ok': True, 'shown': 0}
+        with self._lock:
+            db = self._conn()
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                marks = ','.join('?' for _ in ids)
+                cur = db.execute('UPDATE msgs SET hidden=0 WHERE hidden=1 AND id IN (%s)' % marks, ids)
+                n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                db.commit()
+            except Exception as ex:
+                db.rollback()
+                return {'ok': False, 'err': '恢复失败：%s' % ex, 'code': E_DB}
+        return {'ok': True, 'shown': n}
 
     # ---------- 老存档迁移 ----------
     def migrate(self, chat, chat_old=None):

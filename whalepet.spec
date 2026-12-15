@@ -29,23 +29,34 @@ a = Analysis(
         (str(BASE / "style.css"), "."),
         (str(BASE / "pure.js"), "."),
         (str(BASE / "app.js"), "."),
+        # v169：Vue 消息流构建产物，独立目录随包离线加载
+        (str(BASE / "webui"), "webui"),
         # 内置能力包（v128）：QQ / 微信消息桥，运行时按用户勾选加载
         (str(BASE / "plugins"), "plugins"),
         (str(BASE / "AUTHORS.md"), "."),
         (str(BASE / "NOTICE.md"), "."),
-        # v131：v130 的编译内核，main.py 里 marshal 载入执行
-        (str(BASE / "_core" / "main_core.dat"), "_core"),
     ],
     hiddenimports=[
         "webview.platforms.edgechromium",
         "webview.platforms.winforms",
         "schedule_import",
         "chat_store",
+        "action_center",
+        "domain_store",
+        "domain_service",
+        "attach_store",
+        "doc_read",
+        # v193：从 main.py 拆出的四个子系统（顶层 import 已能静态分析，这里按本仓约定显式列全）
+        "updater",
+        "static_server",
+        "whu_bridge",
+        "jwgl_import",
+        "pypdf",
         "plugins",
         "whu_import",
         "pystray._win32",
         "PIL._tkinter_finder",
-        # 内核里 import 的模块不会出现在 main.py 的静态分析里，这里显式列全
+        # Windows 宿主与标准库依赖，按本仓约定显式列全
         "ctypes", "ctypes.wintypes", "datetime", "functools", "hashlib",
         "html", "html.parser", "http.server", "json", "pathlib", "re",
         "shutil", "socketserver", "subprocess", "tempfile", "threading",

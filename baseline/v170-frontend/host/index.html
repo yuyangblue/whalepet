@@ -1,0 +1,904 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鲸鱼娘</title>
+<link rel="stylesheet" href="style.css?b=274"><link rel="icon" href="assets/icon-whale.png?b=3">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- 面板 -->
+  <section id="panel">
+    <!-- v156：独立聊天窗的左侧导航。宽窗常驻，窄窗收成抽屉（body.cw-navopen 打开） -->
+    <aside id="cwNav" aria-label="功能导航">
+      <div class="cw-brand">
+        <span class="cw-av" aria-hidden="true"><img src="assets/icon-whale.png?b=3" alt=""></span>
+        <div><b>鲸鱼娘</b><em>学习 · 记录 · 工具</em></div>
+      </div>
+      <nav class="cw-list">
+        <button class="cw-item on" type="button" data-cw="chat">聊天</button>
+        <div class="cw-primary">
+          <button class="cw-item" type="button" data-cw="today">今天<em id="cwBadgeToday" hidden></em></button>
+          <button class="cw-item" type="button" data-cw="todo">待办<em id="cwBadgeTodo" hidden></em></button>
+          <button class="cw-item" type="button" data-cw="focus">专注</button>
+          <button class="cw-item" type="button" data-sub="weekly">周复盘</button>
+        </div>
+        <div id="cwNow" class="cw-now" hidden>
+          <span>专注中</span><b id="cwNowText">—</b><em id="cwNowLeft"></em>
+        </div>
+        <details class="cw-fold">
+          <summary>记录</summary>
+          <button class="cw-item" type="button" data-sub="course">课表</button>
+          <button class="cw-item" type="button" data-sub="mistake">错题本</button>
+          <button class="cw-item" type="button" data-hist="1">聊天历史</button>
+          <button class="cw-item" type="button" data-sub="mind">记忆与目标</button>
+        </details>
+        <details class="cw-fold">
+          <summary>工具与审批</summary>
+          <button class="cw-item" type="button" data-sub="tasks">任务与审批</button>
+          <button class="cw-item" type="button" data-sub="files">文件与搜索</button>
+          <button class="cw-item" type="button" data-sub="plugins">插件</button>
+          <button class="cw-item" type="button" data-sub="note">随手记</button>
+        </details>
+      </nav>
+      <div class="cw-bottom">
+        <button class="cw-item" type="button" data-cfg="look">设置</button>
+      </div>
+    </aside>
+    <div id="cwScrim" hidden></div>
+
+    <header id="head">
+      <div id="clockBox">
+        <div class="hm"><span id="hh">00</span><i>:</i><span id="mm">00</span><span id="ss">00</span></div>
+        <div class="dt"><span id="date">—</span><b id="wd">—</b></div>
+        <div class="wx" id="wxBox" hidden><span id="wxIcon">·</span><span id="wxText">—</span></div>
+      </div>
+      <div id="wbtns">
+        <button class="wb" id="btnRole" title="角色：缩放 / 动作 / 换装" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        <div id="roleMenu" role="menu" aria-label="角色" hidden>
+          <button class="wb" id="btnZoomOut" role="menuitem" title="缩小角色">－</button>
+          <button class="wb" id="btnZoomIn" role="menuitem" title="放大角色">＋</button>
+          <button class="wb" id="btnAct" role="menuitem" title="让它做动作">▶</button>
+          <button class="wb" id="btnSkin" role="menuitem" title="换皮肤">✿</button>
+        </div>
+        <button class="wb" id="btnPin" title="置顶">◎</button>
+        <button class="wb" id="btnFold" title="收起面板">‹</button>
+        <button class="wb" id="btnQuit" title="退出">✕</button>
+      </div>
+    </header>
+
+    <nav id="tabs">
+      <button class="tab on" data-tab="cal">日历</button>
+      <button class="tab" data-tab="ck">打卡</button>
+      <button class="tab" data-tab="focus">专注</button>
+      <button class="tab" data-tab="todo">待办<span id="badge" hidden>0</span></button>
+      <button class="tab" data-tab="more">更多</button>
+      <button class="tab" data-tab="chat">聊天</button>
+    </nav>
+
+    <div id="views">
+      <div class="view on" data-view="cal">
+        <div id="nextUp" class="nextup">
+          <span class="nu-tag">下一步</span>
+          <b id="nuText">今天没有安排</b>
+          <em id="nuMeta"></em>
+          <button id="nuBtn" class="nu-btn" hidden>开始</button>
+        </div>
+        <div class="calbar">
+          <button class="nav" id="prevM">‹</button>
+          <b id="calTitle">—</b>
+          <button class="nav" id="nextM">›</button>
+        </div>
+        <div class="calwd"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div id="calGrid"></div>
+        <div id="calDayInfo" hidden>
+          <div class="dhead"><b id="diTitle">—</b><span id="diLunar"></span></div>
+          <div id="diChecks"></div>
+          <div class="dadd"><input id="diText" placeholder="给这天加待办" maxlength="20"><button class="mini" id="diAdd">＋</button></div>
+          <div id="diList"></div>
+        </div>
+        <div id="calTip">今天没有安排</div>
+      </div>
+
+      <div class="view" data-view="ck">
+        <div id="ckHero">
+          <button id="ckToday">○ 今天还没打卡</button>
+          <div class="cknums">
+            <div><b id="ckStreak">0</b><span>最长连续</span></div>
+            <div><b id="ckTotal">0</b><span>累计打卡</span></div>
+            <div><b id="ckMonth">0</b><span>今日完成</span></div>
+          </div>
+        </div>
+        <div id="ckBond">
+          <span id="bondHeart">♡</span>
+          <div class="bondMain">
+            <div class="bondLine"><b id="bondLv">初识</b><span id="bondTip">还在互相打量</span></div>
+            <div class="bondBar"><i id="bondFill"></i></div>
+            <div id="moodChip"><i id="moodDot"></i><span id="moodText">今天：平静 · 初识</span></div>
+          </div>
+        </div>
+        <div id="ckTasks"></div>
+        <div class="addrow">
+          <input id="ckNew" placeholder="新打卡任务（如：背单词）" maxlength="16">
+          <button class="mini" id="ckNewBtn">＋</button>
+        </div>
+        <div class="hint">每个任务独立记进度 · 点日期格子可补卡</div>
+      </div>
+
+      <div class="view" data-view="focus">
+        <div id="fxWrap">
+          <div id="fxTask" class="fxtask">自由专注</div>
+          <div id="fxRing">
+            <svg viewBox="0 0 120 120" id="fxSvg">
+              <defs>
+                <linearGradient id="fxGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#8FB9C9"></stop>
+                  <stop offset="60%" stop-color="#4A8199"></stop>
+                  <stop offset="100%" stop-color="#286A84"></stop>
+                </linearGradient>
+              </defs>
+              <circle cx="60" cy="60" r="52" class="fxTrack"></circle>
+              <circle cx="60" cy="60" r="52" class="fxBar" id="fxBar"></circle>
+            </svg>
+            <div class="fxCenter">
+              <b id="fxTime">25:00</b>
+              <span id="fxPhase">准备开始</span>
+            </div>
+          </div>
+          <div class="fxBtns">
+            <button id="fxMain">开始专注</button>
+            <button id="fxReset" class="ghost">重置</button>
+          </div>
+          <div id="fxEndCard" hidden>
+            <b id="fxEndTitle">这轮结束了</b>
+            <span id="fxEndTask"></span>
+            <div class="fxend-btns">
+              <button type="button" data-fxend="done">完成这件事</button>
+              <button type="button" class="ghost" data-fxend="again">再来一轮</button>
+              <button type="button" class="ghost" data-fxend="later">稍后继续</button>
+            </div>
+            <details id="fxRecall" hidden style="margin:8px 0 0">
+              <summary>专注回顾</summary>
+              <label for="fxRecallText" id="fxRecallLabel">用一句话记录刚才学会的一点。</label>
+              <input id="fxRecallText" maxlength="180" style="box-sizing:border-box;width:100%" placeholder="这轮我学会了…" />
+              <ul id="fxRecallHistory" aria-label="最近的学习回顾"></ul>
+            </details>
+          </div>
+          <div class="fxLens">
+            <button class="fxLen on" data-min="25">25</button>
+            <button class="fxLen" data-min="15">15</button>
+            <button class="fxLen" data-min="45">45</button>
+            <button class="fxLen" data-min="5">休息 5</button>
+          </div>
+          <label id="fxSoundRow" title="完成时响一声">
+            <input type="checkbox" id="fxSound" checked>
+            <span>提示音</span>
+          </label>
+          <div id="fxStats">
+            <div><b id="fxToday">0</b><span>今日轮次</span></div>
+            <div><b id="fxTodayMin">0</b><span>今日分钟</span></div>
+            <div><b id="fxWeek">0</b><span>本周分钟</span></div>
+          </div>
+          <div id="fxTip" class="hint">专注时它会安静陪着你，不去打扰</div>
+        </div>
+      </div>
+
+      <div class="view" data-view="more">
+        <div id="moreMenu" class="drawer">
+          <!-- 抽屉头：角色小图 + 一张会自己更新的便签（下一节课 / 最近倒数日） -->
+          <div class="drz-head">
+            <span class="drz-pet"><img src="assets/theme_0.png" alt="鲸鱼娘"></span>
+            <button class="drz-note" data-sub="course" id="drzNote">
+              <i class="drz-clip"></i>
+              <span class="drz-note-tag" id="drzNoteTag">便签</span>
+              <b id="drzNoteMain">读课表中…</b>
+              <span class="drz-note-sub" id="drzNoteSub">马上就好</span>
+            </button>
+          </div>
+
+          <!-- 三件小物件：课表纸 / 倒数日便条 / 随手记卡（折角、投影、夹笔都在） -->
+          <div class="drz-shelf">
+            <button class="drz-card drz-course" data-sub="course">
+              <span class="drz-fold"></span>
+              <b>课表</b>
+              <i id="moreCourseN">—</i>
+              <span class="drz-mini-grid"><u></u><u></u><u></u><u></u></span>
+            </button>
+            <button class="drz-card drz-due" data-sub="due">
+              <span class="drz-tape"></span>
+              <b>倒数日</b>
+              <i id="moreDueN">—</i>
+            </button>
+            <button class="drz-card drz-note-card" data-sub="note">
+              <span class="drz-fold"></span>
+              <span class="drz-pen"><u></u></span>
+              <b>随手记</b>
+              <i>写一条</i>
+            </button>
+          </div>
+
+          <!-- 紧凑列表：周报 / 休息提醒 / 自启 / 更新
+               记忆与目标、任务与审批、文件与搜索、插件 标 .off 不显示，
+               入口改走放大聊天窗 ⚙ 的「更多设置」；节点留着是为了状态数字还能同步过去 -->
+          <div class="drz-list">
+            <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
+            <button class="drz-row" data-sub="mistake"><s class="drz-dot d3"></s><span>错题本</span><em id="moreMkS">—</em></button>
+            <button class="drz-row off" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em id="moreMindS">—</em></button>
+            <button class="drz-row off" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em id="moreTaskS">—</em></button>
+            <button class="drz-row off" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em id="moreFilesS">—</em></button>
+            <button class="drz-row off" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em id="morePlugS">—</em></button>
+            <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em id="moreRestS">开</em></button>
+            <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em id="moreAutoS">—</em></button>
+            <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em id="moreUpdS">—</em></button>
+          </div>
+        </div>
+
+        <div id="moreBody">
+          <!-- 倒数日（原「倒数」页搬进来） -->
+          <div class="sub" data-sub="due">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div id="dueList"></div>
+            <div class="addrow">
+              <input id="dueName" placeholder="名称" maxlength="10">
+              <input id="dueDate" type="date">
+              <button class="mini" id="dueAdd">＋</button>
+            </div>
+            <div class="chips" id="dueChips"></div>
+          </div>
+
+          <div class="sub" data-sub="mistake">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div id="mkList" class="tasklist"></div>
+            <div class="addrow">
+              <input id="mkSubject" placeholder="科目" maxlength="10">
+              <input id="mkText" placeholder="错在哪" maxlength="40">
+              <button class="mini" id="mkAdd">＋</button>
+            </div>
+            <div class="chips" id="mkChips"><span class="hint">按 1/3/7/15/30 天滚着过，翻满五遍收进「记住了」</span></div>
+          </div>
+
+          <div class="sub" data-sub="course">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <!-- 从同一只抽屉里抽出来的蓝格纸 -->
+            <div class="paper paper-cs">
+              <div class="pp-head">
+                <b>课程表</b>
+                <span class="pp-tag cs-todaytag" id="csTodayTag">今天 — 节</span>
+                <button class="pp-plus" id="csAddToggle" title="加一门课">＋</button>
+                <button class="pp-btn" id="csImportBtn">⇩ 导入</button>
+              </div>
+              <!-- 周次条：只看某一周，翻页换周；「全部」看整学期 -->
+              <div class="csweekbar" id="csWeekBar">
+                <button type="button" class="cswb-nav" id="csWPrev" title="上一周" aria-label="上一周">‹</button>
+                <button type="button" class="cswb-lab" id="csWLab" title="点一下回到本周">第 — 周</button>
+                <button type="button" class="cswb-nav" id="csWNext" title="下一周" aria-label="下一周">›</button>
+                <span class="cswb-hint" id="csWHint"></span>
+                <button type="button" class="cswb-all" id="csWAll" title="显示整学期所有课">全部</button>
+              </div>
+              <!-- 导入后的撤销条：只占一条纸边的高度，滚动时不跟着走 -->
+              <div class="csundo" id="csUndo" hidden>
+                <span class="csundo-t">已换新表 · 原 <b id="csUndoN">0</b> 门</span>
+                <button class="csundo-b" id="csUndoBtn">撤销</button>
+                <button class="csundo-x" id="csUndoClose" title="不再提示">✕</button>
+              </div>
+              <div id="csList" class="cslist" role="list"></div>
+              <!-- 课程详情：点一行或按 Enter 打开，Esc 关 -->
+              <div class="csdetail" id="csDetail" hidden role="dialog" aria-label="课程详情">
+                <div class="csd-head"><b>课程详情</b><button id="csDetailClose" title="关闭（Esc）">✕</button></div>
+                <div class="csd-body" id="csdBody"></div>
+                <div class="csd-actions">
+                  <button class="csd-del" id="csdDel">删除本课</button>
+                  <button class="csd-ok" id="csdOk">关闭</button>
+                </div>
+              </div>
+              <div class="pp-form" id="csForm" hidden>
+                <div class="addrow csadd">
+                  <input id="csName" placeholder="课程名" maxlength="12">
+                </div>
+                <div class="addrow csadd">
+                  <select id="csDay">
+                    <option value="1">周一</option><option value="2">周二</option>
+                    <option value="3">周三</option><option value="4">周四</option>
+                    <option value="5">周五</option><option value="6">周六</option>
+                    <option value="7">周日</option>
+                  </select>
+                  <input id="csStart" type="time" value="08:00">
+                  <button class="mini" id="csAdd">＋</button>
+                </div>
+                <div class="addrow csadd2">
+                  <input id="csPlace" placeholder="地点（可选）" maxlength="14">
+                  <button class="csaddcancel" id="csAddCancel">收起</button>
+                </div>
+              </div>
+            </div>
+            <div id="csImport" hidden>
+              <div class="csitop">导入课表 <button id="csImportClose" title="关闭">✕</button></div>
+
+              <div class="csmanual" id="csManual">
+                <div class="csm-body">
+                  <div class="cslogin">
+                    <button id="csLogin">登录教务读取</button>
+                    <button id="csReload" class="ghostb" title="在窗口里换了学期、点过查询后，用这个重读">重新读取</button>
+                  </div>
+                  <div class="cssteps" aria-hidden="true"><span>① 点左边按钮</span><span>② 在窗口里登录一次</span><span>③ 回来看预览，点保存</span></div>
+                  <div class="cslogin-tip" id="csLoginTip">弹出窗口登录一次，之后免登录；会自动查询并读取当前学期。</div>
+                  <div class="hint">也可以在浏览器列表页点「导入鲸鱼娘」，或粘贴 / 选文件。</div>
+                  <div class="csweek">
+                    <label class="csfield">第 1 周周一<input id="csWeek1" type="date" placeholder="2026-09-07"></label>
+                    <label class="csfield csnow">本周是第<input id="csWeekNow" type="number" min="1" max="30" step="1">周</label>
+                    <span class="csweek-hint" id="csWeekHint"></span>
+                  </div>
+                  <textarea id="csRaw" placeholder="粘贴 JSON / cURL / ICS…" spellcheck="false"></textarea>
+                  <div id="csImportMsg" class="hint"></div>
+                </div>
+                <div class="cibtn">
+                  <label class="csfile">选文件<input id="csFile" type="file" accept=".json,.ics,.txt" hidden></label>
+                  <button id="csDoImport">解析并预览</button>
+                  <button id="csCancelImport" class="ghostb">取消</button>
+                </div>
+              </div>
+              <div class="csreview" id="csReview" hidden>
+                <div class="csr-head">
+                  <span class="csr-src" id="csrSrc" hidden></span>
+                  <span class="csr-count" id="csrCount">现有 <b id="csrCur">0</b> · 导入 <b id="csrNew">0</b></span>
+                </div>
+                <div class="csr-diff" id="csrDiff" hidden></div>
+                <div class="csr-next" id="csrNext" hidden></div>
+                <div class="csweek csrweek">
+                  <label class="csfield">第 1 周周一<input id="csrWeek1" type="date" placeholder="2026-09-07"></label>
+                  <label class="csfield csnow">本周是第<input id="csrWeekNow" type="number" min="1" max="30" step="1">周</label>
+                  <span class="csweek-hint" id="csrWeekHint"></span>
+                </div>
+                <div class="csr-body">
+                  <div class="csr-flag" id="csrPending" hidden></div>
+                  <div class="csr-flag tba" id="csrTba" hidden></div>
+                  <div class="csr-label">示例课程</div>
+                  <div class="csr-samples" id="csrSamples"></div>
+                  <div class="csr-bad" id="csrBad" hidden></div>
+                </div>
+                <div class="csr-note" id="csrNote"></div>
+                <div class="csr-state" id="csrState" hidden></div>
+                <div class="cibtn">
+                  <button id="csConfirmReplace">替换整学期</button>
+                  <button id="csCancelReplace" class="ghostb">取消</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sub" data-sub="weekly">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="wk-nav">
+              <button id="wkPrev" type="button">‹ 上一周</button>
+              <span id="wkRange">—</span>
+              <button id="wkNext" type="button" disabled>下一周 ›</button>
+            </div>
+            <div id="wkHead"></div>
+            <div id="wkBars"></div>
+            <div id="wkNums"></div>
+            <div id="wkTip" class="hint"></div>
+            <div class="wk-sec">按任务</div>
+            <div id="wkTasks"></div>
+            <div class="wk-sec">这一周做了什么</div>
+            <div id="wkSum" class="hint"></div>
+            <div id="wkList"></div>
+            <div class="wk-tools">
+              <button id="wkExport" type="button">导出 Markdown</button>
+              <button id="wkBackup" type="button">备份数据</button>
+              <button id="wkRestore" type="button">从备份恢复</button>
+            </div>
+            <input id="wkRestoreFile" type="file" accept=".json,application/json" hidden>
+            <div id="wkMsg" class="hint"></div>
+          </div>
+
+          <div class="sub" data-sub="mind">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="mind-head">
+              <b>记忆与目标</b>
+              <span class="mind-n" id="mindMemN">0 条</span>
+              <button class="pp-btn" id="mindOpen">打开文件</button>
+            </div>
+            <div class="pp-hint">写在 memory.md 里，它能读也能改。你也可以直接加一行「- 内容」。</div>
+            <textarea id="mindMem" class="mind-ta" spellcheck="false"></textarea>
+            <div class="mind-row">
+              <button class="pp-btn" id="mindSave">保存记事本</button>
+              <button class="ghostb" id="mindReload">重新读取</button>
+            </div>
+            <div class="mind-goals-h"><b>在追的目标</b><span>它会照着这些自己找活干</span></div>
+            <div id="mindGoals" class="mind-goals"></div>
+            <div class="addrow">
+              <input id="mindGoalInput" placeholder="加一个目标，比如「月底前刷完真题」" maxlength="60">
+              <button class="mini" id="mindGoalAdd">＋</button>
+            </div>
+          </div>
+
+          <div class="sub" data-sub="tasks">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="mind-head">
+              <b>定时任务</b>
+              <span class="mind-n" id="taskCount">0</span>
+            </div>
+            <div class="pp-hint">到点它自己干活；不想要的直接停用。</div>
+            <div id="taskList" class="tasklist"></div>
+            <div class="mind-goals-h"><b>等你点头</b><span>要写文件时才会出现</span></div>
+            <div id="apList" class="tasklist"></div>
+          </div>
+
+          <div class="sub" data-sub="files">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="mind-head">
+              <b>文件与搜索</b>
+              <button class="pp-btn" id="setOpenCfg">打开配置</button>
+            </div>
+            <label class="setlab">SearXNG 地址<em>自己搭的搜索，用它上网查</em></label>
+            <input id="setSearx" class="setin" placeholder="http://127.0.0.1:8080" spellcheck="false">
+            <label class="setlab">能读写的目录<em>一行一个；不在这里面的路径它碰不到</em></label>
+            <textarea id="setRoots" class="setin setta" spellcheck="false"></textarea>
+            <label class="setlab">笔记库路径<em>note_append 往这里写收件箱</em></label>
+            <input id="setVault" class="setin" placeholder="D:\notes" spellcheck="false">
+            <label class="swrow"><input type="checkbox" id="setAutoWrite"><span>写文件不用问</span><em>默认关：每次写都等你点允许</em></label>
+            <div class="mind-row"><button class="pp-btn" id="setSave">保存</button></div>
+            <div class="hint subnote">改了路径立刻生效；以前写的文件不会被搬走。</div>
+          </div>
+
+          <div class="sub" data-sub="plugins">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="mind-head">
+              <b>插件</b>
+              <span class="mind-n" id="plugCount">0</span>
+            </div>
+            <div class="pp-hint">能力不写死在身上：勾上哪个它就多会哪件事，随时可以关掉。插件文件在本机 plugins 目录，自己写一个也能加载。</div>
+            <div id="plugList" class="tasklist"></div>
+            <div class="mind-row"><button class="pp-btn" id="plugReload">重扫插件目录</button></div>
+            <div class="hint subnote" id="plugMsg">改完插件文件点一下「重扫」，不用重启。</div>
+          </div>
+
+          <div class="sub" data-sub="rest">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <label class="swrow"><input type="checkbox" id="swSit"><span>久坐提醒</span><em>连续活动 50 分钟提醒起来走走</em></label>
+            <label class="swrow"><input type="checkbox" id="swNight"><span>深夜催睡</span><em>23:00 之后提醒休息</em></label>
+            <label class="swrow"><input type="checkbox" id="swWeather"><span>显示天气</span><em>时钟下方显示当前天气</em></label>
+            <label class="swrow"><input type="checkbox" id="swIdle"><span>待机表演</span><em>闲着时轮播小动作</em></label>
+            <div id="restTip" class="hint">改完立刻生效，存在本地</div>
+          </div>
+
+          <div class="sub" data-sub="startup">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <label class="swrow"><input type="checkbox" id="swAuto"><span>开机自启</span><em>登录后自动启动</em></label>
+            <div id="autoTip" class="hint">正在读取当前设置…</div>
+            <div class="hint subnote">和托盘右键的「开机自启」是同一个开关；只改当前用户的启动项，不需要管理员。</div>
+          </div>
+
+          <div class="sub" data-sub="update">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="updhead">
+              <b>鲸鱼娘 <span id="updVer">—</span></b>
+              <span class="updwhere" id="updWhere">—</span>
+            </div>
+            <div class="updrow">
+              <button id="updOne">一键更新</button>
+              <button id="updPick" class="ghostb">选本地包</button>
+            </div>
+            <div class="updrow">
+              <button id="updCheck" class="ghostb">只检查</button>
+            </div>
+            <div class="updman">
+              <input id="updUrl" placeholder="更新清单地址（可选，填过就记住）" spellcheck="false">
+              <button id="updSave" class="mini" title="记住这个地址">存</button>
+            </div>
+            <div class="updcard" id="updCard" hidden>
+              <div class="updline"><span>包内版本</span><b id="updNewVer">—</b></div>
+              <div class="updline"><span>大小 / 文件</span><b id="updSize">—</b></div>
+              <div class="updrow">
+                <button id="updApply">重启并更新</button>
+                <button id="updDrop" class="ghostb">不要了</button>
+              </div>
+            </div>
+            <div id="updMsg" class="hint">点「一键更新」会查线上新版、下载校验、自动重启替换。更新只替换程序文件；课表、待办、心情都存在本机数据目录，不会被覆盖。</div>
+          </div>
+
+          <div class="sub" data-sub="note">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <!-- 同一只抽屉里，另一张偏暖的横线纸 -->
+            <div class="paper paper-note">
+              <div class="pp-head">
+                <b>随手记</b>
+                <span class="pp-tag" id="noteCount">0 条</span>
+              </div>
+              <div class="note-editor">
+                <input id="noteInput" placeholder="今天有什么想记的…" maxlength="140">
+                <button class="notebtn" id="noteAdd" title="记下（Enter）">＋</button>
+              </div>
+              <div class="pp-hint">Enter 记下 · 托盘菜单「随手记」也能一键跳到这里</div>
+              <div id="noteList" class="notelist"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 换装 / 动作改成面板内页：
+           原来浮在角色上的 206px 小窗在 430px 高的窗口里根本放不下放大后的控件
+           （角色只能压到 130px、第 4 个部位还会被裁）。放进面板后高度充足，
+           点击目标能按 44px 走，也不挡角色。 -->
+      <div class="view" data-view="dress">
+        <div class="paneh">
+          <b>换装</b>
+          <button class="pback" id="dressBack">‹ 返回</button>
+        </div>
+        <div id="dressPane" class="panebody"></div>
+      </div>
+
+      <div class="view" data-view="act">
+        <div class="paneh">
+          <b>动作</b>
+          <div class="acttabs">
+            <button class="acttab on" data-acttab="act">动作</button>
+            <button class="acttab" data-acttab="exp">表情</button>
+          </div>
+          <button class="pback" id="actBack">‹ 返回</button>
+        </div>
+        <div class="actgrid" id="actGrid"></div>
+      </div>
+
+      <div class="view" data-view="chat">
+        <div id="chatBox">
+          <div id="chatHead">
+            <span class="ch-av" aria-hidden="true"><img src="assets/icon-whale.png?b=3" alt=""></span>
+            <div class="ch-id">
+              <b id="chatWho">鲸鱼娘</b>
+              <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
+            </div>
+            <div class="ch-acts">
+              <button id="cwMenuBtn" class="cw-menu" title="打开导航" aria-label="打开导航">☰</button>
+              <button id="chatZoomOut" title="字小一点">A-</button>
+              <button id="chatZoomIn" title="字大一点">A+</button>
+              <span id="chatZoomVal">100%</span>
+              <button id="chatBackPet" title="关掉这个窗口，桌宠还在">回桌宠</button>
+              <button id="chatPop" title="开一个单独的聊天窗口">⤢</button>
+              <button id="chatCfgBtn" title="设置">⚙</button>
+            </div>
+          </div>
+          <div id="chatStrip">
+            <div><strong>下一步</strong> <span id="chatStripText">—</span></div>
+            <button id="chatStripBtn" type="button">查看今天</button>
+          </div>
+          <div id="chatWrap">
+            <div id="chatLog"></div>
+            <button id="chatNewMsg" hidden>有新消息 ↓</button>
+          </div>
+          <div id="chatChips">
+            <button class="chip" data-say="今天该干什么好">查今天</button>
+            <button class="chip" data-say="帮我安排今晚">安排今晚</button>
+            <button class="chip" data-say="帮我复盘本周">复盘本周</button>
+          </div>
+          <div id="chatInputRow">
+            <textarea id="chatInput" rows="1" placeholder="说点什么…" title="Enter 发送，Shift+Enter 换行" maxlength="400"></textarea>
+            <div class="ci-btns">
+              <button id="chatStop" class="ghostb" hidden>停止</button>
+              <button id="chatSend">发送</button>
+            </div>
+          </div>
+          <div id="chatCfg" hidden>
+            <div class="cfg-nav">
+              <button type="button" data-cg="look" class="on">外观与角色</button>
+              <button type="button" data-cg="model">模型与连接</button>
+              <button type="button" data-cg="tool">记忆与工具</button>
+              <button id="cfgClose" class="ghostb" type="button">收起</button>
+            </div>
+            <div class="cfg-body">
+              <section class="cfg-g on" id="cfgGLook" data-g="look">
+                <div class="cfgsec-h">外观<em>只影响这个聊天窗口</em></div>
+                <div class="cfgrow zoomline"><span>字号</span><div class="zoomrow">
+                  <button id="chatZoomOut2" type="button">A-</button>
+                  <span id="chatZoomVal2">100%</span>
+                  <button id="chatZoomIn2" type="button">A+</button>
+                </div></div>
+                <div class="cfgsec-h">陪伴<em>决定她多主动，以及什么时候安静</em></div>
+                <div class="comprow">
+                  <button type="button" data-cm="quiet">安静</button>
+                  <button type="button" data-cm="normal" class="on">普通</button>
+                  <button type="button" data-cm="active">主动</button>
+                </div>
+                <label class="cfgrow comp-q">免打扰
+                  <span><input id="compQS" type="time" value="23:00"> — <input id="compQE" type="time" value="07:00"></span>
+                </label>
+                <div class="cfghint" id="compHint">普通：按原来的节奏陪你 · 免打扰 23:00–07:00</div>
+                <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
+                <div class="perso" id="persoBox">
+                  <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
+                  <label class="cfgrow">语气<select id="persoTone">
+                    <option value="warm">黏人一点</option>
+                    <option value="calm">平和不卖萌</option>
+                    <option value="cool">干脆少废话</option>
+                  </select></label>
+                  <label class="cfgrow">撒娇程度<select id="persoCling">
+                    <option value="2">常常</option>
+                    <option value="1">偶尔</option>
+                    <option value="0">从不</option>
+                  </select></label>
+                  <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
+                  <div class="cfgbtns">
+                    <button id="persoSave" type="button">保存</button>
+                    <button id="persoReset" class="ghostb" type="button">恢复默认</button>
+                  </div>
+                  <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
+                </div>
+              </section>
+              <section class="cfg-g" id="cfgGModel" data-g="model">
+                <div class="cfgsec-h">模型与连接<em>任何 OpenAI 兼容接口</em></div>
+                <label class="cfgrow">接口地址<input id="cfgBase" placeholder="https://api.deepseek.com/v1"></label>
+                <label class="cfgrow">API Key<input id="cfgKey" type="password" placeholder="sk-..."></label>
+                <div class="cfghint" id="cfgKeyHint">密钥用 Windows 凭据加密单独存，不写进 data.json</div>
+                <label class="cfgrow">模型<input id="cfgModel" placeholder="deepseek-chat"></label>
+                <div class="cfgbtns">
+                  <button id="cfgSave">保存</button>
+                  <button id="cfgTest" class="ghostb">测一下</button>
+                  <button id="cfgKeyClear" class="ghostb">清除密钥</button>
+                </div>
+                <div class="cfgsec-h">对话</div>
+                <div class="cfg-toggles">
+                  <button class="stchip" id="stThink" type="button">思考模式</button>
+                  <button class="stchip on" id="stComp" type="button">自动压缩</button>
+                  <span class="stctx" id="stCtx">上下文 0 条</span>
+                </div>
+                <div class="cfghint">思考模式会让模型先想过程再答；自动压缩把旧对话压成摘要后仍能查原文。</div>
+              </section>
+              <section class="cfg-g" id="cfgGTool" data-g="tool">
+                <div class="cfgsec-h">记忆与工具<em>和桌宠那边是同一套</em></div>
+                <div class="drz-list cfgmore" id="cfgMoreList">
+                  <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
+                  <button class="drz-row" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em data-stat="mind">—</em></button>
+                  <button class="drz-row" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em data-stat="tasks">—</em></button>
+                  <button class="drz-row" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em data-stat="files">—</em></button>
+                  <button class="drz-row" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em data-stat="plugins">—</em></button>
+                  <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em data-stat="rest">开</em></button>
+                  <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em data-stat="startup">—</em></button>
+                  <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em data-stat="update">—</em></button>
+                </div>
+                <div class="memobox">
+                  <div class="memohead">
+                    <span>它记得的事</span>
+                    <em id="memCount">空</em>
+                    <button id="memAddBtn" class="memadd" type="button">+ 记一条</button>
+                  </div>
+                  <div id="memList" class="memlist"></div>
+                  <div id="memAddRow" class="memaddrow" hidden>
+                    <input id="memAddInput" maxlength="60" placeholder="例如：我不吃香菜">
+                    <button id="memAddSave" type="button">保存</button>
+                    <button id="memAddCancel" class="ghostb" type="button">取消</button>
+                  </div>
+                  <div id="memStatus" class="memstatus"></div>
+                  <div class="membtns">
+                    <button id="cfgClear" class="ghostb">清空对话</button>
+                    <button id="cfgForget" class="ghostb">忘掉记忆</button>
+                  </div>
+                </div>
+                <div class="hint">密钥只存在本机，不上传；插件、文件、更新这些和桌宠共用一份设置。</div>
+                <div id="chatHistBox">
+                  <div id="chatHistHead">
+                    <b>聊天历史</b><span id="chatHistN"></span>
+                    <button id="chatHistExp" type="button">导出 Markdown</button>
+<button id="chatHistMore" type="button" hidden>更早</button>
+                  </div>
+                  <input id="chatHistQ" placeholder="搜旧对话：键盘 / 论文 / 上次说的…" maxlength="40">
+                  <div id="chatHistList"></div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="view" data-view="todo">
+        <form id="mainTodoForm" class="todo-form" autocomplete="off">
+          <div class="todo-form-top">
+            <input id="tdText" data-todo-text placeholder="写下要做的事…" aria-label="待办内容" maxlength="40" required>
+            <button id="tdAdd" class="todo-save" type="submit">添加待办</button>
+          </div>
+          <div class="todo-form-options">
+            <button class="todo-date-trigger" data-todo-date-button type="button" aria-haspopup="dialog" aria-expanded="false">选择日期</button>
+            <input data-todo-date type="hidden">
+            <label class="todo-remind-switch"><input type="checkbox" data-todo-remind> <span>提醒</span></label>
+            <button class="todo-form-cancel" data-todo-cancel type="button" hidden>取消编辑</button>
+          </div>
+          <label class="todo-remind-time" data-todo-time-label hidden><span>提醒时间</span><input type="datetime-local" data-todo-time aria-label="提醒日期和时间"></label>
+          <p class="todo-form-status" data-todo-status role="status" hidden></p>
+        </form>
+        <div id="todoList"></div>
+        <div class="todo-clear"><button class="ghostb" id="tdClearDone" hidden>清除已完成</button>
+          <span id="tdDoneHint" class="hint"></span></div>
+      </div>
+    </div>
+    <div id="dayTip" hidden></div>
+    <!-- v156：侧栏里的「今天 / 待办 / 专注」只读页，数据取同一份 DB -->
+    <div id="cwPages" hidden>
+      <div class="cwp-head">
+        <b id="cwpTitle">今天</b>
+        <button id="cwpBack" type="button">回聊天</button>
+      </div>
+      <div class="cwp-body">
+        <section class="cwpage" data-cwp="today">
+          <div class="cwp-row"><span>下一节课</span><b id="cwpNext">—</b><em id="cwpNextMeta"></em></div>
+          <div class="cwp-row"><span>最近截止</span><b id="cwpDue">—</b><em id="cwpDueMeta"></em></div>
+          <div class="cwp-sec">今天要做<em id="cwpTodoN"></em></div>
+          <div id="cwpTodayList" class="cwp-list"></div>
+          <div class="cwp-sec">今天要打卡</div>
+          <div id="cwpCkList" class="cwp-list"></div>
+        </section>
+        <section class="cwpage" data-cwp="todo">
+          <form id="cwTodoForm" class="todo-form" autocomplete="off">
+          <div class="todo-form-top">
+            <input id="cwAddText" data-todo-text placeholder="写下要做的事…" aria-label="待办内容" maxlength="40" required>
+            <button id="cwAddBtn" class="todo-save" type="submit">添加待办</button>
+          </div>
+          <div class="todo-form-options">
+            <button class="todo-date-trigger" data-todo-date-button type="button" aria-haspopup="dialog" aria-expanded="false">选择日期</button>
+            <input data-todo-date type="hidden">
+            <label class="todo-remind-switch"><input type="checkbox" data-todo-remind> <span>提醒</span></label>
+            <button class="todo-form-cancel" data-todo-cancel type="button" hidden>取消编辑</button>
+          </div>
+          <label class="todo-remind-time" data-todo-time-label hidden><span>提醒时间</span><input type="datetime-local" data-todo-time aria-label="提醒日期和时间"></label>
+          <p class="todo-form-status" data-todo-status role="status" hidden></p>
+        </form>
+          <div class="cwp-sec">逾期<em id="cwOdN"></em></div>
+          <div id="cwOdList" class="cwp-list"></div>
+          <div class="cwp-sec">今天<em id="cwTdN"></em></div>
+          <div id="cwTdList" class="cwp-list"></div>
+          <div class="cwp-sec">以后</div>
+          <div id="cwLaterList" class="cwp-list"></div>
+        </section>
+        <section class="cwpage" data-cwp="focus">
+          <div id="cwFxNow" class="cwp-live" hidden>
+            <span>正在做</span><b id="cwFxNowText">—</b><em id="cwFxNowLeft"></em>
+          </div>
+          <div id="cwFxEnd" class="cwp-end" hidden>
+            <div class="cwp-end-h"><b id="cwFxEndT">这轮结束了</b><span id="cwFxEndTask">自由专注</span></div>
+            <div class="cwp-end-b">
+              <button type="button" data-cwend="done">完成</button>
+              <button type="button" data-cwend="again">再来一轮</button>
+              <button type="button" data-cwend="later">稍后继续</button>
+            </div>
+            <input id="cwFxRecall" maxlength="80" placeholder="这轮学会了什么（可选）">
+          </div>
+          <div class="cwp-nums">
+            <div><b id="cwFxRounds">0</b><span>今日轮次</span></div>
+            <div><b id="cwFxMin">0</b><span>今日分钟</span></div>
+            <div><b id="cwFxWeek">0</b><span>本周分钟</span></div>
+          </div>
+          <div class="cwp-sec">今天每一轮</div>
+          <div id="cwFxList" class="cwp-list"></div>
+          <div class="cwp-note" id="cwFxNote">要开新的一轮，回桌宠点待办或打卡。</div>
+        </section>
+      </div>
+      <div id="cwToast" class="cw-toast" hidden></div>
+    </div>
+    <aside id="cwAside" aria-label="今日安排">
+      <h2>今日安排</h2><p id="cwAsideDate">—</p>
+      <h3>下一节课</h3>
+      <div class="cw-course" id="cwAsideCourse"><b>—</b><span></span></div>
+      <h3>待办</h3>
+      <div id="cwAsideTodos"></div>
+      <div class="cw-aside-foot"><button id="cwAsideAll" type="button">看待办</button></div>
+    </aside>
+  </section>
+
+  <!-- 宠物 -->
+  <section id="petArea">
+      <button id="fxFloat" hidden title="回到专注页">
+        <i></i><b id="fxFloatTime">25:00</b><span id="fxFloatLabel">专注</span>
+      </button>
+      <div id="bubble" hidden></div>
+      <canvas id="l2d"></canvas>
+      <div id="deskTools" hidden>
+      <button id="deskUndo" title="撤销上一次操作">↶</button>
+      <button id="deskPencil" title="添加待办">✎</button>
+      <button id="deskErase" title="清除已完成">⌫</button>
+    </div>
+    <!-- 小窗底栏：左边一个消息气泡，右边时间框；点气泡才展开成输入行 -->
+    <div id="miniBar" hidden>
+      <div id="miniChat" class="on">
+        <button id="miniSay" title="说一句"><i>✎</i><span>说一句…</span></button>
+        <div class="row">
+          <input id="miniInput" placeholder="说一句…" maxlength="200">
+          <button id="miniSend" title="发送（Enter）">↑</button>
+        </div>
+      </div>
+      <button id="todayBtn" title="今天：下一节课 / 待办">
+        <span>今天</span><em id="todayBtnN" hidden>0</em>
+      </button>
+      <button id="weekBtn" title="本周：未来七天课程 / 截止 / 待办">
+        <span>本周</span><em id="weekBtnN" hidden>0</em>
+      </button>
+      <button id="miniClock" hidden title="展开面板">
+        <b>00:00</b><span>—</span><em id="miniBadge" hidden>0</em><i>展开</i>
+      </button>
+    </div>
+
+    <!-- 今天：小窗里的一张卡片，点待办就开始专注（v140） -->
+    <div id="todayPop" hidden>
+      <div class="tp-head">
+        <b>今天</b><span id="tpSummary">—</span>
+        <button id="tpClose" title="收起">×</button>
+      </div>
+      <div class="tp-row">
+        <i>下节课</i><b id="tpNext">今天没课</b><em id="tpNextMeta"></em>
+      </div>
+      <div class="tp-row">
+        <i>最近截止</i><b id="tpDue">没有临近的事</b><em id="tpDueMeta"></em>
+      </div>
+      <div class="tp-t">今天要做<span id="tpTodoN"></span></div>
+      <div id="tpTodos"></div>
+      <div class="tp-t">今天要打卡<span id="tpCkN"></span></div>
+      <div id="tpCks"></div>
+      <div class="tp-add">
+        <input id="tpCkInput" maxlength="12" placeholder="加一个打卡，比如 背单词">
+        <button id="tpCkAdd" title="加打卡">＋</button>
+      </div>
+      <button id="tpAll" class="tp-all" type="button">查看全部待办 ›</button>
+      <div class="tp-tip">点待办 / 打卡就能开始专注，做完回来写一句回顾</div>
+    </div>
+
+    <!-- 本周：未来七天课程 / 截止 / 未完成待办；能就地把待办挪到明天 -->
+    <div id="weekPop" hidden>
+      <div class="tp-head">
+        <b>本周</b><span id="wkpSummary">—</span>
+        <button id="wkpClose" title="收起">×</button>
+      </div>
+      <div id="wkpBody"></div>
+      <div class="tp-tip" id="wkpLast">上周还没有专注记录</div>
+    </div>
+
+    <!-- 专注结束后的小窗回顾（v140）：在收起态也能留一句话 -->
+    <div id="miniRecall" hidden>
+      <label for="miniRecallText" id="miniRecallLabel">这轮学了什么？</label>
+      <div class="row">
+        <input id="miniRecallText" maxlength="120" placeholder="一句话，周报会用到">
+        <button id="miniRecallSave" title="存下这句">存</button>
+      </div>
+      <div id="miniEndRow" hidden>
+        <button type="button" data-fxend="done">完成</button>
+        <button type="button" class="ghostb" data-fxend="again">再来一轮</button>
+        <button type="button" class="ghostb" data-fxend="later">稍后</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<section id="todoDatePicker" class="todo-picker" role="dialog" aria-label="选择待办日期" hidden>
+  <div class="todo-picker-head">
+    <button type="button" data-picker-month="-1" aria-label="上个月">‹</button>
+    <b id="todoPickerMonth" aria-live="polite"></b>
+    <button type="button" data-picker-month="1" aria-label="下个月">›</button>
+  </div>
+  <div class="todo-picker-week" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+  <div id="todoPickerDays" class="todo-picker-days"></div>
+  <div class="todo-picker-shortcuts">
+    <button type="button" data-picker-shortcut="0">今天</button>
+    <button type="button" data-picker-shortcut="1">明天</button>
+    <button type="button" data-picker-shortcut="">不设日期</button>
+  </div>
+</section>
+<script src="assets/vendor/pixi.min.js"></script>
+<script src="assets/vendor/live2dcubismcore.min.js"></script>
+<script src="assets/vendor/cubism4.min.js"></script>
+<script src="assets/vendor/lunar.js"></script>
+<script src="assets/vendor/motions.js?b=3"></script>
+<script src="assets/vendor/expressions.js"></script>
+<script src="pure.js?b=9"></script>
+<script src="webui/chat-view.js?b=6"></script>
+<script src="app.js?b=253"></script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+

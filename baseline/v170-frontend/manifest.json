@@ -1,0 +1,135 @@
+{
+  "baseline": "v170-frontend",
+  "app_version": "v170",
+  "accepted_at": "2026-12-13",
+  "release_zip": {
+    "name": "鲸鱼娘便携版_v170.zip",
+    "bytes": 19913583,
+    "sha256": "81cecec88d8f11761873060e6c1a2bcc799825939de753ba54334fa7b64f38ed"
+  },
+  "build": {
+    "workdir": "frontend",
+    "install": "npm ci",
+    "build": "npm run build",
+    "typecheck": "npm run typecheck",
+    "node": "v22.23.2",
+    "npm": "10.9.8",
+    "output": "webui/chat-view.js",
+    "host_cache": {
+      "app.js": "253",
+      "style.css": "274",
+      "pure.js": "9",
+      "webui/chat-view.js": "6"
+    }
+  },
+  "entries": [
+    {
+      "baseline_path": "frontend/package.json",
+      "project_path": "frontend/package.json",
+      "bytes": 356,
+      "sha256": "6e5a1c2201ded08426e070aa85f97ef183ed37f5df48a1335883b3189356682d"
+    },
+    {
+      "baseline_path": "frontend/package-lock.json",
+      "project_path": "frontend/package-lock.json",
+      "bytes": 50447,
+      "sha256": "7f08c6c1755c18ef15fccbc538788e899025fda757e0d481f51a739774977234"
+    },
+    {
+      "baseline_path": "frontend/tsconfig.json",
+      "project_path": "frontend/tsconfig.json",
+      "bytes": 368,
+      "sha256": "e5305bbbfa3305d57a855b2a5a37c25db86b71c4c118ff78a3064a4cb8908a39"
+    },
+    {
+      "baseline_path": "frontend/vite.config.ts",
+      "project_path": "frontend/vite.config.ts",
+      "bytes": 861,
+      "sha256": "53f7b716f88029077b93effab550829d7ad2fcb05b0f7c630e20abb327217671"
+    },
+    {
+      "baseline_path": "frontend/src/bridge.ts",
+      "project_path": "frontend/src/bridge.ts",
+      "bytes": 772,
+      "sha256": "f5c8ab8ca63ada42d4768e68c87529f08dfcafcf53a10dd13cc3b0089930f85f"
+    },
+    {
+      "baseline_path": "frontend/src/ChatLog.vue",
+      "project_path": "frontend/src/ChatLog.vue",
+      "bytes": 882,
+      "sha256": "73b270ef1deb3473af1cf9aeb60bfa82294f715382939b6a86d6b69013bea337"
+    },
+    {
+      "baseline_path": "frontend/src/ChatMessage.vue",
+      "project_path": "frontend/src/ChatMessage.vue",
+      "bytes": 1706,
+      "sha256": "8b4a58da32071397ed45398563d2c76de5c080bfcdbd1bb335a53497ccd43c33"
+    },
+    {
+      "baseline_path": "frontend/src/env.d.ts",
+      "project_path": "frontend/src/env.d.ts",
+      "bytes": 186,
+      "sha256": "cb3a8a70a87f0b1872244cd0bbe5bb5ddd602d820b7766a4d515b04eab8c40c7"
+    },
+    {
+      "baseline_path": "frontend/src/MessageActions.vue",
+      "project_path": "frontend/src/MessageActions.vue",
+      "bytes": 453,
+      "sha256": "c85b988bb0d6b06d4f0e9c3efb53f7caab1039dd06e07afb325416fd1002b8c4"
+    },
+    {
+      "baseline_path": "frontend/src/mount.ts",
+      "project_path": "frontend/src/mount.ts",
+      "bytes": 736,
+      "sha256": "4f35e893ff4997f4a3d060317be4a7d5b172566ed04e310dfdebc790aa4ac4de"
+    },
+    {
+      "baseline_path": "frontend/src/PlanCard.vue",
+      "project_path": "frontend/src/PlanCard.vue",
+      "bytes": 5574,
+      "sha256": "757a2e0b945842b3fdc72dd76fd2694ae62de097e4132a7bceda0dbf356c4c85"
+    },
+    {
+      "baseline_path": "frontend/src/types.ts",
+      "project_path": "frontend/src/types.ts",
+      "bytes": 1344,
+      "sha256": "0085efbf652eac01f666519362539c8e96597332641eb3f7cb7678629ea81ace"
+    },
+    {
+      "baseline_path": "webui/chat-view.js",
+      "project_path": "webui/chat-view.js",
+      "bytes": 75797,
+      "sha256": "545405582c1da41bc2e8d0593c99e1747af697d132699702e780743976524e19"
+    },
+    {
+      "baseline_path": "whalepet.spec",
+      "project_path": "whalepet.spec",
+      "bytes": 3952,
+      "sha256": "7eeec4dcf6df78c38647fa3a60653db7b4781c3c56ff6c8a2004a426329394f0"
+    },
+    {
+      "baseline_path": "host/index.html",
+      "project_path": "index.html",
+      "bytes": 50247,
+      "sha256": "2b585d28cfccc8d7e27cf09f4df95d51406ca7d078b16dac10ce3c6abd1528e1"
+    },
+    {
+      "baseline_path": "host/app.js",
+      "project_path": "app.js",
+      "bytes": 564602,
+      "sha256": "d470dad291486091650db29484a4a403b4ce44d078c764d7b80d7dc9456e4182"
+    },
+    {
+      "baseline_path": "host/style.css",
+      "project_path": "style.css",
+      "bytes": 178294,
+      "sha256": "4b2709c9bb9521fa13b2b67099091138afe5e19ebb27da545a5084bb801d40b9"
+    },
+    {
+      "baseline_path": "host/pure.js",
+      "project_path": "pure.js",
+      "bytes": 20708,
+      "sha256": "d62821d2da9a11f48fd2dd67e27aa58411d3f9f05cd77fd875602afb13b9fed7"
+    }
+  ]
+}

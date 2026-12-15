@@ -36,6 +36,7 @@ v133：从 v130 打包产物里的字节码逐函数反汇编、按语义重写�
 import ctypes
 import ctypes.wintypes
 import datetime
+import functools
 import hashlib
 import html.parser
 import json
@@ -62,6 +63,36 @@ try:
     from plugins import PluginHost
 except Exception:
     PluginHost = None
+from action_center import ActionCenter
+from agent_tool_router import AgentToolRouter, PLUGIN_CONFIRM, UI_CONFIRM
+try:
+    from domain_service import DomainService, PY_KINDS as DOMAIN_PY_KINDS
+except Exception:      # 老包没有这个模块时仍能起来，只是学习写入退回网页侧
+    DomainService = None
+    DOMAIN_PY_KINDS = ()
+try:
+    from domain_store import DomainStore, SPECS as DOMAIN_SPECS
+except Exception:
+    DomainStore = None
+    DOMAIN_SPECS = {}
+try:
+    import attach_store
+except Exception:      # 附件收件箱；缺了只影响拖文件，不影响别的
+    attach_store = None
+try:
+    import doc_read
+except Exception:      # 文档取字；缺了 file_read 仍能读纯文本
+    doc_read = None
+
+# v193：更新器 / 静态服务 / WHU 接收桥 / 教务导入拆为独立模块（路径与日志在调用处注入）。
+import updater
+import static_server
+import whu_bridge
+import jwgl_import
+from updater import (_install_dir, _ver_key, _url_mirrors,
+                     _read_pkg_version, _pkg_root)
+from whu_bridge import WHU_BRIDGE_PORT, _WHU_INBOX, start_whu_bridge
+from jwgl_import import start_jwgl_import
 
 def _res_dir() -> Path:
     """资源根目录。
@@ -118,10 +149,178 @@ def _app_dir() -> Path:
 
 STATE = _app_dir() / 'state.json'
 MEM_FILE = _app_dir() / 'memory.md'
+MEM_WRITE_LOCK = threading.Lock()
 GOAL_FILE = _app_dir() / 'goals.json'
 FILE_CFG = _app_dir() / 'files.json'
 PENDING = {}
 APPROVE_TTL = 900
+
+
+class _PageTextParser(html.parser.HTMLParser):
+    """把网页正文抽成纯文本：丢掉脚本、样式、导航和表单，保留段落换行。"""
+
+    SKIP = {'script', 'style', 'noscript', 'svg', 'nav', 'footer', 'header', 'form', 'aside'}
+    BLOCK = {'p', 'div', 'br', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr', 'section', 'article'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.skip = 0
+        self.in_title = False
+        self.title = ''
+        self.meta = ''
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in self.SKIP:
+            self.skip += 1
+            return
+        if tag == 'title':
+            self.in_title = True
+        if tag == 'meta':
+            a = dict(attrs)
+            if (a.get('name') or '').lower() == 'description' and a.get('content'):
+                self.meta = str(a.get('content'))[:500]
+        if tag in self.BLOCK:
+            self.parts.append('\n')
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+            return
+        if tag == 'title':
+            self.in_title = False
+        if tag in self.BLOCK:
+            self.parts.append('\n')
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.in_title:
+            self.title += data
+        else:
+            self.parts.append(data)
+
+    def text(self):
+        raw = ''.join(self.parts).replace('\xa0', ' ')
+        lines = [' '.join(x.split()) for x in raw.splitlines()]
+        return '\n'.join([x for x in lines if x])
+
+
+def _fetch_url_text(url, max_chars=6000, timeout=15):
+    """抓一个 http(s) 链接的正文。只接受网页/纯文本，不碰 file:// 和本地路径。"""
+
+    import urllib.parse
+    import urllib.request
+    u = str(url or '').strip()
+    if not re.match(r'^https?://', u, re.I):
+        raise ValueError('只支持 http/https 链接')
+    req = urllib.request.Request(u, headers={
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 WhalePet/' + APP_VERSION,
+        'Accept': 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        ctype = ''
+        try:
+            ctype = (r.headers.get_content_type() or '').lower()
+        except Exception:
+            ctype = str(r.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+        raw = r.read(1500000)
+        enc = 'utf-8'
+        try:
+            enc = r.headers.get_content_charset() or 'utf-8'
+        except Exception:
+            pass
+    if ctype.startswith('image/') or ctype.startswith('audio/') or ctype.startswith('video/'):
+        raise ValueError('这个链接是媒体文件，不是网页正文')
+    text = raw.decode(enc, 'replace')
+    title = ''
+    if ctype in ('text/html', 'application/xhtml+xml') or '<html' in text[:2000].lower():
+        p = _PageTextParser()
+        try:
+            p.feed(text)
+        except Exception:
+            pass
+        body = p.text()
+        title = ' '.join(p.title.split())[:160]
+        if not body and p.meta:
+            body = p.meta
+    else:
+        body = text.strip()
+    body = re.sub(r'\n{3,}', '\n\n', body).strip()
+    if len(body) < 40:
+        raise ValueError('页面没有可读正文（可能需要登录或是脚本渲染）')
+    return {'url': u, 'title': title, 'text': body[:max_chars], 'chars': len(body), 'type': ctype or 'text'}
+
+
+TOOL_RESULT_LIMIT = 12000
+
+def _tool_result_content(res, limit=TOOL_RESULT_LIMIT):
+    """把工具结果序列化成合法 JSON；超长时先裁正文和条目，绝不从中间截断。"""
+
+    def dump(x):
+        return json.dumps(x, ensure_ascii=False)
+
+    text = dump(res)
+    if len(text) <= limit:
+        return text
+    if not isinstance(res, dict):
+        return dump({'ok': False, 'summary': '工具结果太大，已省略',
+                     'truncated': True, 'type': type(res).__name__})
+    out = json.loads(text)
+    data = out.get('data')
+    if isinstance(data, dict):
+        items = data.get('items')
+        if isinstance(items, list):
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                if isinstance(it.get('excerpt'), str):
+                    it['excerpt'] = it['excerpt'][:600]
+                if isinstance(it.get('snippet'), str):
+                    it['snippet'] = it['snippet'][:180]
+            text = dump(out)
+            if len(text) > limit and len(items) > 3:
+                data['items'] = items[:3]
+                text = dump(out)
+            if len(text) > limit:
+                for it in data.get('items') or []:
+                    if isinstance(it, dict):
+                        it.pop('excerpt', None)
+                        it.pop('read_err', None)
+                text = dump(out)
+            if len(text) > limit:
+                data['items'] = (data.get('items') or [])[:1]
+                text = dump(out)
+        if len(text) > limit and isinstance(data.get('text'), str):
+            data['text'] = data['text'][:max(1000, limit // 3)]
+            text = dump(out)
+    if len(text) <= limit:
+        return text
+    return dump({'ok': bool(out.get('ok')), 'summary': str(out.get('summary') or '')[:200],
+                 'truncated': True,
+                 'note': '结果超过单次工具传输预算，正文已在条目层裁短；需要更多请缩小查询或分批读取。'})
+
+
+def _domain_value_empty(name, value):
+    """按域类型判断一次提交是不是「清空」：list/map 看长度，blob 看 None/空容器/空串。"""
+    spec = DOMAIN_SPECS.get(name) if isinstance(DOMAIN_SPECS, dict) else None
+    kind = getattr(spec, 'kind', None)
+    if kind == 'list':
+        return not isinstance(value, list) or len(value) == 0
+    if kind == 'map':
+        return not isinstance(value, dict) or len(value) == 0
+    if value is None:
+        return True
+    if isinstance(value, (str, list, dict)) and len(value) == 0:
+        return True
+    return False
+
+
+def _new_run_id():
+    return 'r%x' % int(time.time() * 1000)
 
 def files_cfg():
     d = {'roots': [], 'vault': '', 'searx': 'http://127.0.0.1:8080', 'autoApprove': False}
@@ -135,6 +334,11 @@ def files_cfg():
     if not isinstance(d.get('roots'), list) or not d['roots']:
         d['roots'] = [str(Path.home() / 'Documents' / 'WhalePet')]
     d['roots'] = [str(x).strip() for x in d['roots'] if str(x).strip()]
+    # v184：聊天附件收件箱永远可读，否则用户拖进来的文件会被白名单挡在外面
+    if attach_store is not None:
+        inbox = str(attach_store.inbox_root())
+        if inbox not in d['roots']:
+            d['roots'].append(inbox)
     d['searx'] = str(d.get('searx') or 'http://127.0.0.1:8080').strip()
     d['vault'] = str(d.get('vault') or '').strip()
     return d
@@ -145,6 +349,10 @@ def save_files_cfg(patch):
         for k in ('roots', 'vault', 'searx', 'autoApprove'):
             if k in patch:
                 d[k] = patch[k]
+    # 收件箱是运行时补的，别写进配置文件，免得用户删了还在
+    if attach_store is not None and isinstance(d.get('roots'), list):
+        inbox = str(attach_store.inbox_root())
+        d['roots'] = [x for x in d['roots'] if str(x) != inbox]
     try:
         FILE_CFG.parent.mkdir(parents=True, exist_ok=True)
         tmp = FILE_CFG.with_suffix('.json.tmp')
@@ -176,11 +384,11 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v166'
+APP_VERSION = 'v196'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
-AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}, 'at': {'type': 'string', 'description': '要几点响就填 HH:MM（配 date），不需要到点提醒就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟/先一起写实验」时用；能对上待办就把任务名填进 task。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}, 'task': {'type': 'string', 'description': '要一起做的那条待办名（用户原话里的关键部分）'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（走本机自建的 SearXNG）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'focus_recall', 'description': '把用户刚说的「这轮学会了什么」写进最近一轮专注的回顾。只有用户明确讲学到了/想记下这轮收获时才用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '用户原话里的收获，一两句'}}, 'required': ['text']}}}]
+AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}, 'at': {'type': 'string', 'description': '要几点响就填 HH:MM（配 date），不需要到点提醒就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟/先一起写实验」时用；能对上待办就把任务名填进 task。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}, 'task': {'type': 'string', 'description': '要一起做的那条待办名（用户原话里的关键部分）'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'memory_delete', 'description': '删掉一条长期记忆。只有用户明确说「忘掉/删掉这条」才用；按关键词或 id 定位，多条对得上先让用户选。删除后旧文件和旧窗口不能再把它带回来。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '记忆内容里的关键词'}, 'id': {'type': 'string', 'description': 'memory_list 返回的 id，可空'}}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（SearXNG，失败自动回退 Bing/DuckDuckGo）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。要读正文时把 read 设为 1-3，或再调 web_fetch。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}, 'read': {'type': 'integer', 'description': '顺手读前几条正文，0-3；默认 0 只看标题和摘要'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'web_fetch', 'description': '打开一个网页链接读正文。用户贴了链接、或搜索摘要不够需要看原文时用；只支持 http/https。', 'parameters': {'type': 'object', 'properties': {'url': {'type': 'string', 'description': '完整链接，http:// 或 https://'}, 'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 6000，范围 1000-12000'}}, 'required': ['url']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'focus_recall', 'description': '把用户刚说的「这轮学会了什么」写进最近一轮专注的回顾。只有用户明确讲学到了/想记下这轮收获时才用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '用户原话里的收获，一两句'}}, 'required': ['text']}}}]
 
 # v131：值守用的三个口子——判不判断、要不要吵醒人，交给模型，不写死在代码里
 AGENT_TOOLS += [
@@ -209,6 +417,53 @@ AGENT_TOOLS += [
 
 # v136：性格可调。用户说「以后叫我老板 / 别撒娇了 / 说话正经点」时，她调这个改自己的人设。
 # 只改称呼、语气、撒娇程度、自定义设定这四项；身份和【情绪】标签格式仍写死（表情联动靠它）。
+# v184：文件读取补上「按行取」和三种文档取字。附件里的内容不用整份塞进上下文，
+# 先按页/行挑一段最省 token；PDF 靠 pypdf，Word/Excel 直接用标准库拆包。
+for _t184 in AGENT_TOOLS:
+    _f184 = _t184.get('function') or {}
+    if _f184.get('name') == 'file_read':
+        _f184['description'] = ('读白名单目录里的文本文件。长文件用 start/end 按行取（1 起，end 含），'
+                                '先看开头再挑要的段落，别整份读。')
+        _f184['parameters']['properties'].update({
+            'start': {'type': 'integer', 'description': '从第几行开始（1 起），不填从头读'},
+            'end': {'type': 'integer', 'description': '读到第几行（含），不填读到底'},
+            'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 6000，上限 12000'},
+        })
+
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'pdf_text',
+        'description': '把 PDF 里的文字抽出来。想看某几页就用 start/end 指定页码。扫描件（没有文字层）抽不出东西。',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string', 'description': 'PDF 的完整路径'},
+            'start': {'type': 'integer', 'description': '起始页，1 起'},
+            'end': {'type': 'integer', 'description': '结束页（含）'},
+            'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 12000'},
+        }, 'required': ['path']}}},
+    {'type': 'function', 'function': {
+        'name': 'docx_text',
+        'description': '把 Word（.docx）正文按段落抽成纯文本。',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string', 'description': 'Word 文件的完整路径'},
+            'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 12000'},
+        }, 'required': ['path']}}},
+    {'type': 'function', 'function': {
+        'name': 'xlsx_text',
+        'description': '把 Excel 工作表逐行抽成文本（制表符分隔）。表名用 sheet 指定，不填取第一个。',
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string', 'description': 'Excel 文件的完整路径'},
+            'sheet': {'type': 'string', 'description': '工作表名字或序号，不填取第一个'},
+            'max_rows': {'type': 'integer', 'description': '最多读多少行，默认 200'},
+            'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 12000'},
+        }, 'required': ['path']}}},
+    {'type': 'function', 'function': {
+        'name': 'attach_list',
+        'description': '看这次会话里用户拖进来 / 选进来的附件（名字、大小、路径）。不确定文件放哪时先查这个。',
+        'parameters': {'type': 'object', 'properties': {
+            'limit': {'type': 'integer', 'description': '最多列几条，默认 10'},
+        }}}},
+]
+
 AGENT_TOOLS += [
     {'type': 'function', 'function': {
         'name': 'persona_set',
@@ -388,123 +643,29 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {
             'subject': {'type': 'string', 'description': '科目，比如 离散数学；不填就全体'},
             'count': {'type': 'integer', 'description': '抽几道，默认 3'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_check',
+        'description': ('对照一道错题的 why。只有用户已经答完当前这道、或明确要求看答案时才调用；'
+                        '出题时不要提前调用，也不要一次把多道答案倒出来。id 从 mistake_quiz 的 items 里拿。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_week',
+        'description': ('按科目生成「本周该过」错题单页总结：过期未过和本周到期的都算，'
+                        '返回可直接展示的 Markdown 和统计。用户问「这周错题怎么安排」「按科目给我一页」时用。'),
+        'parameters': {'type': 'object', 'properties': {
+            'subject': {'type': 'string', 'description': '只看某个科目，可空'}}}}},
 ]
 
 UPD_DIR = _app_dir() / 'update'
 UPD_STAGE = UPD_DIR / 'staging'
 
-def _install_dir() -> Path:
-    '''程序目录（exe 所在）；源码运行时是 main.py 所在目录。'''
+def _stage_pkg(zip_path):
+    return updater.stage_pkg(Path(str(zip_path)), UPD_STAGE)
 
-    if getattr(sys, 'frozen', False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
 
-def _ver_key(v):
-    '''把 v108 / 108 / 1.2.3 统一成可比较的元组。'''
-
-    nums = re.findall('\\d+', str(v or ''))
-    if nums:
-        return tuple((int(x) for x in nums[:3]))
-    return (0,)
-
-def _url_mirrors(url: str) -> list:
-    '''同一个清单的两条路：raw.githubusercontent.com ↔ jsDelivr 镜像。
-
-    本机到 GitHub 的 TLS 偶发 SSLEOFError（下载和 API 都会中招），
-    每天静默查版本不能因为一条路断了就永远查不到，所以两边互相兜。
-    本地文件、自定义地址原样返回。'''
-
-    u = str(url or '').strip()
-    cands = [u]
-    try:
-        m = re.match('https?://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)', u)
-        if m:
-            cands.append(f'https://cdn.jsdelivr.net/gh/{m.group(1)!s}/{m.group(2)!s}@{m.group(3)!s}/{m.group(4)!s}')
-        m2 = re.match('https?://cdn\\.jsdelivr\\.net/gh/([^/]+)/([^/@]+)@([^/]+)/(.+)', u)
-        if m2:
-            cands.append(f'https://raw.githubusercontent.com/{m2.group(1)!s}/{m2.group(2)!s}/{m2.group(3)!s}/{m2.group(4)!s}')
-    except Exception:
-        pass
-    return [c for c in dict.fromkeys(cands) if c]
-
-def _read_pkg_version(root: Path) -> str:
-    for p in root / 'version.json', root / '_internal' / 'version.json':
-        try:
-            if p.exists():
-                return str(json.loads(p.read_text(encoding='utf-8')).get('version') or '')
-        except Exception:
-            continue
-    return ''
-
-def _pkg_root(root: Path):
-    '''zip 里有时多套一层文件夹，这里找出真正带 exe 的那层。'''
-
-    if (root / '鲸鱼娘.exe').exists():
-        return root
-    try:
-        for p in root.iterdir():
-            if not p.is_dir():
-                continue
-            if not (p / '鲸鱼娘.exe').exists():
-                continue
-            return p
-        return
-    except Exception:
-        return
-
-def _stage_pkg(zip_path: Path):
-    '''解压更新包到 staging 并校验，返回给前端的描述。'''
-
-    try:
-        if not zip_path or not zip_path.exists():
-            return {'ok': False, 'err': '找不到这个更新包'}
-        if zip_path.stat().st_size < 1048576:
-            return {'ok': False, 'err': '包只有 %d KB，不像完整安装包（应该十几 MB）' % max(1, zip_path.stat().st_size // 1024)}
-        shutil.rmtree(UPD_STAGE, ignore_errors=True)
-        UPD_STAGE.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(str(zip_path)) as z:
-            for n in z.namelist():
-                if n.startswith('/') or '..' in Path(n).parts:
-                    return {'ok': False, 'err': '包里有可疑路径，已拒绝'}
-            z.extractall(str(UPD_STAGE))
-        root = _pkg_root(UPD_STAGE)
-        if root is None:
-            return {'ok': False, 'err': '包里没找到「鲸鱼娘.exe」，确认选的是便携版 zip'}
-        if not (root / '_internal').exists():
-            return {'ok': False, 'err': '包不完整（缺 _internal 目录），重新下一次'}
-        files = [f for f in root.rglob('*') if f.is_file()]
-        return {'ok': True, 'version': _read_pkg_version(root) or '未知版本', 'size': sum(f.stat().st_size for f in files), 'count': len(files), 'root': str(root)}
-    except zipfile.BadZipFile:
-        return {'ok': False, 'err': '这不是一个有效的 zip'}
-    except Exception as e:
-        return {'ok': False, 'err': f'解包失败：{e!r}'}
-
-UPD_PS1 = '\nparam([int]$ProcId,[string]$Stage,[string]$Target,[string]$Exe,[string]$Log)\n$ErrorActionPreference = "Continue"\n# 结果日志只留一行最终结论（前端按首行 OK/FAIL 判断）；过程记到 trace 里便于排查。\n$Trace = Join-Path (Split-Path -Parent $Log) "apply_trace.txt"\nfunction Trace([string]$s) { try { Add-Content -LiteralPath $Trace -Value $s -Encoding UTF8 } catch {} }\nfunction Verdict([string]$s) { try { Set-Content -LiteralPath $Log -Value $s -Encoding UTF8 } catch {} }\ntry {\n  Trace ("START " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " pid=" + $ProcId)\n  # 等旧进程真的退出：它退出前 _internal 里的 dll 还锁着，抢着覆盖会失败。\n  # 这里用轮询而不是 Wait-Process -Timeout，免得撞上 PowerShell 版本差异。\n  $waited = 0.0\n  while ($waited -lt 90) {\n    if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) { break }\n    Start-Sleep -Milliseconds 400\n    $waited += 0.4\n  }\n  Trace ("old gone after " + [math]::Round($waited, 1) + "s")\n  Start-Sleep -Milliseconds 800\n  $ok = $false; $code = 0\n  for ($i = 0; $i -lt 8; $i++) {\n    robocopy $Stage $Target /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null\n    $code = $LASTEXITCODE\n    Trace ("robocopy try " + ($i + 1) + " -> " + $code)\n    if ($code -lt 8) { $ok = $true; break }\n    Start-Sleep -Seconds 2\n  }\n  if ($ok) { Verdict ("OK " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss")) }\n  else     { Verdict ("FAIL robocopy=" + $code) }\n  if ($ok) { Start-Process -FilePath $Exe -WorkingDirectory $Target }\n  if ($ok) {\n    Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue\n    # staging 目录本身也顺手清掉，别在 update 里留个空壳\n    $parent = Split-Path -Parent $Stage\n    if ($parent -and (Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force -ErrorAction SilentlyContinue)) {\n      Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue\n    }\n  }\n  Trace "DONE"\n} catch {\n  Trace ("ERROR " + $_.Exception.Message)\n  Verdict ("ERROR " + $_.Exception.Message)\n} finally {\n  Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n}\n'
-
-def _apply_update(root: Path) -> dict:
-    '''写一份「等进程退出 → 覆盖 → 重启」的 PowerShell，并以脱离进程方式拉起。'''
-
-    target = _install_dir()
-    exe = target / '鲸鱼娘.exe'
-    if not exe.exists():
-        return {'ok': False, 'err': '当前目录里没有 鲸鱼娘.exe，像是源码运行，不能自更新'}
-    UPD_DIR.mkdir(parents=True, exist_ok=True)
-    ps = UPD_DIR / 'apply_update.ps1'
-    ps.write_text(UPD_PS1.strip() + '\n', encoding='utf-8-sig')
-    log = UPD_DIR / 'last_result.txt'
-    try:
-        log.unlink()
-    except Exception:
-        pass
-    ps_exe = Path(os.environ.get('SystemRoot', 'C:\\Windows')) / 'System32' / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'
-    if not ps_exe.exists():
-        ps_exe = Path('powershell.exe')
-    try:
-        subprocess.Popen([str(ps_exe), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', str(ps), '-ProcId', str(os.getpid()), '-Stage', str(root), '-Target', str(target), '-Exe', str(exe), '-Log', str(log)], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 134217728) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 512), close_fds=True)
-    except Exception as e:
-        return {'ok': False, 'err': f'起不来更新程序：{e!r}'}
-    return {'ok': True}
+def _apply_update(root):
+    return updater.apply_update(Path(str(root)), UPD_DIR, target=_install_dir())
 
 def _dbg(msg):
     """调试日志：写到 %APPDATA%/WhalePet/debug.log，打包后也能看。
@@ -525,6 +686,19 @@ def _dbg(msg):
             f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
     except Exception:
         pass
+
+_LIFE = {'stage': 'boot', 'seq': 0}
+
+def _life(stage, **kw):
+    """窗口生命周期打点：阶段、时间、窗口序号和请求信息，统一进 debug.log。"""
+
+    _LIFE['stage'] = stage
+    extra = ' '.join('%s=%s' % (k, v) for k, v in kw.items() if v is not None)
+    # Windows 的 strftime 不认 %f，自己补毫秒。
+    now = time.time()
+    stamp = time.strftime('%H:%M:%S', time.localtime(now)) + ('.%03d' % int((now % 1) * 1000))
+    _dbg('[life] %-18s %s%s' % (stage, stamp, (' ' + extra) if extra else ''))
+
 
 def _dump_net_diag(tag=''):
     '''把登录窗口见过的请求清单落到本地，方便事后定位课表接口。
@@ -591,202 +765,11 @@ def init_dpi():
 def px(v):
     return int(round(v * SCALE))
 
-def start_local_server():
-    '''在本进程内起一个只监听 127.0.0.1 的静态服务。
+# v193：本地静态服务已拆到 static_server.py（启动处调用）。
 
-    不用 file:// 是因为 WebView2 会拦掉模型文件（.moc3 / .json）的读取，
-    而且不报错、只一直等待——表现就是角色永远不出现。
+# v193：WHU 课表接收桥已拆到 whu_bridge.py。
 
-    必须用 ThreadingTCPServer + HTTP/1.1：
-    单线程 TCPServer 会被 WebView2 预开的空闲 keep-alive 连接占死，
-    后面所有请求（包括模型 .moc3）全部排队，表现同样是
-    「面板正常、角色永远不出、也不报错」。已实测踩坑。
-    '''
-
-    import functools
-    import http.server
-    import socketserver
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        protocol_version = 'HTTP/1.0'
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            _dbg('GET %s' % self.path)
-            super().do_GET()
-
-
-    handler = functools.partial(Quiet, directory=str(BASE))
-    port = 18761
-    httpd = None
-    for candidate in (port,) + tuple(range(port + 1, port + 20)):
-        try:
-            httpd = socketserver.ThreadingTCPServer(('127.0.0.1', candidate), handler)
-            port = candidate
-            break
-        except OSError:
-            continue
-    if httpd is None:
-        httpd = socketserver.ThreadingTCPServer(('127.0.0.1', 0), handler)
-        port = httpd.server_address[1]
-    httpd.allow_reuse_address = True
-    httpd.daemon_threads = True
-    _dbg('http fixed port=%d' % port)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return port
-
-WHU_BRIDGE_PORT = 17861
-WHU_ALLOW_HOSTS = ('jwgl.whu.edu.cn', '127.0.0.1', 'localhost')
-_WHU_INBOX = {}
-_WHU_BRIDGE_PORT = 0
-
-def _whu_sanitize(data):
-    '''白名单式清洗：只留课表字段，别的一概丢掉。'''
-
-    if not isinstance(data, dict):
-        return
-    def s(v, n=80):
-        return str(v if v is not None else '')[:n].strip()
-
-    term = data.get('term') if isinstance(data.get('term'), dict) else {}
-    items = data.get('items') if isinstance(data.get('items'), list) else []
-    out = []
-    for it in items[:500]:
-        if not isinstance(it, dict):
-            continue
-        try:
-            day = int(it.get('day') or 0)
-        except Exception:
-            day = 0
-        out.append({'name': s(it.get('name'), 60), 'day': day, 'periodText': s(it.get('periodText'), 20), 'weekText': s(it.get('weekText'), 60), 'place': s(it.get('place'), 80), 'teacher': s(it.get('teacher'), 30), 'adjust': bool(it.get('adjust')), 'noTime': bool(it.get('noTime')), 'raw': s(it.get('raw'), 80)})
-        continue
-    return {'v': 1, 'source': 'whu-jwgl', 'term': {'label': s(term.get('label'), 40), 'year': s(term.get('year'), 12), 'half': s(term.get('half'), 4)}, 'items': out, 'at': time.strftime('%Y-%m-%dT%H:%M:%S')}
-
-def start_whu_bridge(app_api, pref=WHU_BRIDGE_PORT):
-    '''起一条只给本地浏览器用的接收口。返回实际端口（失败返回 0）。'''
-
-    global _WHU_BRIDGE_PORT
-    import http.server
-    import socketserver
-    def _notify():
-        """让前端自己来取（不在 HTTP 线程里拼 JS 字符串，避免转义问题）。"""
-        win = getattr(app_api, '_window', None)
-        if win is None:
-            return
-        for _ in range(6):
-            try:
-                win.evaluate_js("window.__whuIncoming&&window.__whuIncoming();1")
-                return
-            except Exception:
-                time.sleep(0.4)
-
-    class H(http.server.BaseHTTPRequestHandler):
-        protocol_version = 'HTTP/1.1'
-        def log_message(self, *a):
-            pass
-
-        def _origin_ok(self):
-            o = (self.headers.get('Origin') or '').strip()
-            if not o or o == 'null':
-                return True
-            host = re.sub('^https?://', '', o).split('/')[0].split(':')[0].lower()
-            return host in WHU_ALLOW_HOSTS
-
-        def _cors(self):
-            o = (self.headers.get('Origin') or '').strip()
-            if o and o != 'null':
-                self.send_header('Access-Control-Allow-Origin', o)
-                self.send_header('Vary', 'Origin')
-            else:
-                self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
-            self.send_header('Access-Control-Allow-Headers', 'content-type')
-            self.send_header('Access-Control-Allow-Private-Network', 'true')
-            self.send_header('Access-Control-Max-Age', '600')
-
-        def _json(self, code, obj):
-            body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
-            self.send_response(code)
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Content-Length', str(len(body)))
-            self._cors()
-            self.end_headers()
-            try:
-                self.wfile.write(body)
-                return
-            except Exception:
-                return
-
-        def do_OPTIONS(self):
-            self.send_response(204)
-            self.send_header('Content-Length', '0')
-            self._cors()
-            self.end_headers()
-
-        def do_GET(self):
-            if self.path.split('?')[0] in ('/whu/ping', '/ping'):
-                self._json(200, {'ok': True, 'app': '鲸鱼娘', 'bridge': 'whu', 'ver': 99, 'inbox': bool(_WHU_INBOX)})
-                return
-            self._json(404, {'ok': False, 'err': 'not found'})
-
-        def do_POST(self):
-            if self.path.split('?')[0] not in ('/whu/schedule', '/schedule'):
-                return self._json(404, {'ok': False, 'err': 'not found'})
-            if not self._origin_ok():
-                _dbg(f'[whu] reject origin {self.headers.get('Origin')!s}')
-                return self._json(403, {'ok': False, 'err': 'origin not allowed'})
-            try:
-                n = int(self.headers.get('Content-Length') or 0)
-            except Exception:
-                n = 0
-            if n <= 0 or n > 2000000:
-                return self._json(413, {'ok': False, 'err': 'bad length'})
-            try:
-                raw = self.rfile.read(n)
-                data = json.loads(raw.decode('utf-8'))
-            except Exception as e:
-                _dbg(f'[whu] bad json {e!r}')
-                return self._json(400, {'ok': False, 'err': 'bad json'})
-            clean = _whu_sanitize(data)
-            if not clean or not clean.get('items'):
-                return self._json(400, {'ok': False, 'err': 'no items'})
-            _WHU_INBOX.clear()
-            _WHU_INBOX.update(clean)
-            _dbg('[whu] inbox items=%d term=%s' % (len(clean['items']), clean['term'].get('label')))
-            self._json(200, {'ok': True, 'n': len(clean['items'])})
-            threading.Thread(target=_notify, daemon=True).start()
-
-
-    handler = H
-    httpd = None
-    port = pref
-    for cand in (pref,) + tuple(range(pref + 1, pref + 30)):
-        try:
-            httpd = socketserver.ThreadingTCPServer(('127.0.0.1', cand), handler)
-            port = cand
-            break
-        except OSError:
-            continue
-    if httpd is None:
-        _dbg('[whu] bridge bind failed')
-        return 0
-    httpd.allow_reuse_address = True
-    httpd.daemon_threads = True
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    _WHU_BRIDGE_PORT = port
-    _dbg('[whu] bridge on 127.0.0.1:%d' % port)
-    return port
-
-JWGL_HOME = os.environ.get('WHALEPET_JWGL_HOME') or 'https://jwgl.whu.edu.cn/'
-JWGL_KB_URLS = [os.environ.get('WHALEPET_JWGL_KB') or 'https://jwgl.whu.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default', 'https://jwgl.whu.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default']
-_JWGL_WIN = None
-_JWGL_LOCK = threading.Lock()
-_JWGL_STATE = {'state': 'idle', 'msg': '', 'items': 0, 'term': '', 'at': '', 'fresh': False}
-_JWGL_READY = threading.Event()
-_JWGL_WAIT = float(os.environ.get('WHALEPET_JWGL_WAIT') or 30)
-_JWGL_LOGIN_WAIT = float(os.environ.get('WHALEPET_JWGL_LOGIN_WAIT') or 320)
-_JWGL_EVAL_WAIT = float(os.environ.get('WHALEPET_JWGL_EVAL_WAIT') or 12)
-_JWGL_ERR_AT = {'msg': '', 't': 0.0}
+# v193：教务导入常量与流程已拆到 jwgl_import.py。
 
 def _wv2_profile() -> Path:
     """WebView2 用户数据目录（cookie / 登录态 / localStorage 都在这）。
@@ -812,286 +795,7 @@ try:
     WV2_PROFILE.mkdir(parents=True, exist_ok=True)
 except Exception:
     pass
-_JWGL_STATE['fresh'] = _WV2_FRESH
-_WHU_SCRAPE_JS = '\n(function () {\n  var result = { term: {}, items: [], rows: 0, hasPw: false, reason: \'table-not-found\' };\n  try {\n  if (location.hostname !== \'jwgl.whu.edu.cn\' && location.hostname !== \'127.0.0.1\' && location.hostname !== \'localhost\') {\n    result.reason = \'off-page\';\n    return result;\n  }\n  if (location.hostname === \'jwgl.whu.edu.cn\' && !/\\/kbcx\\/xskbcx_cxXskbcxIndex\\.html$/i.test(location.pathname)) {\n    result.reason = \'off-page\';\n    return result;\n  }\n  function text(el) {\n    if (!el) return \'\';\n    var s = el.innerText || el.textContent || \'\';\n    return (\'\' + s).replace(/\\u00a0/g, \' \').trim();\n  }\n  function compact(s) { return (\'\' + (s || \'\')).replace(/\\s+/g, \'\'); }\n  // 站点自己的 jQuery 扩展会把手写的回调换成 (值, 下标, 数组) 甚至传进数字，\n  // 所以这里绝不能假设拿到的是 DOM 节点——之前 getClientRects 直接抛 TypeError，\n  // 整个读表脚本每次都崩，界面就一直停在“等待”。\n  function visible(el) {\n    if (!el || typeof el.getClientRects !== \'function\') return false;\n    try { return el.getClientRects().length > 0; } catch (e) { return false; }\n  }\n  function asArray(nodes) { return Array.prototype.slice.call(nodes || []); }\n  function firstLine(s) {\n    var lines = (\'\' + (s || \'\')).split(/\\n/);\n    for (var i = 0; i < lines.length; i++) {\n      var t = lines[i].trim();\n      if (t) return t;\n    }\n    return \'\';\n  }\n  function hasItem(items, test) {\n    for (var i = 0; i < items.length; i++) { if (test(items[i])) return true; }\n    return false;\n  }\n  var days = { \'一\': 1, \'二\': 2, \'三\': 3, \'四\': 4, \'五\': 5, \'六\': 6, \'日\': 7, \'天\': 7 };\n  var dayPattern = /^(?:星期|周)([一二三四五六日天])$/;\n  var periodPattern = /^(?:第)?(\\d{1,2})(?:\\s*[-–—～~至]\\s*(\\d{1,2}))?节?$/;\n  var fields = /上课地点|教室|周数|周次|教师|任课教师|教学班组成|教学班|选课备注|学分|重修标记/g;\n  function period(s) {\n    var m = compact(s).match(periodPattern);\n    if (!m) return \'\';\n    var start = +m[1], end = m[2] ? +m[2] : start;\n    return start > 0 && end >= start && end <= 15 ? (start === end ? String(start) : start + \'-\' + end) : \'\';\n  }\n  function getTerm(doc) {\n    var y = doc.querySelector(\'#xnm\'), h = doc.querySelector(\'#xqm\'), year = \'\', half = \'\';\n    if (y && y.options && y.selectedIndex >= 0) {\n      year = compact(text(y.options[y.selectedIndex]));\n      if (/^20\\d\\d$/.test(year)) year = year + \'-\' + (+year + 1);\n    }\n    if (h && h.options && h.selectedIndex >= 0) {\n      var selected = compact(text(h.options[h.selectedIndex]));\n      var selectedHalf = selected.match(/^(?:第)?([一二三1-3])(?:学期)?$/);\n      if (selectedHalf) half = selectedHalf[1];\n    }\n    function semester(s) { return ({ \'一\': \'1\', \'二\': \'2\', \'三\': \'3\' })[s] || s; }\n    half = semester(half);\n    var shown = text(doc.body).match(/(20\\d\\d)\\s*[-–—]\\s*(20\\d\\d)\\s*学年\\s*第?\\s*([一二三1-3])\\s*学期/);\n    var stale = false;\n    if (shown) {\n      var shownYear = shown[1] + \'-\' + shown[2], shownHalf = semester(shown[3]);\n      stale = !!((year && year !== shownYear) || (half && half !== shownHalf));\n      year = shownYear;\n      half = shownHalf;\n    }\n    return { year: year, half: half, label: (year ? year + \' 学年 \' : \'\') + (half ? \'第 \' + half + \' 学期\' : \'\'), stale: stale };\n  }\n  function identify(rows) {\n    for (var i = 0; i < Math.min(rows.length, 8); i++) {\n      var raw = rows[i].cells || [], headers = [];\n      for (var h = 0; h < raw.length; h++) headers.push(compact(text(raw[h])));\n      var day = headers.indexOf(\'星期\'), time = headers.indexOf(\'节次\'), course = headers.indexOf(\'课表信息\');\n      if (time < 0) continue;\n      if (day >= 0 && course >= 0) return { kind: \'list\', header: i, day: day, time: time, course: course };\n      course = headers.indexOf(\'课程名称\');\n      if (course >= 0) return { kind: \'split\', header: i, day: day, time: time, course: course,\n        week: headers.indexOf(\'周次\'), place: headers.indexOf(\'上课地点\') };\n    }\n    return null;\n  }\n  function courseItem(name, day, time, weeks, place, adjust) {\n    name = name.replace(/^\\s*(?:【调课?】|\\[调课?\\]|（调课?）|\\(调课?\\))\\s*/, \'\').trim();\n    if (!name || name.length > 100 || /^(其[它他]课程|课表信息|暂无课程)$/.test(name)) return null;\n    return { name: name, day: day || 0, periodText: time, weekText: compact(weeks), place: place.trim(),\n      adjust: adjust, noTime: !time };\n  }\n  function parseInfo(cell, day, time) {\n    var value = text(cell);\n    var label = new RegExp(\'(\' + fields.source + \')\\\\s*[:：]\', \'g\'), parts = [], m;\n    while ((m = label.exec(value))) parts.push({ name: m[1], start: m.index, end: label.lastIndex });\n    if (!parts.length || !day || !time) return null;\n    var name = firstLine(value.slice(0, parts[0].start));\n    var weeks = \'\', place = \'\';\n    parts.forEach(function (p, i) {\n      var content = value.slice(p.end, parts[i + 1] ? parts[i + 1].start : value.length).trim();\n      if (p.name === \'周数\' || p.name === \'周次\') weeks = content;\n      if (p.name === \'上课地点\' || p.name === \'教室\') place = content;\n    });\n    return courseItem(name, day, time, weeks, place, /^(?:【调课?】|\\[调课?\\]|（调课?）|\\(调课?\\))/.test(name));\n  }\n  function otherCourses(el, items) {\n    var m = text(el).match(/^其[它他]课程\\s*[:：]\\s*([^]*?)(?:\\n(?=星期\\s*(?:\\n|节次))|$)/);\n    if (!m) return;\n    m[1].split(/[;；]/).forEach(function (segment) {\n      var course = segment.trim().match(/^(.+?)[（(]\\s*无时间(?:\\s*无地点)?\\s*[）)]/);\n      if (!course) return;\n      var item = courseItem(course[1], 0, \'\', \'\', \'\', false);\n      if (item && !hasItem(items, function (old) { return old.noTime && old.name === item.name; })) items.push(item);\n    });\n  }\n  var documents = [document], table = null, rows = [], shape = null, targetDoc = document;\n  for (var d = 0; d < documents.length && d < 12 && !table; d++) {\n    var doc = documents[d];\n    asArray(doc.querySelectorAll(\'iframe,frame\')).forEach(function (frame) {\n      try {\n        if (visible(frame) && frame.contentDocument && documents.indexOf(frame.contentDocument) < 0) documents.push(frame.contentDocument);\n      } catch (ignored) {}\n    });\n    result.hasPw = result.hasPw || !!doc.querySelector(\'input[type=password]\');\n    var tables = asArray(doc.querySelectorAll(\'table\'));\n    for (var t = 0; t < tables.length; t++) {\n      if (!visible(tables[t])) continue;\n      var subRows = asArray(tables[t].rows), found = identify(subRows);\n      if (found) { table = tables[t]; rows = subRows; shape = found; targetDoc = doc; break; }\n    }\n  }\n  // 表格模式兜底：查询后站点可能停在「表格」视图，列表是空的（或根本没有三列表头），\n  // 但每个格子 td[id=星期-节次] 里都挂着课。按格子 id 反推星期和节次。\n  function parseGrid(doc, items) {\n    var cellPattern = /^([1-7])-(\\d{1,2})$/;\n    asArray(doc.querySelectorAll("table[id^=\'kbgrid_table\'], table.timetable1, .timetable")).forEach(function (grid) {\n      if (!visible(grid)) return;\n      asArray(grid.querySelectorAll(\'td\')).forEach(function (cell) {\n        var m = (cell.id || \'\').match(cellPattern);\n        if (!m) return;\n        var base = +m[2], span = Math.max(1, parseInt(cell.getAttribute(\'rowspan\') || \'1\', 10) || 1);\n        var slot = base + \'-\' + (base + span - 1);\n        var holds = asArray(cell.querySelectorAll(\'.timetable_con, .course-item, .kb-course\'));\n        if (!holds.length) holds = [cell];\n        holds.forEach(function (node) {\n          if (!/(?:周数|周次)\\s*[:：]/.test(text(node))) return;\n          var entry = parseInfo(node, +m[1], slot);\n          if (entry && !hasItem(items, function (old) {\n            return old.name === entry.name && old.day === entry.day && old.periodText === entry.periodText;\n          })) items.push(entry);\n        });\n      });\n    });\n    return items.length;\n  }\n  if (!table) {\n    var gridDocs = documents.length ? documents : [document];\n    for (var gd = 0; gd < gridDocs.length; gd++) {\n      if (parseGrid(gridDocs[gd], result.items)) break;\n    }\n    if (result.items.length) {\n      result.term = getTerm(document);\n      result.reason = \'ok-grid\';\n    } else {\n      result.reason = \'table-not-found\';\n    }\n    return result;\n  }\n  result.term = getTerm(targetDoc);\n  if (!result.term.year && targetDoc !== document) result.term = getTerm(document);\n  result.rows = rows.length;\n  if (result.term.stale) { result.reason = \'stale-term\'; return result; }\n  var day = 0, lastSlot = \'\';\n  rows.slice(shape.header + 1).forEach(function (row) {\n    if (!visible(row)) return;\n    var cells = asArray(row.cells);\n    if (!cells.length) return;\n    // School layouts use a merged weekday cell. Subsequent rows therefore omit that cell.\n    var first = compact(text(cells[0])).match(dayPattern), offset = 0, item = null;\n    if (first) { day = days[first[1]]; offset = 1; }\n    if (shape.kind === \'list\') {\n      // 同节次合并的第二门课：整行只有一个「课程详情」格，节次沿用上一行\n      if (cells.length === offset + 1) {\n        var only = cells[offset];\n        if (/(?:周数|周次)\\s*[:：]/.test(text(only)) && lastSlot) {\n          var merged = parseInfo(only, day, lastSlot);\n          if (merged) result.items.push(merged);\n        } else {\n          otherCourses(row, result.items);\n        }\n        return;\n      }\n      if (cells.length < offset + 2) { otherCourses(row, result.items); return; }\n      var slot = period(text(cells[offset]));\n      if (slot) lastSlot = slot;\n      var details = cells[offset + 1];\n      var containers = [], allCons = asArray(details.querySelectorAll(\'.timetable_con, .course-item, .kb-course\'));\n      for (var ci = 0; ci < allCons.length; ci++) {\n        if (visible(allCons[ci]) && /(?:周数|周次)\\s*[:：]/.test(text(allCons[ci]))) containers.push(allCons[ci]);\n      }\n      if (containers.length) {\n        containers.forEach(function (node) {\n          var nested = false;\n          for (var k = 0; k < containers.length; k++) {\n            if (containers[k] !== node && node.contains(containers[k])) { nested = true; break; }\n          }\n          if (nested) return;\n          var entry = parseInfo(node, day, slot);\n          if (entry) result.items.push(entry);\n        });\n        return;\n      }\n      item = parseInfo(details, day, slot);\n    } else {\n      var name = text(cells[shape.course + offset]);\n      item = courseItem(name, day, period(text(cells[shape.time + offset])),\n        text(cells[shape.week + offset]), text(cells[shape.place + offset]), /^(?:【调课?】|\\[调课?\\]|（调课）)/.test(name));\n    }\n    if (item) result.items.push(item);\n  });\n  // The untimed-course banner can be a row above the column headers or a neighboring block.\n  rows.slice(0, shape.header).forEach(function (row) { otherCourses(row, result.items); });\n  var neighbor = table.previousElementSibling;\n  if (neighbor) otherCourses(neighbor, result.items);\n  // 表格模式兜底：查询后站点可能停在「表格」视图，列表是空的，但每个格子 td[id=星期-节次] 里都挂着课。\n  if (!result.items.length) {\n    var cellPattern = /^([1-7])-(\\d{1,2})$/;\n    var grids = asArray(targetDoc.querySelectorAll("table[id^=\'kbgrid_table\'], table.timetable1, .timetable"));\n    grids.forEach(function (grid) {\n      if (!visible(grid)) return;\n      asArray(grid.querySelectorAll(\'td\')).forEach(function (cell) {\n        var m = (cell.id || \'\').match(cellPattern);\n        if (!m) return;\n        var base = +m[2], span = Math.max(1, parseInt(cell.getAttribute(\'rowspan\') || \'1\', 10) || 1);\n        var slot = base + \'-\' + (base + span - 1);\n        var holds = asArray(cell.querySelectorAll(\'.timetable_con, .course-item, .kb-course\'));\n        if (!holds.length) holds = [cell];\n        holds.forEach(function (node) {\n          if (!/(?:周数|周次)\\s*[:：]/.test(text(node))) return;\n          var entry = parseInfo(node, +m[1], slot);\n          if (entry && !hasItem(result.items, function (old) {\n            return old.name === entry.name && old.day === entry.day && old.periodText === entry.periodText;\n          })) result.items.push(entry);\n        });\n      });\n    });\n    if (result.items.length) result.reason = \'ok-grid\';\n  }\n  if (!result.items.length && result.reason === \'table-not-found\') result.reason = \'empty\';\n  result.reason = result.items.length ? (result.reason === \'ok-grid\' ? \'ok-grid\' : \'ok\') : (result.reason || \'empty\');\n  return result;\n  } catch (err) {\n    // 宁可返回一条能读懂的原因，也不要让整段脚本静默崩掉、界面无限“等待”\n    return { term: {}, items: [], rows: 0, hasPw: false, reason: \'js-error\',\n      error: \'\' + ((err && err.message) || err) };\n  }\n})()\n\n'
-_JWGL_QUERY_JS = '\n(function () {\n  var b = document.querySelector(\'#btn_cx\') || document.querySelector(\'#btnCx\') ||\n          document.querySelector(\'input[value="查询"]\') || document.querySelector(\'button[value="查询"]\');\n  if (!b) {\n    var els = document.querySelectorAll(\'button,a,input[type=button],input[type=submit]\');\n    for (var i = 0; i < els.length; i++) {\n      var s = ((els[i].value || els[i].textContent || \'\') + \'\').replace(/\\s+/g, \'\');\n      if (s === \'查询\' || s === \'检索\') { b = els[i]; break; }\n    }\n  }\n  if (!b) return \'no-button\';\n  try { b.click(); return \'clicked\'; } catch (e) { return \'click-error\'; }\n})()\n'
-
-def _jwgl_set(state=None, msg=None, items=None, term=None):
-    with _JWGL_LOCK:
-        if state is not None:
-            _JWGL_STATE["state"] = state
-        if msg is not None:
-            _JWGL_STATE["msg"] = msg
-        if items is not None:
-            _JWGL_STATE["items"] = items
-        if term is not None:
-            _JWGL_STATE["term"] = term
-        _JWGL_STATE["at"] = time.strftime("%H:%M:%S")
-        return dict(_JWGL_STATE)
-
-def _whu_notify(app_api):
-    """让前端自己来取 inbox（只在 UI 线程里拼一句固定 JS，避免转义问题）。"""
-    win = getattr(app_api, "_window", None)
-    if win is None:
-        return
-    for _ in range(8):
-        try:
-            win.evaluate_js("window.__whuIncoming&&window.__whuIncoming();1")
-            return
-        except Exception:
-            time.sleep(0.4)
-
-def _jwgl_open_window():
-    '''在 UI 线程外建一个普通窗口（不是桌宠那个透明小窗），返回 Window。
-
-    pywebview 6.2.1 允许运行期 create_window；放到线程里建，主线程不会被卡住。
-    '''
-
-    import webview as _wv
-    box = {}
-    def _mk():
-        try:
-            w = _wv.create_window('武汉大学教务 · 登录后导入', url=JWGL_HOME,
-                                  width=1180, height=840, min_size=(900, 620),
-                                  resizable=True, on_top=False,
-                                  background_color='#ffffff')
-            box['w'] = w
-
-            def _closed():
-                globals()['_JWGL_WIN'] = None
-                _jwgl_set(msg='登录窗口已关闭')
-
-            try:
-                w.events.closed += _closed
-            except Exception:
-                pass
-        except Exception as e:
-            box['err'] = e
-
-    th = threading.Thread(target=_mk, daemon=True)
-    th.start()
-    th.join(8)
-    return box.get('w')
-
-def _jwgl_eval(win, js, timeout=None):
-    '''在教务窗口里跑一段 JS。带超时看门狗：页面被弹窗/模态卡住时不能把整条流程吊死。
-
-    pywebview 的 evaluate_js 是同步阻塞的，WebView2 里一旦有 JS dialog（alert）
-    或者页面在提交中，调用就可能永远不返回。这里放到旁路线程里等，超时返回 None。
-    '''
-
-    if timeout is None:
-        timeout = _JWGL_EVAL_WAIT
-    box = {}
-    def work():
-        try:
-            box["v"] = win.evaluate_js(js)
-        except Exception as e:
-            box["e"] = e
-
-    t = threading.Thread(target=work, daemon=True)
-    t.start()
-    t.join(timeout)
-    if t.is_alive():
-        _dbg('[jwgl] eval timeout %.1fs: %s' % (timeout, js.strip()[:60]))
-        return
-    if 'e' in box:
-        msg = str(box['e'])[:160]
-        now = time.time()
-        if _JWGL_ERR_AT.get('msg') != msg or now - _JWGL_ERR_AT.get('t', 0) > 20:
-            _JWGL_ERR_AT.update({'msg': msg, 't': now})
-            _dbg('[jwgl] eval error %s' % msg)
-        return
-    return box.get('v')
-
-def _jwgl_wait_page(win, timeout=None):
-    """等页面进入「已登录 + 课表页」。返回 (ok, 说明)。"""
-    if timeout is None:
-        timeout = _JWGL_LOGIN_WAIT
-    t0 = time.time()
-    tried_reload = False
-    last = ""
-    n = 0
-    while time.time() - t0 < timeout:
-        n += 1
-        if win is None:
-            return False, "登录窗口被关掉了"
-        try:
-            url = str(win.get_current_url() or "")
-        except Exception:
-            url = ""
-        low = url.lower()
-        info = _jwgl_eval(win, "JSON.stringify((function(){return {"
-                              "ready:document.readyState,href:location.href,"
-                              "pw:!!document.querySelector('input[type=password]')};})())")
-        try:
-            info = json.loads(info) if isinstance(info, str) else (info or {})
-        except Exception:
-            info = {}
-        href = str(info.get("href") or url or "")
-        ready = info.get("ready") == "complete"
-        pw = bool(info.get("pw")) or ("authserver" in href.lower()) or ("/login" in href.lower())
-        on_kb = ("kbcx" in href.lower()) or ("xskbcx" in href.lower())
-        if n % 6 == 0:
-            _dbg("[jwgl] wait n=%d url=%r href=%r ready=%s pw=%s on_kb=%s"
-                 % (n, url[:90], href[:90], ready, pw, on_kb))
-        if pw:
-            if last != "login":
-                _jwgl_set("login", "在窗口里登录一次（账号密码、短信验证或智慧珞珈扫码都行）")
-                last = "login"
-            time.sleep(0.8)
-            continue
-        if ready and not on_kb and not tried_reload and href and href != "about:blank":
-            # 登录后落到首页：直接去「个人课表查询」，省得找菜单
-            tried_reload = True
-            _jwgl_set("loading", "登录成功，正在打开「个人课表查询」…")
-            try:
-                win.load_url(JWGL_KB_URLS[0])
-            except Exception:
-                pass
-            time.sleep(1.2)
-            continue
-        if ready and on_kb:
-            return True, href
-        time.sleep(0.7)
-    return False, "等登录超时了，点「登录教务读取」可以再试一次"
-
-def _jwgl_scrape(win, tag=""):
-    raw = _jwgl_eval(win, "JSON.stringify(" + _WHU_SCRAPE_JS + ")")
-    try:
-        data = json.loads(raw) if isinstance(raw, str) else (raw or {})
-    except Exception:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    if raw is None:
-        # 读页面超时：多半是窗口里压着弹窗/页面正在跳转，先给个能行动的原因
-        data = {"reason": "eval-timeout", "items": [], "rows": 0}
-    if tag:
-        _dbg("[jwgl] scrape %s rows=%s items=%s reason=%r eval=%r"
-             % (tag, data.get("rows"), len(data.get("items") or []), data.get("reason"),
-                "timeout" if raw is None else "ok"))
-    return data
-
-def _jwgl_captcha_needed(win):
-    """页面是否挂着「查询前滑块验证」（正方 V-9.0：每次点查询都会弹）。"""
-    raw = _jwgl_eval(win, "(function(){var s=document.querySelector('#sfxyyzm');"
-                          "return JSON.stringify({need:!!s&&(s.value=='1'||s.value=='3'),"
-                          "btn:!!document.querySelector('#search_go')});})()")
-    try:
-        d = json.loads(raw) if isinstance(raw, str) else (raw or {})
-        _dbg("[jwgl] probe captcha=%s search_go=%s eval=%r"
-             % (d.get("need"), d.get("btn"), "timeout" if raw is None else "ok"))
-        return bool(d.get("need"))
-    except Exception:
-        return False
-
-def _jwgl_query_and_scrape(win, app_api, auto_query=True):
-    """在已经打开的课表页上：读表；只有页上没课表时才点一次查询，等表格出来送预览。"""
-    data = _jwgl_scrape(win, "first")
-    rows = int(data.get("rows") or 0)
-    if data.get("items"):
-        # 课表已经显示出来了：绝不再点「查询」——那会再弹一次滑块验证，把现成的课表废掉
-        auto_query = False
-    captcha = _jwgl_captcha_needed(win)
-    if auto_query:
-        _jwgl_set("query", "正在点「查询」，等课表刷新…")
-        clicked = _jwgl_eval(win, _JWGL_QUERY_JS)
-        _dbg("[jwgl] query click=%r rows_before=%d captcha=%s" % (clicked, rows, captcha))
-    # 查询可能整页提交/刷新，也可能弹滑块等人拖：轮询读表，人拖完验证课表出来就继续
-    wait = 150 if captcha else _JWGL_WAIT
-    deadline = time.time() + wait
-    hinted = False
-    n = 0
-    while time.time() < deadline:
-        time.sleep(0.8)
-        n += 1
-        data = _jwgl_scrape(win, "poll%d" % n if n in (1, 5) or n % 12 == 0 else "")
-        if data.get("hasPw"):
-            _dbg("[jwgl] password field came back -> login lost")
-            return False, "登录态掉了，请在窗口里重新登录"
-        if data.get("items"):
-            _dbg("[jwgl] got %d items at poll %d" % (len(data["items"]), n))
-            break
-        if captcha and not hinted and not data.get("items"):
-            hinted = True
-            _jwgl_set("query", "如果弹出了滑块验证，请在窗口里拖动滑块还原图片；课表出来后会自动继续")
-    # 再兜一次：有些页面查询按钮在 iframe 里/点了没反应（有滑块时不重复点，避免反复弹验证）
-    if not data.get("items") and not captcha and data.get("reason") != "stale-term":
-        _dbg("[jwgl] retry query (reason=%r)" % (data.get("reason"),))
-        _jwgl_eval(win, _JWGL_QUERY_JS)
-        deadline = time.time() + max(6, _JWGL_WAIT / 2)
-        while time.time() < deadline:
-            time.sleep(0.8)
-            data = _jwgl_scrape(win)
-            if data.get("items"):
-                break
-    _jwgl_set("reading", "正在读这一页…")
-    items = data.get("items") or []
-    term = data.get("term") or {}
-    _dbg("[jwgl] finish items=%d reason=%r rows=%s"
-         % (len(items), data.get("reason"), data.get("rows")))
-    if not items:
-        if data.get("reason") == "stale-term":
-            return False, "已选择的学期与显示的课表不同：请点「查询」，等待刷新后再点「重新读取」"
-        if data.get("reason") == "eval-timeout":
-            return False, "教务窗口卡住了（有弹窗挡着或页面还在跳转）：点掉窗口里的弹窗，再点「重新读取」"
-        if data.get("reason") == "js-error":
-            return False, "读表脚本在这一页出错了（%s）：把这一页截图发我" % str(data.get("error") or "")[:60]
-        if data.get("reason") == "off-page":
-            return False, "请打开武大「个人课表查询」页面后再读取"
-        if captcha:
-            return False, "滑块验证还没完成：在窗口里拖动滑块还原图片，等课表显示出来再点「重新读取」"
-        if data.get("reason") == "table-not-found":
-            return False, "未识别到课表的三列表头：请切到「列表」并查询，再点「重新读取」"
-        return False, "找到了课表表头，但没有可预览的课程，请核对查询结果"
-    payload = {"v": 1, "source": "whu-jwgl",
-               "term": {"label": term.get("label") or "", "year": term.get("year") or "",
-                        "half": term.get("half") or ""},
-               "items": items}
-    clean = _whu_sanitize(payload)
-    if not clean or not clean.get("items"):
-        return False, "读到了内容，但没有一条像课程；把这一页截图发我看看"
-    _WHU_INBOX.clear()
-    _WHU_INBOX.update(clean)
-    _jwgl_set("done", "读到 %d 行，桌宠已打开预览" % len(clean["items"]),
-              items=len(clean["items"]), term=clean["term"].get("label") or "")
-    _whu_notify(app_api)
-    return True, "ok"
-
-def _jwgl_run(app_api, mode="open"):
-    """后台线程：开窗（或复用）→ 等登录 → 到课表页 → 查询 → 读表 → 送预览。"""
-    global _JWGL_WIN
-    win = _JWGL_WIN
-    try:
-        if mode == "open" or win is None:
-            _jwgl_set("opening", "正在打开登录窗口…")
-            win = _jwgl_open_window()
-            if win is None:
-                _jwgl_set("error", "登录窗口没打开（可能被安全软件拦了）")
-                return
-            _JWGL_WIN = win
-        ok, why = _jwgl_wait_page(win)
-        if not ok:
-            _jwgl_set("error", why)
-            return
-        ok, why = _jwgl_query_and_scrape(win, app_api, auto_query=True)
-        if not ok:
-            _jwgl_set("error", why)
-    except Exception as e:
-        _dbg("[jwgl] run fail %r" % (e,))
-        _jwgl_set("error", "读取失败：%s" % (e,))
-
-def start_jwgl_import(app_api, mode="open"):
-    """js_api 调用：起一条后台线程做完整流程，立刻返回当前状态。"""
-    if mode == "open":
-        # 已经在跑就别重复开窗
-        if _JWGL_STATE.get("state") in ("opening", "login", "loading", "query", "reading"):
-            return dict(_JWGL_STATE)
-        _jwgl_set("opening", "正在打开登录窗口…")
-    threading.Thread(target=_jwgl_run, args=(app_api, mode), daemon=True).start()
-    time.sleep(0.2)
-    return dict(_JWGL_STATE)
+jwgl_import.configure(log=_dbg, fresh=_WV2_FRESH)
 
 _STATE_CACHE = None
 
@@ -1976,6 +1680,28 @@ def _new_run_id():
     return 'r' + hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]
 
 
+def _bridge_guard(fn):
+    '''给 js_api 写入/读取加在途计数，退出前据此等回执落地。'''
+
+    @functools.wraps(fn)
+    def inner(self, *a, **k):
+        try:
+            with self._bridge_lock:
+                self._in_bridge = int(getattr(self, '_in_bridge', 0)) + 1
+        except Exception:
+            return fn(self, *a, **k)
+        try:
+            return fn(self, *a, **k)
+        finally:
+            try:
+                with self._bridge_lock:
+                    self._in_bridge = max(0, int(getattr(self, '_in_bridge', 1)) - 1)
+            except Exception:
+                pass
+
+    return inner
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -1990,15 +1716,63 @@ class Api:
         self.hit_mask = None
         self.top = bool(self._state.get('pin', True))
         self._chat_win = None
+        self._chat_win_dead = None
+        self._chat_state = 'none'     # none / open / closing
+        self._chat_seq = 0
+        self._win_lock = threading.RLock()
+        self._quit_stage = 'boot'
         self._port = 0
         self._chat_url = ''
         self._bg_cache = None      # 后台任务台账（v147）：运行 ID / 尝试 ID / 最终状态
+        self._domain_store = None
+        if DomainStore is not None:
+            try:
+                self._domain_store = DomainStore(_app_dir() / 'domain.db',
+                                                 data_path=_app_dir() / 'data.json')
+            except Exception as e:
+                _dbg('[domain] open fail %r' % (e,))
+        # v183：学习域（待办/提醒/今晚计划）的业务读写搬进 Python
+        self._dsvc = None
+        self._data_obj = {}
+        self._pending_sync = {}
+        # v183：往主窗推数据的进行中计数。退出前要等它归零再销毁窗口，
+        # 否则销毁中的 WebView2 被 evaluate_js 撞上就是 0xE0434352。
+        self._push_lock = threading.Lock()
+        self._pushing = 0
+        # v183：桥接调用在途计数。退出时要等它归零再销毁窗口——WebView2 在
+        # 销毁时还有 pywebview 的回执要写回，就是 0xE0434352 的来源。
+        self._bridge_lock = threading.Lock()
+        self._in_bridge = 0
+        if self._domain_store is not None:
+            try:
+                self._dsvc = DomainService(self._domain_store, data_provider=lambda: self._data_obj)
+            except Exception as e:
+                _dbg('[domain] service fail %r' % (e,))
+        self._actions = ActionCenter(APPROVE_TTL, store=self._domain_store)  # v170：统一动作草案/确认/回执
+        declared = set()
+        for spec in AGENT_TOOLS:
+            try:
+                fn = spec.get('function') or {}
+                if fn.get('name'):
+                    declared.add(str(fn['name']))
+            except Exception:
+                pass
+        self._tool_router = AgentToolRouter(
+            self, self.BACKEND_TOOLS, self.LEARN_TOOLS, self.LEARN_CONFIRM,
+            plugin_host=lambda: PLUGIN_HOST,
+            plugin_confirm=PLUGIN_CONFIRM,
+            ui_confirm=UI_CONFIRM,
+            declared_tools=declared,
+            timeout=25,
+        )
 
     def _win_of(self, tag):
         """按窗口标签取 pywebview 窗口：'chat' 是独立聊天窗，其余都算桌宠主窗。"""
 
-        if tag == 'chat' and getattr(self, '_chat_win', None) is not None:
-            return self._chat_win
+        if tag == 'chat':
+            w = getattr(self, '_chat_win', None)
+            if w is not None and getattr(self, '_chat_state', 'none') == 'open':
+                return w
         return self._window
 
     def open_chat(self):
@@ -2015,6 +1789,11 @@ class Api:
             if not self._port:
                 return {'ok': False, 'err': '本地服务还没起来'}
             self._chat_url = 'http://127.0.0.1:%d/index.html?mode=chat&v=%d' % (self._port, int(time.time()))
+        if getattr(self, '_quitting', False):
+            return {'ok': False, 'err': '正在退出，先别再开窗'}
+        self._chat_seq += 1
+        seq = self._chat_seq
+        _life('chat-open-begin', seq=seq)
         box = {}
         def _mk():
             try:
@@ -2028,11 +1807,13 @@ class Api:
                     frameless=False, easy_drag=False, resizable=True, on_top=False,
                     background_color='#FBF8F2')
                 box['w'] = cw
-                self._chat_win = cw
+                with self._win_lock:
+                    self._chat_win = cw
+                    self._chat_win_dead = None
+                    self._chat_state = 'open'
 
                 def _closed():
-                    self._chat_win = None
-                    _dbg('[chatwin] closed')
+                    self._chat_closed(seq, by='events')
 
                 try:
                     cw.events.closed += _closed
@@ -2046,27 +1827,86 @@ class Api:
         th.join(6)
         if box.get('err') is not None:
             _dbg(f'[chatwin] open fail {box.get("err")!r}')
+            _life('chat-open-fail', seq=seq, err=str(box.get('err'))[:80])
             return {'ok': False, 'err': str(box.get('err'))[:160]}
+        _life('chat-open', seq=seq)
         return {'ok': True, 'already': False}
 
-    def close_chat(self):
-        '''js_api：关掉独立聊天窗口（桌宠继续留着）。'''
+    def _chat_closed(self, seq, by='events'):
+        '''独立窗真的关掉之后收状态，只认当前这扇窗的序号。'''
 
-        w = getattr(self, '_chat_win', None)
+        with self._win_lock:
+            if seq and seq != getattr(self, '_chat_seq', 0):
+                _life('chat-closed-stale', seq=seq, cur=getattr(self, '_chat_seq', 0), by=by)
+                return
+            self._chat_win = None
+            self._chat_state = 'none'
+        _life('chat-closed', seq=seq, by=by, quit=self._quit_stage)
+
+    def _destroy_window(self, w, tag='win'):
+        '''窗口销毁唯一入口：同一个窗口只销毁一次，销毁前先等在途回执落地。
+
+        双击销毁（close_chat 的延迟销毁和退出流程撞上）在 pywebview 里会让
+        WebView2 撞上已释放的对象，进程以 0xE0434352 退出。'''
+
         if w is None:
-            return {'ok': True}
+            return False
+        if getattr(w, '_whale_dead', False):
+            _life('destroy-skip', tag=tag, why='already')
+            return False
+        try:
+            w._whale_dead = True
+        except Exception:
+            pass
+        deadline = time.time() + 1.5
+        while time.time() < deadline and int(getattr(self, '_in_bridge', 0)) > 0:
+            time.sleep(0.02)
         try:
             w.destroy()
         except Exception as e:
-            _dbg(f'[chatwin] destroy fail {e!r}')
-            return {'ok': False, 'err': str(e)[:120]}
-        self._chat_win = None
+            _dbg('[%s] destroy fail %r' % (tag, e))
+            _life('destroy-fail', tag=tag, err=str(e)[:80])
+            return False
+        _life('destroy-ok', tag=tag)
+        return True
+
+    def close_chat(self, reason=None):
+        '''js_api：关掉独立聊天窗（桌宠继续）。
+
+        v182：销毁推迟到这次桥接调用返回之后。以前在窗口自己的回调里
+        destroy，pywebview 还要把返回值写回那个已经销毁的 WebView2，实测
+        会抛 System.NullReferenceException，进程以 0xE0434352 退出。
+        '''
+
+        with self._win_lock:
+            w = getattr(self, '_chat_win', None)
+            if w is None:
+                self._chat_state = 'none'
+                return {'ok': True, 'already': True}
+            self._chat_win = None
+            self._chat_win_dead = w
+            self._chat_state = 'closing'
+            seq = self._chat_seq
+        _life('chat-close', seq=seq, reason=reason or 'ui')
+
+        def _destroy():
+            ok = self._destroy_window(w, tag='chat')
+            if ok:
+                _life('chat-destroyed', seq=seq)
+            with self._win_lock:
+                if seq == getattr(self, '_chat_seq', 0) and self._chat_win is None:
+                    self._chat_state = 'none'
+
+        t = threading.Timer(0.25, _destroy)
+        t.daemon = True
+        t.start()
         return {'ok': True}
 
     def chat_win_state(self):
         '''js_api：调试用，独立窗口开没开。'''
 
-        return {'ok': True, 'open': getattr(self, '_chat_win', None) is not None}
+        return {'ok': True, 'open': getattr(self, '_chat_win', None) is not None,
+                'state': getattr(self, '_chat_state', 'none')}
 
     # ---- v157：学习数据的窄接口（C 批） ----
     # 独立聊天窗不直接写 data.json，所有读写都转给桌宠主窗执行，
@@ -2078,6 +1918,9 @@ class Api:
         w = getattr(self, '_window', None)
         if w is None:
             return {'ok': False, 'err': '桌宠主窗还没就绪'}
+        if getattr(self, '_quitting', False):
+            # 退出途中不往窗口里执行 JS（销毁中的 WebView2 再被回调会崩）
+            return {'ok': False, 'err': '程序正在退出'}
         box = {}
 
         def work():
@@ -2102,15 +1945,202 @@ class Api:
                 return {'ok': False, 'err': '返回格式不对'}
         return v if isinstance(v, dict) else {'ok': False, 'err': '桌宠没装学习接口'}
 
+    def _domain_svc(self):
+        '''取学习域服务；分域库没打开时返回 None，由调用方给出明确的失败状态。'''
+        svc = getattr(self, '_dsvc', None)
+        if svc is not None:
+            return svc
+        store = getattr(self, '_domain_store', None)
+        if store is None or DomainService is None:
+            return None
+        try:
+            svc = DomainService(store, data_provider=lambda: self._data_obj,
+                                mem_writer=self.mem_write,
+                                goal_writer=self.goals_write)
+            self._dsvc = svc
+            return svc
+        except Exception as e:
+            _dbg('[domain] service rebuild fail %r' % (e,))
+            return None
+
+    def _live_state(self):
+        '''网页里只剩计时器这一小段实时态：正在走的专注与「刚结束待决定」。
+
+        v183 起快照的数据全部来自 SQLite，这里只问这两个字段，3 秒就放弃；
+        拿不到也不影响快照其余部分。
+        '''
+        js = ('(window.__liveFocus ? window.__liveFocus() : null)')
+        box = {}
+        if getattr(self, '_quitting', False):
+            return {}
+
+        def work():
+            try:
+                w = getattr(self, '_window', None)
+                if w is None:
+                    box['e'] = 'no-window'
+                    return
+                box['v'] = w.evaluate_js(js)
+            except Exception as e:
+                box['e'] = e
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(3)
+        if 'e' in box or 'v' not in box:
+            _dbg('[domain] live focus fail %r' % (box.get('e'),))
+            return {}
+        v = box.get('v')
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except Exception:
+                return {}
+        return v if isinstance(v, dict) else {}
+
+    def _push_domain_sync(self, payload, retry=True):
+        '''把 Python 已提交的域数据推给主窗，让界面立刻用上权威结果。
+
+        推不到（窗口忙、正在关）就先记下来，下次 `save_data` 或取快照时再补。
+        退出途中一律不往窗口里执行 JS：v182 的教训是销毁中的 WebView2 再被
+        回调一次就会抛 NullReferenceException（退出码 0xE0434352）。
+        '''
+        if not isinstance(payload, dict) or not payload.get('domain'):
+            return False
+        domain = str(payload.get('domain'))
+        if getattr(self, '_quitting', False) or getattr(self, '_window', None) is None:
+            if retry and isinstance(getattr(self, '_pending_sync', None), dict):
+                self._pending_sync[domain] = dict(payload)
+            _life('domain-sync', domain=domain, rev=int(payload.get('rev') or 0), ok=False,
+                  err='quitting' if getattr(self, '_quitting', False) else 'no-window')
+            return False
+        with self._push_lock:
+            self._pushing = int(getattr(self, '_pushing', 0)) + 1
+        try:
+            return self._push_domain_sync_inner(payload, retry, domain)
+        finally:
+            with self._push_lock:
+                self._pushing = max(0, int(getattr(self, '_pushing', 1)) - 1)
+
+    def _push_domain_sync_inner(self, payload, retry, domain):
+        js = 'window.__domainSync ? window.__domainSync(%s) : false' % json.dumps(
+            payload, ensure_ascii=False)
+        res = self._call_main_js(js, timeout=1.5)
+        ok = bool(res.get('ok')) and res.get('err') != '桌宠没装学习接口'
+        if ok:
+            pend = getattr(self, '_pending_sync', None)
+            if isinstance(pend, dict):
+                pend.pop(domain, None)
+            _life('domain-sync', domain=domain, rev=int(payload.get('rev') or 0), ok=True)
+        else:
+            if retry and isinstance(getattr(self, '_pending_sync', None), dict):
+                self._pending_sync[domain] = dict(payload)
+            _life('domain-sync', domain=domain, rev=int(payload.get('rev') or 0), ok=False,
+                  err=str(res.get('err') or '')[:40])
+        return ok
+
+    def _flush_pending_sync(self):
+        pend = getattr(self, '_pending_sync', None)
+        if not isinstance(pend, dict) or not pend:
+            return 0
+        n = 0
+        for domain in list(pend.keys()):
+            if self._push_domain_sync(pend[domain], retry=False):
+                n += 1
+        return n
+
+    @_bridge_guard
     def learn_snapshot(self):
-        '''js_api：学习快照（进行中的专注、逾期待办、今日待办、下一节课、最近截止）。'''
-        return self._call_main_js('window.__learnApi ? window.__learnApi.snapshot() : null')
+        '''js_api：学习快照。数据全部读 SQLite，只有计时器实时态问一次网页。'''
+        svc = self._domain_svc()
+        if svc is None:
+            return {'ok': False, 'code': 'E_NO_DOMAIN',
+                    'err': '分域库没打开，读不到学习数据；重启一次或看 debug.log 的 [domain] 行'}
+        try:
+            snap = svc.snapshot(self._live_state())
+        except Exception as e:
+            _dbg('[domain] snapshot fail %r' % (e,))
+            return {'ok': False, 'code': 'E_SNAPSHOT', 'err': '学习数据读不出来：%s' % str(e)[:80]}
+        pend = getattr(self, '_pending_sync', None)
+        if isinstance(pend, dict) and pend:
+            threading.Thread(target=self._flush_pending_sync, daemon=True).start()
+        return snap
 
+    @_bridge_guard
     def plan_draft(self, args=None):
-        '''js_api：只读的今晚草案。独立窗没有本地课表，统一让主窗算。'''
-        js = 'window.__planDraft ? window.__planDraft(%s) : null' % json.dumps(args or {}, ensure_ascii=False)
-        return self._call_main_js(js)
+        '''js_api：只读的今晚草案。由 Python 领域服务按同一份 SQLite 数据算。'''
+        svc = self._domain_svc()
+        if svc is None:
+            return {'ok': False, 'reason': '分域库没打开，排不出今晚的安排', 'blocks': [], 'conflicts': []}
+        try:
+            return svc.plan_draft(args or {})
+        except Exception as e:
+            _dbg('[domain] plan_draft fail %r' % (e,))
+            return {'ok': False, 'reason': '排安排时出错了：%s' % str(e)[:80],
+                    'blocks': [], 'conflicts': []}
 
+    def _push_stale_align(self, stale):
+        '''被版本守卫拦下的域：由这边把权威数据推回界面（界面不再自己调 js_api）。'''
+
+        store = getattr(self, '_domain_store', None)
+        if store is None or not stale:
+            return 0
+        n = 0
+        for name in stale:
+            try:
+                items = store.read_domain(name, {} if name in ('checkins', 'persona') else [])
+                payload = {'domain': name, 'items': items,
+                           'rev': int(store.domain_version(name)), 'touched': [], 'kind': 'align'}
+                if self._push_domain_sync(payload, retry=True):
+                    n += 1
+            except Exception as e:
+                _dbg('[domain] align push fail %s: %r' % (name, e))
+        return n
+
+    @_bridge_guard
+    def domain_read(self, domain):
+        '''js_api：按域取权威数据（旧窗写回被拦下时，界面用它重新对齐）。'''
+        store = getattr(self, '_domain_store', None)
+        if store is None:
+            return {'ok': False, 'err': '分域库没打开'}
+        name = str(domain or '')
+        if name not in ('todos', 'dues', 'focus', 'courses', 'checkins', 'checkin_tasks',
+                        'memory', 'persona'):
+            return {'ok': False, 'err': '不支持读这个域：' + name}
+        try:
+            items = store.read_domain(name, {} if name in ('checkins', 'persona') else [])
+            return {'ok': True, 'domain': name, 'items': items,
+                    'rev': int(store.domain_version(name))}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:120]}
+
+    @_bridge_guard
+    def focus_recall_saved(self, at=None, text='', rev=None):
+        '''js_api：主窗保存回顾后，把同一轮已提交正文和修订号推给独立聊天窗。'''
+
+        cw = getattr(self, '_chat_win', None)
+        if cw is None or getattr(self, '_chat_state', 'none') != 'open':
+            return {'ok': True, 'sent': False, 'state': getattr(self, '_chat_state', 'none')}
+        js = 'window.__fxRemoteRecall ? window.__fxRemoteRecall(%s, %s, %s) : null' % (
+            json.dumps(str(at or '')), json.dumps(str(text or ''), ensure_ascii=False),
+            json.dumps(int(rev or 0)))
+        box = {}
+
+        def work():
+            try:
+                box['v'] = cw.evaluate_js(js)
+            except Exception as e:
+                box['e'] = e
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(5)
+        if 'e' in box:
+            _dbg('[focus] recall sync fail %r' % (box['e'],))
+            return {'ok': False, 'err': str(box['e'])[:120]}
+        return {'ok': True, 'sent': True}
+
+    @_bridge_guard
     def learn_apply(self, op):
         '''js_api：带操作 ID 的写入。同一 ID 重复提交只执行一次，回同一份结果。'''
 
@@ -2123,9 +2153,54 @@ class Api:
         if cached is not None:
             out = dict(cached)
             out['dedup'] = True
+            _life('write-dedup', op=oid[:24], kind=op.get('kind'), win=op.get('win') or 'main')
             return out
-        js = 'window.__learnApi ? window.__learnApi.apply(%s) : null' % json.dumps(op, ensure_ascii=False)
+        # v182：窗口正在关或程序正在退出时不再受理新的窗口写入，返回可重试的结果。
+        win_tag = str(op.get('win') or 'main')
+        if getattr(self, '_quitting', False) or (
+                win_tag == 'chat' and getattr(self, '_chat_state', 'none') not in ('open', 'none')):
+            _life('write-refused', op=oid[:24], kind=op.get('kind'), win=win_tag,
+                  stage=self._quit_stage, chat=getattr(self, '_chat_state', 'none'))
+            return {'ok': False, 'err': '窗口正在关闭，这次没有写入', 'code': 'E_WIN_CLOSING'}
+        t0 = time.time()
+        _life('write-begin', op=oid[:24], kind=op.get('kind'), win=win_tag,
+              chat=getattr(self, '_chat_state', 'none'))
+        kind = str(op.get('kind') or '')
+        svc = self._domain_svc()
+        if kind in DOMAIN_PY_KINDS and svc is None:
+            # 已经接管的域只走 Python 一条路：库打不开就明确说，不偷偷改回网页侧
+            _life('write-end', op=oid[:24], kind=kind, ok=False, src='python',
+                  err='E_NO_DOMAIN', ms=int((time.time() - t0) * 1000))
+            return {'ok': False, 'code': 'E_NO_DOMAIN',
+                    'err': '分域库没打开，这次没有写入；重启一次或看 debug.log 的 [domain] 行'}
+        if svc is not None and kind in DOMAIN_PY_KINDS:
+            # v183：待办/提醒由 Python 在 SQLite 事务里改，界面读已提交的结果
+            res = svc.apply(op)
+            sync = res.pop('sync', None) if isinstance(res, dict) else None
+            _life('write-end', op=oid[:24], kind=kind, ok=bool(res.get('ok')),
+                  ms=int((time.time() - t0) * 1000), chat=getattr(self, '_chat_state', 'none'),
+                  quit=self._quit_stage, err=str(res.get('err') or '')[:40], src='python')
+            if res.get('ok') and sync:
+                # v188：记忆写入要同时推 memory（条目）与 memory_file（文本）两个域
+                if isinstance(sync, list):
+                    for s in sync:
+                        self._push_domain_sync(s)
+                else:
+                    self._push_domain_sync(sync)
+            if res.get('ok'):
+                with self._learn_lock:
+                    self._learn_ops[oid] = dict(res)
+                    if len(self._learn_ops) > 300:
+                        for k in list(self._learn_ops)[:100]:
+                            self._learn_ops.pop(k, None)
+            else:
+                _dbg(f'[domain] op {kind!r} fail {res.get("err")!r}')
+            return res
+        js = 'window.__learnApplyLocal ? window.__learnApplyLocal(%s) : null' % json.dumps(op, ensure_ascii=False)
         res = self._call_main_js(js, timeout=25)
+        _life('write-end', op=oid[:24], kind=op.get('kind'), ok=bool(res.get('ok')),
+              ms=int((time.time() - t0) * 1000), chat=getattr(self, '_chat_state', 'none'),
+              quit=self._quit_stage, err=str(res.get('err') or '')[:40])
         if res.get('ok'):
             with self._learn_lock:
                 self._learn_ops[oid] = dict(res)
@@ -2136,15 +2211,106 @@ class Api:
             _dbg(f'[learn] op {op.get("kind")!r} fail {res.get("err")!r}')
         return res
 
+    @_bridge_guard
+    def domain_commit(self, payload):
+        '''js_api：网页域写入的事务提交口（v185）。
+
+        网页算好新值后交给 Python，在 SQLite 事务里整域替换并涨域版本；
+        从此 data.json 只是界面缓存，`save_data` 不再做整份 sync_from_data。
+        带域版本守卫：网页手里的版本比库旧时拒收（业务层刚改过），把权威值推回去。
+        同一 op_id 重放不重复涨版本。
+        '''
+        p = payload if isinstance(payload, dict) else {}
+        domains = p.get('domains')
+        if not isinstance(domains, dict) or not domains:
+            return {'ok': True, 'revs': {}}
+        store = getattr(self, '_domain_store', None)
+        if store is None:
+            return {'ok': False, 'code': 'E_NO_DOMAIN', 'err': '分域库没打开，这次没有提交'}
+        oid = str(p.get('op_id') or '').strip()
+        action = str(p.get('action') or 'web_commit')
+        base = p.get('revs') if isinstance(p.get('revs'), dict) else {}
+        if oid:
+            with self._learn_lock:
+                cached = self._learn_ops.get('commit:' + oid)
+            if cached is not None:
+                out = dict(cached)
+                out['dedup'] = True
+                return out
+        revs, errs, stale = {}, [], []
+        for name, value in domains.items():
+            if name not in DOMAIN_SPECS:
+                continue
+            try:
+                cur = int(store.domain_version(name))
+            except Exception:
+                cur = 0
+            seen = base.get(name)
+            try:
+                seen = int(seen) if seen is not None else None
+            except Exception:
+                seen = None
+            if seen is not None and cur > seen:
+                stale.append(name)
+                revs[name] = cur
+                continue
+            # v195 P0：网页手里没有这个域的版本（seen=None，典型是缺 data.json
+            # 后按空档启动），且提交的是空值、库里却有数据时，绝不能整域清空。
+            # 按 stale 处理并把权威值推回界面；用户正常删空时会带着当前 rev，走上面的版本判断放行。
+            if seen is None and cur > 0 and _domain_value_empty(name, value):
+                try:
+                    existing = store.read_domain(name, None)
+                except Exception:
+                    existing = None
+                if not _domain_value_empty(name, existing):
+                    stale.append(name)
+                    revs[name] = cur
+                    _dbg('[domain] blocked unhydrated empty commit: %s rev=%d' % (name, cur))
+                    continue
+            try:
+                r = store.replace_domain(name, value, source='web_commit',
+                                         action=action, note=oid[:40], bump=True)
+                revs[name] = int(r.get('version') or 0)
+            except Exception as e:
+                _dbg('[domain] commit %s fail %r' % (name, e))
+                errs.append('%s:%s' % (name, str(e)[:60]))
+        if stale:
+            threading.Thread(
+                target=lambda names=list(stale): (time.sleep(0.03), self._push_stale_align(names)),
+                daemon=True).start()
+        if errs:
+            return {'ok': False, 'err': '；'.join(errs)[:200], 'revs': revs, 'stale': stale}
+        out = {'ok': True, 'revs': revs}
+        if stale:
+            out['stale'] = stale
+        if oid:
+            with self._learn_lock:
+                self._learn_ops['commit:' + oid] = dict(out)
+                if len(self._learn_ops) > 300:
+                    for k in list(self._learn_ops)[:100]:
+                        self._learn_ops.pop(k, None)
+        return out
+
     LEARN_TOOLS = {
         'todo_add', 'todo_update', 'todo_done', 'checkin_mark', 'countdown_add',
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
+        'mistake_check', 'mistake_week', 'memory_delete',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
     LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'focus_start', 'focus_recall', 'plan_apply'}
+    # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
+    FILE_CONFIRM = {'file_write', 'note_append'}
+    # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
+    TOOL_CONFIRM = {'plugin_tool', 'ui_tool'}
 
     def _learn_desc(self, name, args):
         args = args or {}
+        if name == 'file_write':
+            path = str(args.get('path') or '').strip()
+            return '写入 %s' % (path or '一个文件')
+        if name == 'note_append':
+            title = str(args.get('title') or '').strip()
+            return '往笔记收件箱追加一条%s' % (('：' + title[:30]) if title else '')
         text = str(args.get('text') or '').strip()
         tid = str(args.get('id') or '').strip()
         if not text and tid:
@@ -2156,6 +2322,8 @@ class Api:
                         break
             except Exception:
                 text = ''
+        if not text:
+            text = str(args.get('task') or '').strip()
         who = '「%s」' % text if text else '这条待办'
         if name == 'todo_add':
             when = str(args.get('date') or '')[:10]
@@ -2168,10 +2336,12 @@ class Api:
             if args.get('text'):
                 bits.append('内容改成「%s」' % str(args.get('text')).strip()[:40])
             if args.get('date'):
-                bits.append('改到 ' + str(args.get('date'))[:10])
-            if args.get('at'):
-                bits.append('改到 ' + str(args.get('at'))[:16])
-            return '改 %s 的%s' % (who, '、'.join(bits) or '时间')
+                bits.append('日期改到 ' + str(args.get('date'))[:10])
+            if args.get('clear_at'):
+                bits.append('提醒取消')
+            elif args.get('at'):
+                bits.append('提醒改到 ' + str(args.get('at'))[:16])
+            return '把 %s 的%s' % (who, '、'.join(bits) or '时间')
         if name == 'focus_start':
             mins = int(args.get('minutes') or 25)
             return '为 %s 开一轮 %d 分钟专注' % (who, mins)
@@ -2188,22 +2358,267 @@ class Api:
                                     for b in blocks[:4] if isinstance(b, dict)) + ('…' if len(blocks) > 4 else '')
         return '动一下学习记录（%s）' % name
 
-    def learn_propose(self, name, args, win=None):
-        '''js_api：把一次学习写入排成确认卡，返回令牌。真正落库在 approve() 里。'''
+    def _action_target(self, win=None, win_tag=None):
+        if win is not None:
+            return win
+        if win_tag:
+            return self._win_of(str(win_tag))
+        return self._window
 
-        name = str(name or '')
-        if name not in self.LEARN_CONFIRM:
-            return {'ok': False, 'err': '这个动作不用确认：%s' % name}
-        args = dict(args or {})
-        desc = self._learn_desc(name, args)
-        token = 'lk%x' % int(time.time() * 1000)
-        PENDING[token] = {'name': name, 'args': args, 'at': time.time(), 'desc': desc, 'learn': True}
-        self._agent_event({'type': 'approve', 'token': token, 'name': name, 'desc': desc}, win)
-        return {'ok': True, 'token': token, 'desc': desc, 'summary': desc + '，等主人点头'}
+    def _action_emit(self, rec, win=None, win_tag=None):
+        if not rec or not rec.get('ok') or not rec.get('action_id'):
+            return
+        self._agent_event({
+            'type': 'approve',
+            'token': rec.get('action_id') or '',
+            'action_id': rec.get('action_id') or '',
+            'run_id': rec.get('run_id') or '',
+            'step': rec.get('step') or 0,
+            'name': rec.get('kind') or '',
+            'desc': rec.get('desc') or '',
+        }, self._action_target(win, win_tag))
+
+    def _action_desc(self, kind, args):
+        if kind in self.FILE_CONFIRM:
+            return self._learn_desc(kind, args)
+        if kind in self.TOOL_CONFIRM:
+            return self._tool_action_desc(kind, args)
+        return self._learn_desc(kind, args)
+
+    def _tool_action_desc(self, kind, args):
+        args = args or {}
+        name = str(args.get('name') or '').strip()
+        inner = args.get('args') if isinstance(args.get('args'), dict) else {}
+        if kind == 'plugin_tool':
+            if name == 'app_open':
+                return '打开 %s' % str(inner.get('target') or '一个程序/网址')[:80]
+            if name == 'clip_set':
+                return '把一段文字放进剪贴板：%s' % str(inner.get('text') or '')[:30]
+            if name == 'code_run':
+                return '在本机跑一段 Python：%s' % str(inner.get('code') or '')[:40]
+            if name == 'fs_write':
+                return '写文件：%s' % str(inner.get('path') or '')[:100]
+            if name == 'fs_trash':
+                return '把 %s 挪进回收站' % str(inner.get('path') or '')[:100]
+            if name in ('qq_send', 'wx_send'):
+                return '在 %s 上发给 %s' % ('QQ' if name == 'qq_send' else '微信',
+                                             str(inner.get('to') or '')[:40])
+            return '执行插件工具：%s' % (name or '未知')
+        if kind == 'ui_tool':
+            if name == 'schedule_add':
+                return '新增定时「%s」%s' % (str(inner.get('title') or '')[:30],
+                                              (' ' + str(inner.get('time') or '')[:5]) if inner.get('time') else '')
+            if name == 'schedule_update':
+                return '修改定时规则：%s' % str(inner.get('keyword') or inner.get('title') or '')[:30]
+            if name == 'schedule_delete':
+                return '删掉定时规则：%s' % str(inner.get('keyword') or '')[:30]
+            if name == 'memory_add':
+                return '记一条长期记忆：%s' % str(inner.get('text') or '')[:40]
+            if name == 'memory_delete':
+                return '删掉一条长期记忆：%s' % str(inner.get('keyword') or inner.get('id') or '')[:40]
+            if name == 'goal_add':
+                return '记一个目标：%s' % str(inner.get('title') or '')[:40]
+            if name == 'goal_update':
+                return '更新目标：%s' % str(inner.get('keyword') or '')[:40]
+            if name == 'todo_delete':
+                return '删除待办：%s' % str(inner.get('keyword') or '')[:40]
+            if name in ('due_add', 'due_update', 'due_delete'):
+                return '%s：%s' % ({'due_add': '加一个倒数日', 'due_update': '改倒数日',
+                                     'due_delete': '删倒数日'}[name],
+                                    str(inner.get('name') or inner.get('keyword') or '')[:40])
+            if name in ('course_add', 'course_update', 'course_delete'):
+                return '%s：%s' % ({'course_add': '加一门课', 'course_update': '改课表',
+                                     'course_delete': '删课'}[name],
+                                    str(inner.get('name') or inner.get('keyword') or '')[:40])
+            if name == 'checkin_mark':
+                return '给打卡任务打卡：%s' % str(inner.get('keyword') or '')[:40]
+            if name == 'checkin_add':
+                return '加一个打卡任务：%s' % str(inner.get('name') or '')[:40]
+            if name == 'mistake_add':
+                return '记一道错题：%s' % str(inner.get('title') or inner.get('text') or '')[:40]
+            if name == 'mistake_delete':
+                return '删除错题：%s' % str(inner.get('keyword') or '')[:40]
+            if name == 'persona_set':
+                return '改一下鲸鱼娘的说话方式'
+            if name == 'week_save':
+                return '保存这周的周报'
+            if name == 'inbox_ack':
+                return '把信箱消息标成已读'
+            return '执行页面动作：%s' % (name or '未知')
+        return '执行动作：%s' % (name or kind)
+
+    def _learn_guard_for(self, kind, args):
+        '''给按 id 的 Agent 写入留一份提交时的待办状态，执行前再核对。'''
+        if kind not in ('todo_update', 'todo_done', 'focus_start'):
+            return None
+        tid = str((args or {}).get('id') or '').strip()
+        if not tid:
+            return None
+        try:
+            snap = self.learn_snapshot() or {}
+            row = next((x for x in (snap.get('todos') or []) if str(x.get('id') or '') == tid), None)
+        except Exception:
+            row = None
+        if not row:
+            return None
+        one = {'id': tid, 'text': str(row.get('text') or ''), 'done': bool(row.get('done'))}
+        if kind == 'todo_update':
+            one['date'] = str(row.get('date') or '')
+            one['at'] = str(row.get('at') or '')
+        return {'todos': [one]}
+
+    def action_propose(self, payload=None, win_tag=None, win=None):
+        '''js_api：创建一个待确认动作。本地快捷入口、Agent 和两步流程共用。'''
+        p = payload if isinstance(payload, dict) else {}
+        kind = str(p.get('kind') or p.get('name') or '').strip()
+        args = p.get('args')
+        if not isinstance(args, dict):
+            args = {k: v for k, v in p.items()
+                    if k not in ('kind', 'name', 'desc', 'action_id', 'op_id', 'run_id', 'step', 'guard', 'emit')}
+        if kind not in self.LEARN_CONFIRM and kind not in self.FILE_CONFIRM and kind not in self.TOOL_CONFIRM:
+            return {'ok': False, 'err': '这个动作不用确认：%s' % (kind or '空')}
+        if kind == 'file_write':
+            target = under_roots(args.get('path'), files_cfg())
+            if not target:
+                return {'ok': False, 'err': '这个路径不在白名单里，写不了'}
+        if kind == 'note_append' and not str(args.get('text') or '').strip():
+            return {'ok': False, 'err': '笔记内容空着'}
+        desc = str(p.get('desc') or '').strip() or self._action_desc(kind, args)
+        guard = p.get('guard') if isinstance(p.get('guard'), dict) else None
+        if not guard:
+            guard = self._learn_guard_for(kind, args)
+        rec = self._actions.propose(
+            kind, args, desc=desc,
+            run_id=str(p.get('run_id') or ''), step=int(p.get('step') or 0),
+            action_id=str(p.get('action_id') or ''), op_id=str(p.get('op_id') or ''),
+            guard=guard)
+        if rec.get('ok') and rec.get('created') and rec.get('status') == 'pending':
+            emit = p.get('emit')
+            if emit is None or str(emit).lower() not in ('0', 'false', 'no'):
+                self._action_emit(rec, win, win_tag)
+        if rec.get('ok') and not rec.get('summary') and rec.get('status') == 'pending':
+            rec['summary'] = rec.get('desc') + '，等主人点头'
+        return rec
+
+    def action_flow(self, payload=None, win_tag=None, win=None):
+        '''js_api：一次创建多个可分别确认的动作；共享 run_id。'''
+        p = payload if isinstance(payload, dict) else {}
+        run_id = str(p.get('run_id') or '') or _new_run_id()
+        steps = p.get('steps') if isinstance(p.get('steps'), list) else []
+        out = []
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            one = dict(step)
+            one['run_id'] = run_id
+            one['step'] = i
+            if not one.get('action_id'):
+                one['action_id'] = '%s:%d' % (run_id, i)
+            out.append(self.action_propose(one, win_tag=win_tag, win=win))
+        return {'ok': all(x.get('ok') for x in out) if out else False,
+                'run_id': run_id, 'actions': out, 'count': len(out)}
+
+    def _action_guard_error(self, guard):
+        if not isinstance(guard, dict):
+            return ''
+        items = guard.get('todos') if isinstance(guard.get('todos'), list) else []
+        if not items:
+            return ''
+        snap = self.learn_snapshot() or {}
+        if snap.get('ok') is False:
+            return '现在读不到待办，先等一下再确认。'
+        rows = snap.get('todos') or []
+        for want in items:
+            if not isinstance(want, dict):
+                continue
+            tid = str(want.get('id') or '')
+            got = next((x for x in rows if str(x.get('id') or '') == tid), None)
+            if got is None:
+                return '这条待办已经不在了，重新生成一次。'
+            for key in ('text', 'date', 'at', 'done'):
+                if key in want and str(got.get(key) if key != 'done' else bool(got.get(key))) != str(want.get(key) if key != 'done' else bool(want.get(key))):
+                    return '这条待办在别的窗口已经改过了，先重新看一眼。'
+        return ''
+
+    def action_apply(self, action_id, yes=True):
+        '''js_api：确认或取消一个动作；同一个 action_id 重放回原结果。'''
+        aid = str(action_id or '').strip()
+        rec = self._actions.record(aid)
+        if rec is None:
+            return {'ok': False, 'code': 'E_EXPIRED', 'err': '这条已经过期了',
+                    'action_id': aid, 'status': 'expired'}
+        guard = rec.get('guard') or {}
+        def run(kind, args, op_id):
+            bad = self._action_guard_error(guard)
+            if bad:
+                return {'ok': False, 'code': 'E_STALE', 'err': bad, 'summary': bad}
+            return self._action_apply_op(kind, args, op_id)
+        return self._actions.apply(aid, run, bool(yes))
+
+    def action_cancel(self, action_id):
+        return self._actions.cancel(str(action_id or ''))
+
+    def action_status(self, action_id):
+        return self._actions.status(str(action_id or ''))
+
+    def action_execute(self, payload=None):
+        '''js_api：执行一个已经由用户点过确认的动作（计划卡走这里）。'''
+        p = payload if isinstance(payload, dict) else {}
+        kind = str(p.get('kind') or p.get('name') or '').strip()
+        args = p.get('args')
+        if not isinstance(args, dict):
+            args = {k: v for k, v in p.items()
+                    if k not in ('kind', 'name', 'op_id', 'action_id', 'run_id', 'step', 'guard', 'desc', 'emit')}
+        if not kind:
+            return {'ok': False, 'err': '缺少动作类型'}
+        rec = self._actions.execute(
+            kind, args,
+            lambda k, a, o: self._action_apply_op(k, a, o),
+            op_id=str(p.get('op_id') or ''), action_id=str(p.get('action_id') or ''),
+            run_id=str(p.get('run_id') or ''), step=int(p.get('step') or 0),
+            desc=str(p.get('desc') or ''), guard=p.get('guard') if isinstance(p.get('guard'), dict) else None)
+        return rec
+
+    def learn_propose(self, name, args, win=None):
+        '''兼容入口：把一次学习写入排成确认卡，返回令牌。'''
+        return self.action_propose({
+            'kind': str(name or ''), 'args': dict(args or {}),
+            'desc': self._learn_desc(str(name or ''), dict(args or {})),
+        }, win=win)
+
+
+    def _action_apply_op(self, kind, args, oid):
+        '''ActionCenter 的统一执行口：学习、文件、插件和 UI 动作都从这里落下。'''
+        args = args or {}
+        if kind in self.FILE_CONFIRM:
+            return self._do_write(kind, args)
+        if kind == 'plugin_tool':
+            return self._tool_router.execute_plugin(args.get('name'), args.get('args') or {})
+        if kind == 'ui_tool':
+            name = str(args.get('name') or '')
+            # v188/v189：写入计算已搬进 Python 的工具（记忆 + 待办删/倒数日/课表/信箱），
+            # Agent 不再回调网页 TOOL_IMPL，带全参数走 learn_apply 统一事务。
+            if name in DOMAIN_PY_KINDS:
+                op = {'op_id': oid, 'kind': name}
+                a = args.get('args') or {}
+                if isinstance(a, dict):
+                    for k, v in a.items():
+                        # 工具名占用 kind；定时任务自己的 daily/weekly 改叫 sched_kind，免得互相覆盖
+                        if k == 'kind':
+                            if name.startswith('schedule_'):
+                                op['sched_kind'] = v
+                            continue
+                        if k == 'op_id':
+                            continue
+                        op[k] = v
+                return self.learn_apply(op)
+            return self._tool_router.execute_ui(name, args.get('args') or {}, self._window)
+        return self._learn_apply_op(kind, args, oid)
 
     def _learn_apply_op(self, kind, args, oid):
         op = {'op_id': oid, 'kind': kind}
-        for k in ('text', 'date', 'at', 'id', 'minutes', 'blocks'):
+        for k in ('text', 'date', 'at', 'clear_at', 'keyword', 'id', 'minutes', 'blocks', 'task',
+                  'from', 'to'):
             v = args.get(k)
             if v not in (None, ''):
                 op[k] = v
@@ -2250,19 +2665,82 @@ class Api:
         _dbg("[js] %s" % (msg,))
         return True
 
+    @_bridge_guard
     def load_data(self):
         try:
             _rotate_backup()
         except Exception:
             pass
+        # v196：统一判定「有效缓存」。不存在 / 读不到 / 空文件 / 非法 JSON /
+        # 顶层不是对象，全部走 SQLite 恢复分支；不能把坏文本原样递给前端
+        # （v195 验收：截断 JSON 时前端解析失败，主窗留在空档）。
+        p = _app_dir() / 'data.json'
+        data = None
         try:
-            p = _app_dir() / 'data.json'
             if p.exists():
-                return p.read_text('utf-8-sig')
-        except Exception:
-            pass
-        return ''
+                raw = p.read_text('utf-8-sig')
+                if raw.strip():
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict):
+                        data = obj
+                    else:
+                        _dbg('[domain] data.json top-level %s, treat as corrupt' % type(obj).__name__)
+                else:
+                    _dbg('[domain] data.json empty, recover from store')
+        except Exception as e:
+            _dbg('[domain] data.json unreadable/corrupt: %r' % (e,))
+            data = None
+        if data is None:
+            # 保留损坏证据：重建缓存前把坏文件原样留一份，便于事后排查。
+            try:
+                if p.exists():
+                    import shutil as _sh
+                    _sh.copy2(str(p), str(p.with_name('data.json.corrupt')))
+                    _dbg('[domain] corrupt cache kept as data.json.corrupt')
+            except Exception as e:
+                _dbg('[domain] keep corrupt copy fail %r' % (e,))
+            return self._recover_data_from_store()
+        # 能解析为对象：按既有规则迁移未接管域，再用 SQLite 已提交值覆盖已接管域。
+        if self._domain_store is not None:
+            try:
+                mig = self._domain_store.migrate(
+                    data, backup_dir=_app_dir() / 'backups', source='data.json')
+                if not mig.get('ok'):
+                    _dbg('[domain] migrate partial: %r' % (mig,))
+                load = self._domain_store.load_into(data)
+                if load.get('ok'):
+                    self._data_obj = data
+                else:
+                    _dbg('[domain] load_into not ok, fall back to cache text')
+            except Exception as e:
+                _dbg('[domain] boot fail %r' % (e,))
+        return json.dumps(data, ensure_ascii=False)
 
+    def _recover_data_from_store(self):
+        """v195 P0：data.json 缺失/损坏时，以 domain.db 为权威重建界面数据。
+
+        域库是分域事务的权威存储；若直接返回 ''，前端会按空档启动并把空列表
+        经 web_commit 提交，在域版本缺失时覆盖 SQLite。这里复用
+        DomainStore.load_into 按 DomainSpec 的键路径回填 data.json 结构。
+        域库也不可用时才返回 ''。空库返回 '{}'，让前端走正常水合而不是失败分支。
+        """
+        store = getattr(self, '_domain_store', None)
+        if store is None:
+            return ''
+        try:
+            data = {}
+            load = store.load_into(data)
+            if not load.get('ok'):
+                return ''
+            domains = load.get('domains') or []
+            self._data_obj = data if isinstance(data, dict) else {}
+            _dbg('[domain] recover data.json from domain.db: %d domains' % len(domains))
+            return json.dumps(self._data_obj, ensure_ascii=False)
+        except Exception as e:
+            _dbg('[domain] recover from domain.db fail %r' % (e,))
+            return ''
+
+    @_bridge_guard
     def save_data(self, text):
         """原子写存档：先写临时文件、校验可解析，再 os.replace 换上去。
 
@@ -2279,9 +2757,24 @@ class Api:
             if len(data) < 2:
                 raise ValueError("存档内容为空")
             try:
-                json.loads(data)          # 只接受能解析的完整 JSON
+                data_obj = json.loads(data)          # 只接受能解析的完整 JSON
             except Exception as ex:
                 raise ValueError("存档不是合法 JSON（%r）" % (ex,))
+            warn = ''
+            stale = []
+            revs = {}
+            if self._domain_store is not None and isinstance(data_obj, dict):
+                # v185：data.json 降级为界面缓存。域写入统一走 domain_commit 事务，
+                # 这里不再做整份 sync_from_data；只读回当前域版本供界面对齐。
+                try:
+                    for name in DOMAIN_SPECS:
+                        try:
+                            revs[name] = int(self._domain_store.domain_version(name))
+                        except Exception:
+                            pass
+                except Exception as e:
+                    _dbg('[domain] save revs fail %r' % (e,))
+                self._data_obj = data_obj
             fd, tmp = tempfile.mkstemp(dir=str(_app_dir()), prefix="data.", suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(data)
@@ -2298,7 +2791,19 @@ class Api:
                     pass
             os.replace(tmp, p)
             tmp = None
-            return {"ok": True}
+            # 之前推不到主窗的域数据，趁窗口肯定还活着（刚保存过）补一次
+            try:
+                self._flush_pending_sync()
+            except Exception:
+                pass
+            out = {"ok": True}
+            if warn:
+                out["warn"] = warn
+            if stale:
+                out["stale"] = stale
+            if revs:
+                out["revs"] = revs
+            return out
         except Exception as e:
             _dbg("save_data failed: %r" % (e,))
             if tmp:
@@ -2350,6 +2855,7 @@ class Api:
             _dbg('[chatdb] boot fail %r' % (e,))
             return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
 
+    @_bridge_guard
     def chat_append(self, msgs):
         '''js_api：追加聊天原文。同 id 重发只留一条（重发不会变成两条）。'''
 
@@ -2368,6 +2874,7 @@ class Api:
             _dbg('[chatdb] page fail %r' % (e,))
             return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
 
+    @_bridge_guard
     def chat_search(self, q, limit=40):
         '''js_api：全文搜索（大小写不敏感，% 和 _ 按普通字符查）。'''
 
@@ -2375,6 +2882,50 @@ class Api:
             return self._chat_store().search(q, limit)
         except Exception as e:
             _dbg('[chatdb] search fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    @_bridge_guard
+    def chat_edit_branch(self, mid, msg):
+        '''js_api：编辑上游，同一事务里撤旧分支并写入重发的用户消息。'''
+        new_id = str((msg or {}).get('id') or '')[:18]
+        t0 = time.time()
+        _life('edit-begin', mid=str(mid or '')[:18], new=new_id,
+              chat=getattr(self, '_chat_state', 'none'), quit=self._quit_stage)
+        try:
+            res = self._chat_store().replace_branch(mid, msg)
+        except Exception as e:
+            _dbg('[chatdb] edit_branch fail %r' % (e,))
+            _life('edit-end', mid=str(mid or '')[:18], ok=False, ms=int((time.time() - t0) * 1000),
+                  err=str(e)[:40], chat=getattr(self, '_chat_state', 'none'))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+        _life('edit-end', mid=str(mid or '')[:18], new=new_id, ok=bool(res.get('ok')),
+              ms=int((time.time() - t0) * 1000), code=str(res.get('code') or ''),
+              chat=getattr(self, '_chat_state', 'none'), quit=self._quit_stage,
+              err=str(res.get('err') or '')[:40])
+        return res
+
+    def chat_unhide(self, ids):
+        '''js_api：回滚刚撤下的旧分支（写入失败时用）。'''
+        try:
+            return self._chat_store().unhide_ids(ids)
+        except Exception as e:
+            _dbg('[chatdb] unhide fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_hide(self, ids):
+        '''js_api：按 id 撤下旧分支（隐藏，不物理删）。'''
+        try:
+            return self._chat_store().hide_ids(ids)
+        except Exception as e:
+            _dbg('[chatdb] hide fail %r' % (e,))
+            return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
+
+    def chat_hide_after(self, mid):
+        '''js_api：编辑上游后撤下该条和它之后的旧分支。'''
+        try:
+            return self._chat_store().hide_after(mid)
+        except Exception as e:
+            _dbg('[chatdb] hide_after fail %r' % (e,))
             return {'ok': False, 'err': str(e)[:200], 'code': 'E_DB'}
 
     def chat_count(self):
@@ -2793,8 +3344,8 @@ class Api:
 
     def whu_bridge(self):
         """js_api：告诉前端接收口在哪个端口（用于提示与自查）。"""
-        return {'ok': True, 'port': _WHU_BRIDGE_PORT or WHU_BRIDGE_PORT,
-                'on': bool(_WHU_BRIDGE_PORT)}
+        return {'ok': True, 'port': whu_bridge.port() or WHU_BRIDGE_PORT,
+                'on': whu_bridge.running()}
 
     def whu_take(self):
         """js_api：取走待预览的武大课表（取一次就清空，避免重复弹预览）。"""
@@ -2829,17 +3380,10 @@ class Api:
         return start_jwgl_import(self, 'refresh')
 
     def jwgl_status(self):
-        return dict(_JWGL_STATE)
+        return jwgl_import.status()
 
     def jwgl_close(self):
-        global _JWGL_WIN
-        try:
-            if _JWGL_WIN is not None:
-                _JWGL_WIN.destroy()
-        except Exception:
-            pass
-        _JWGL_WIN = None
-        return _jwgl_set('idle', '登录窗口已关闭')
+        return jwgl_import.close_window()
 
     def import_schedule(self, raw):
         """js_api：把 DevTools 复制来的 JSON / cURL / ICS 解析成课程列表。
@@ -3432,8 +3976,12 @@ class Api:
             _dbg(f'[chat] fail {e!s}')
             return {'ok': False, 'err': str(e)[:200]}
 
-    def chat_stream(self, messages, cfg=None, wtag=None):
-        """wtag：哪个窗口问的（'chat' = 独立聊天窗口），回复就写回哪个窗口。"""
+    def chat_stream(self, messages, cfg=None, wtag=None, req_id=None):
+        """wtag：哪个窗口问的（'chat' = 独立聊天窗口），回复就写回哪个窗口。
+
+        req_id：这一轮的请求标识。停止、迟到的分片和完成都按它归属，
+        不会把上一轮的回复写进下一轮。
+        """
 
         cfg = cfg or {}
         base = str(cfg.get('base') or '').strip()
@@ -3444,25 +3992,39 @@ class Api:
         if not key:
             return {'ok': False, 'err': '还没填 API Key'}
         if getattr(self, '_stream_busy', False):
-            return {'ok': False, 'err': '上一句还没说完'}
+            return {'ok': False, 'err': '上一句还在收尾'}
+        req_id = str(req_id or '')
+        self._stream_req = req_id
         self._stream_stop = False
         self._stream_busy = True
-        threading.Thread(target=self._stream_worker, args=(messages or [], base, key, model, cfg, self._win_of(wtag)), daemon=True).start()
-        return {'ok': True}
+        threading.Thread(target=self._stream_worker, args=(messages or [], base, key, model, cfg, self._win_of(wtag), req_id), daemon=True).start()
+        return {'ok': True, 'req_id': req_id}
 
-    def chat_cancel(self):
+    def chat_cancel(self, req_id=None):
+        cur = str(getattr(self, '_stream_req', '') or '')
+        want = str(req_id or '')
+        if want and cur and want != cur:
+            return {'ok': False, 'err': '这一轮已经结束了', 'code': 'E_STALE'}
         self._stream_stop = True
         return {'ok': True}
 
     def _emit(self, js, win=None):
-        '''往页面推一段 JS。默认推给桌宠主窗；独立聊天窗口发起的对话传 win 进来。'''
+        '''往页面推一段 JS。默认推给桌宠主窗；独立聊天窗口发起的对话传 win 进来。
+
+        v182：已经关掉的独立窗不再接收回调。流式回复是把窗口对象一路带着走的，
+        窗口关掉之后那条线程还在跑，往死窗口 evaluate_js 正是原生崩溃的来源。
+        '''
 
         win = win or self._window
         if win is None:
             return
+        dead = getattr(self, '_chat_win_dead', None)
+        if dead is not None and win is dead:
+            _life('emit-drop', chat=getattr(self, '_chat_state', 'none'))
+            return
         _eval_async(win, js)
 
-    def _stream_worker(self, messages, base, key, model, cfg, win=None):
+    def _stream_worker(self, messages, base, key, model, cfg, win=None, req_id=''):
         import urllib.request
         import urllib.error
         url = base.rstrip('/')
@@ -3492,7 +4054,8 @@ class Api:
                 text = ''.join(pending)
                 pending.clear()
                 last_flush[0] = time.time()
-                self._emit('window.__chatChunk && window.__chatChunk(%s)' % json.dumps(text), win)
+                self._emit('window.__chatChunk && window.__chatChunk(%s, %s)'
+                           % (json.dumps(text), json.dumps(req_id or '')), win)
 
             with urllib.request.urlopen(req, timeout=120) as r:
                 for raw in r:
@@ -3549,20 +4112,22 @@ class Api:
         if not ok:
             self._stream_busy = False
             _dbg('[chat] stream fail %s' % err_text)
-            self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(err_text), win)
+            self._emit('window.__chatErr && window.__chatErr(%s, %s)'
+                       % (json.dumps(err_text), json.dumps(req_id or '')), win)
             return
         text = ''.join(full).strip()
         think = ''.join(think_buf).strip()
         secs = max(1, int(round(time.time() - started))) if think else 0
         self._stream_busy = False
         if not text:
-            self._emit("window.__chatErr && window.__chatErr('接口没返回内容')", win)
+            self._emit('window.__chatErr && window.__chatErr(%s, %s)'
+                       % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
             return
         _dbg('[chat] stream ok model=%s len=%d think=%d' % (model, len(text), len(think)))
-        self._emit('window.__chatDone && window.__chatDone(%s, %s, %s)'
-                   % (json.dumps(text), json.dumps(think), json.dumps(secs)), win)
+        self._emit('window.__chatDone && window.__chatDone(%s, %s, %s, %s)'
+                   % (json.dumps(text), json.dumps(think), json.dumps(secs), json.dumps(req_id or '')), win)
 
-    def agent_chat(self, messages, cfg=None, wtag=None):
+    def agent_chat(self, messages, cfg=None, wtag=None, req_id=None):
         '''js_api：带工具的一轮对话。中间轮不流式，最后一轮按块吐给页面。'''
 
         cfg = cfg or {}
@@ -3576,13 +4141,19 @@ class Api:
         if getattr(self, '_agent_busy', False):
             return {'ok': False, 'err': '上一个任务还在跑'}
         if getattr(self, '_stream_busy', False):
-            return {'ok': False, 'err': '上一句还没说完'}
+            return {'ok': False, 'err': '上一句还在收尾'}
+        req_id = str(req_id or '')
+        self._agent_req = req_id
         self._agent_busy = True
         self._agent_cancel = False
-        threading.Thread(target=self._agent_worker, args=(messages or [], base, key, model, cfg, False, None, self._win_of(wtag)), daemon=True).start()
-        return {'ok': True}
+        threading.Thread(target=self._agent_worker, args=(messages or [], base, key, model, cfg, False, None, self._win_of(wtag), req_id), daemon=True).start()
+        return {'ok': True, 'req_id': req_id}
 
-    def agent_cancel(self):
+    def agent_cancel(self, req_id=None):
+        cur = str(getattr(self, '_agent_req', '') or '')
+        want = str(req_id or '')
+        if want and cur and want != cur:
+            return {'ok': False, 'err': '这一轮已经结束了', 'code': 'E_STALE'}
         self._agent_cancel = True
         return {'ok': True}
 
@@ -3635,63 +4206,46 @@ class Api:
             return json.loads(r.read().decode('utf-8', 'replace'))
 
     def _run_tool(self, name, args, win=None):
-        '''把一次工具调用扔给页面执行。evaluate_js 是阻塞的，加个看门狗防卡死。
-        搜索和文件这类跟页面无关的，直接在 Python 里做。'''
+        '''Agent 的统一工具入口：路由到 Python、插件、ActionCenter 或页面。'''
+        return self._tool_router.call(name, args, win)
 
-        if name in self.BACKEND_TOOLS:
-            return self._tool_backend(name, args or {})
-        if PLUGIN_HOST and PLUGIN_HOST.has_tool(name):
-            return PLUGIN_HOST.call_tool(name, args or {})
-        win = win or self._window
-        if win is None:
-            return {'ok': False, 'summary': '页面还没就绪'}
-        # v158：学习类写入先出确认卡，主人点头才真写
-        if name in self.LEARN_CONFIRM:
-            pr = self.learn_propose(name, args or {}, win)
-            if pr.get('ok'):
-                return {'ok': False, 'need_approve': True, 'token': pr['token'],
-                        'summary': '已在聊天里摆好确认卡：%s。主人点「允许」才算做成，先别说已经办好了。' % pr.get('desc')}
-            return pr
-        # v157：学习类写入统一落到主窗，独立窗里的 Agent 也改同一份状态
-        if win is not self._window and name in self.LEARN_TOOLS:
-            _dbg(f'[learn] redirect tool {name} -> main window')
-            win = self._window
-        if win is None:
-            return {'ok': False, 'summary': '主窗还没就绪'}
-        payload = json.dumps({'name': name, 'args': args or {}}, ensure_ascii=False)
-        js = 'window.__toolExec ? window.__toolExec(%s) : null' % json.dumps(payload)
-        box = {}
-        def work():
-            try:
-                box['v'] = win.evaluate_js(js)
-                return
-            except Exception as e:
-                box['e'] = e
+    def tool_catalog(self):
+        '''调试/诊断用：列出声明工具当前会落到哪一层。'''
+        try:
+            return {'ok': True, 'items': self._tool_router.catalog()}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160], 'items': []}
 
-        t = threading.Thread(target=work, daemon=True)
-        t.start()
-        t.join(25)
-        if t.is_alive():
-            return {'ok': False, 'summary': '工具「%s」超时没返回' % name}
-        if 'e' in box:
-            _dbg(f'[agent] tool {name!s} error {box['e']!r}')
-            return {'ok': False, 'summary': f'工具执行出错：{str(box['e'])[:100]!s}'}
-        v = box.get('v')
-        if isinstance(v, str):
-            try:
-                v = json.loads(v)
-            except Exception:
-                return {'ok': False, 'summary': str(v)[:160]}
-        if isinstance(v, dict):
-            return v
-        if v is None:
-            return {'ok': False, 'summary': '页面没有 __toolExec（版本太旧）'}
-        return {'ok': bool(v), 'summary': str(v)[:160]}
+    def tool_route(self, name):
+        '''调试/诊断用：单看一个工具的路由。'''
+        try:
+            return {'ok': True, **self._tool_router.describe(str(name or ''))}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def domain_status(self):
+        '''调试/诊断用：看分域库每个域迁移了几条、数量是否对得上。'''
+        try:
+            if self._domain_store is None:
+                return {'ok': False, 'err': '分域库未启用'}
+            return self._domain_store.status()
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def domain_query(self, domain, filters=None, limit=50):
+        '''调试/诊断用：按字段查分域表（只做等值过滤）。'''
+        try:
+            if self._domain_store is None:
+                return {'ok': False, 'err': '分域库未启用'}
+            return self._domain_store.query(domain, filters or {}, limit)
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
 
     def _agent_event(self, ev, win=None):
         self._emit('window.__agentEvent && window.__agentEvent(%s)' % json.dumps(ev, ensure_ascii=False), win)
 
-    BACKEND_TOOLS = {'dir_list', 'file_read', 'file_write', 'web_search', 'note_append'}
+    BACKEND_TOOLS = {'dir_list', 'file_read', 'file_write', 'web_search', 'web_fetch', 'note_append',
+                     'pdf_text', 'docx_text', 'xlsx_text', 'attach_list'}
     def _web_search(self, args, cfg):
         import urllib.parse
         import urllib.request
@@ -3699,6 +4253,7 @@ class Api:
         if not q:
             return {'ok': False, 'summary': '搜什么？关键词空着'}
         n = max(1, min(8, int(args.get('n') or 5)))
+        read_n = max(0, min(3, int(args.get('read') or 0)))
         base = str(cfg.get('searx') or '').strip().rstrip('/')
         items, why = [], ''
         if base:
@@ -3730,26 +4285,217 @@ class Api:
                 return {'ok': False, 'summary': '搜不到：SearXNG 没连上（%s），备用搜索也失败' % why}
         else:
             src = 'searx'
-        items = [x for x in items if x.get('title')]
+        items = [x for x in items if x.get('title') and x.get('url')]
+        seen, uniq = set(), []
+        for x in items:
+            u = str(x.get('url') or '').strip()
+            k = u.split('#')[0].rstrip('/').lower()
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            uniq.append(x)
+        items = uniq[:n]
         if not items:
             return {'ok': False, 'summary': '没搜到结果'}
-        return {'ok': True, 'summary': '搜到 %d 条' % len(items), 'data': {'query': q, 'items': items[:n], 'src': src}}
+        read_ok = 0
+        for x in items[:read_n]:
+            try:
+                page = _fetch_url_text(x['url'], max_chars=1200, timeout=8)
+                x['page_title'] = page.get('title') or ''
+                x['excerpt'] = (page.get('text') or '')[:1200]
+                read_ok += 1
+            except Exception as e:
+                x['read_err'] = str(e)[:80]
+                _dbg(f'[search] read fail {x.get("url")!r} {e!r}')
+        summary = '搜到 %d 条' % len(items)
+        if read_ok:
+            summary += '，读了 %d 条正文' % read_ok
+        return {'ok': True, 'summary': summary,
+                'data': {'query': q, 'items': items, 'src': src, 'read': read_ok}}
 
-    def _tool_backend(self, name, args):
+    def _web_fetch(self, args, cfg):
+        url = str(args.get('url') or '').strip()
+        if not url:
+            return {'ok': False, 'summary': '要读哪个链接？'}
+        try:
+            page = _fetch_url_text(url, max_chars=max(1000, min(12000, int(args.get('max_chars') or 6000))))
+        except Exception as e:
+            return {'ok': False, 'summary': '这个链接没读成：%s' % str(e)[:120]}
+        name = page.get('title') or page.get('url') or '网页'
+        return {'ok': True, 'summary': '读了 %s（%d 字）' % (name[:40], page.get('chars') or len(page.get('text') or '')),
+                'data': page}
+
+    def attach_upload(self, name, b64data):
+        '''js_api：拖进来 / 粘贴进来的文件。浏览器拿不到真实路径，只能把字节送过来落盘。'''
+
+        if attach_store is None:
+            return {'ok': False, 'err': '这个版本没带附件收件箱'}
+        try:
+            data = attach_store.decode_b64(b64data)
+        except Exception as e:
+            return {'ok': False, 'err': '文件内容没解开：%r' % (e,)}
+        r = attach_store.save_bytes(name, data)
+        _dbg('[attach] upload %s -> %r' % (str(name)[:60], (r.get('entry') or {}).get('path') if r.get('ok') else r.get('err')))
+        return r
+
+    def attach_pick(self):
+        '''js_api：点回形针时弹系统文件对话框，选中后复制一份进收件箱。'''
+
+        if attach_store is None:
+            return {'ok': False, 'err': '这个版本没带附件收件箱'}
+        win = getattr(self, '_window', None)
+        if win is None:
+            return {'ok': False, 'err': '窗口还没起来'}
+        try:
+            picked = win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
+        except Exception as e:
+            _dbg('[attach] pick fail %r' % (e,))
+            return {'ok': False, 'err': '打开文件对话框失败：%r' % (e,)}
+        if not picked:
+            return {'ok': True, 'entries': [], 'cancelled': True}
+        out, errs = [], []
+        for one in picked:
+            r = attach_store.copy_in(one)
+            if r.get('ok'):
+                out.append(r['entry'])
+            else:
+                errs.append(r.get('err') or str(one))
+        return {'ok': True, 'entries': out, 'errs': errs}
+
+    def attach_open(self, path):
+        '''js_api：用系统默认程序打开附件；给「点一下看看原文」用。'''
+
+        p = Path(str(path or '')).expanduser()
+        if not p.is_file():
+            return {'ok': False, 'err': '文件不在了：%s' % p}
+        try:
+            os.startfile(str(p))          # noqa: S606  (Windows 专用)
+        except Exception as e:
+            return {'ok': False, 'err': '打不开：%r' % (e,)}
+        return {'ok': True}
+
+    def attach_reveal(self, path):
+        '''js_api：在资源管理器里定位到这个附件。'''
+
+        p = Path(str(path or '')).expanduser()
+        if not p.exists():
+            return {'ok': False, 'err': '文件不在了：%s' % p}
+        try:
+            subprocess.Popen(['explorer', '/select,%s' % str(p)])
+        except Exception as e:
+            return {'ok': False, 'err': '定位失败：%r' % (e,)}
+        return {'ok': True}
+
+    def doc_probe(self, path, max_chars=2000):
+        '''调试/诊断用：不经过模型，直接看一份文档能取出多少字（打不开时把原因原样给出来）。'''
+
+        if doc_read is None:
+            return {'ok': False, 'err': '这个版本没带文档解析'}
+        p = Path(str(path or '')).expanduser()
+        if not p.is_file():
+            return {'ok': False, 'err': '没有这个文件：%s' % p}
+        got = doc_read.read_any(p, int(max_chars or 2000))
+        if got.get('err'):
+            return {'ok': False, 'err': got['err']}
+        return {'ok': True, 'chars': got.get('chars') or 0, 'clipped': bool(got.get('clipped')),
+                'text': (got.get('text') or '')[:400],
+                'pages': got.get('pages'), 'rows': got.get('rows')}
+
+    def _tool_backend(self, name, args, win=None):
         cfg = files_cfg()
         try:
             if name == 'web_search':
                 return self._web_search(args, cfg)
+            if name == 'web_fetch':
+                return self._web_fetch(args, cfg)
             if name == 'file_read':
                 p = under_roots(args.get('path'), cfg)
                 if not p:
                     return {'ok': False, 'summary': '这个路径不在白名单里，先去设置里加目录'}
                 if not p.exists() or p.is_dir():
                     return {'ok': False, 'summary': '没有这个文件：%s' % p.name}
-                if p.stat().st_size > 409600:
-                    return {'ok': False, 'summary': '文件太大（%d KB），先挑小的' % (p.stat().st_size // 1024)}
-                text = p.read_text(encoding='utf-8', errors='replace')
-                return {'ok': True, 'summary': '读了 %s（%d 字）' % (p.name, len(text)), 'data': {'path': str(p), 'text': text[:6000]}}
+                size = p.stat().st_size
+                start = int(args.get('start') or 0)
+                end = int(args.get('end') or 0)
+                cap = max(1000, min(12000, int(args.get('max_chars') or 6000)))
+                if size > 8 * 1024 * 1024:
+                    return {'ok': False, 'summary': '文件太大（%d KB），先挑要读的一段' % (size // 1024)}
+                if size > 409600 and not (start or end):
+                    return {'ok': False, 'summary': ('文件 %d KB，太大不好整份读；用 start/end 指定行范围（比如 start=1, end=200）'
+                                                     % (size // 1024))}
+                if attach_store is not None and attach_store.is_binary(p.name):
+                    return {'ok': False, 'summary': ('%s 是%s一类的东西，里面没有能读的文字；'
+                                                     '图片直接看图，压缩包告诉我解压到哪我来解'
+                                                     % (p.name, attach_store.kind_of(p.name)))}
+                if p.suffix.lower() in ('.pdf', '.docx', '.xlsx'):
+                    got = doc_read.read_any(p, cap, start or 1, end or 0) if doc_read else {'err': '这个版本没带文档解析'}
+                    if got.get('err'):
+                        return {'ok': False, 'summary': got['err']}
+                    return {'ok': True, 'summary': '读了 %s（%d 字）' % (p.name, got.get('chars') or 0),
+                            'data': {'path': str(p), 'text': got.get('text') or '',
+                                     'chars': got.get('chars') or 0, 'clipped': bool(got.get('clipped'))}}
+                if doc_read is not None:
+                    got = doc_read.read_plain(p, 10 ** 9)
+                    text = got.get('text') or ''
+                else:
+                    text = p.read_text(encoding='utf-8', errors='replace')
+                lines = text.splitlines()
+                total_lines = len(lines)
+                a = start if start > 0 else 1
+                b = end if end > 0 else total_lines
+                a = max(1, min(a, max(1, total_lines)))
+                b = max(a, min(b, total_lines))
+                picked = '\n'.join(lines[a - 1:b])
+                clipped = len(picked) > cap
+                return {'ok': True,
+                        'summary': '读了 %s 第 %d-%d 行（共 %d 行，%d 字）' % (p.name, a, b, total_lines, len(picked)),
+                        'data': {'path': str(p), 'text': picked[:cap], 'lines': [a, b],
+                                 'total_lines': total_lines, 'clipped': clipped}}
+            if name in ('pdf_text', 'docx_text', 'xlsx_text'):
+                if doc_read is None:
+                    return {'ok': False, 'summary': '这个版本没带文档解析，重装一下'}
+                raw = str(args.get('path') or '').strip()
+                p = Path(raw).expanduser()
+                if not p.is_absolute():
+                    p = under_roots(raw, cfg) or p
+                else:
+                    p = under_roots(raw, cfg) or p      # 附件在白名单里；外部路径也放行，和 fs_read 一致
+                if not p.is_file():
+                    return {'ok': False, 'summary': '没有这个文件：%s' % p}
+                cap = max(1000, min(20000, int(args.get('max_chars') or 12000)))
+                if name == 'pdf_text':
+                    got = doc_read.read_pdf(p, cap, int(args.get('start') or 1), int(args.get('end') or 0))
+                elif name == 'docx_text':
+                    got = doc_read.read_docx(p, cap)
+                else:
+                    got = doc_read.read_xlsx(p, cap, str(args.get('sheet') or ''),
+                                             int(args.get('max_rows') or 200))
+                if got.get('err'):
+                    return {'ok': False, 'summary': got['err']}
+                extra = ''
+                if got.get('pages'):
+                    extra = '，共 %d 页' % got['pages']
+                elif got.get('rows'):
+                    extra = '，%d 行' % got['rows']
+                return {'ok': True, 'summary': '读了 %s（%d 字%s）' % (p.name, got.get('chars') or 0, extra),
+                        'data': {'path': str(p), 'text': got.get('text') or '',
+                                 'chars': got.get('chars') or 0, 'clipped': bool(got.get('clipped'))}}
+            if name == 'attach_list':
+                if attach_store is None:
+                    return {'ok': False, 'summary': '这个版本没带附件收件箱'}
+                root = attach_store.inbox_root()
+                rows = []
+                if root.is_dir():
+                    files = sorted(root.rglob('*'), key=lambda x: x.stat().st_mtime, reverse=True)
+                    for f in files:
+                        if f.is_file():
+                            rows.append(attach_store.entry_of(f))
+                        if len(rows) >= max(1, min(30, int(args.get('limit') or 10))):
+                            break
+                if not rows:
+                    return {'ok': True, 'summary': '收件箱还是空的', 'data': {'items': []}}
+                return {'ok': True, 'summary': '收件箱里最近 %d 个文件' % len(rows),
+                        'data': {'items': rows}}
             if name == 'dir_list':
                 p = under_roots(args.get('path'), cfg)
                 if not p:
@@ -3766,11 +4512,18 @@ class Api:
                 p = under_roots(args.get('path'), cfg) if name == 'file_write' else None
                 if name == 'file_write' and not p:
                     return {'ok': False, 'summary': '这个路径不在白名单里，写不了'}
-                desc = '写入 ' + str(p) if name == 'file_write' else '往笔记收件箱追加一条'
-                token = 'ap%d' % int(time.time() * 1000)
-                PENDING[token] = {'name': name, 'args': args, 'at': time.time(), 'desc': desc}
-                self._agent_event({'type': 'approve', 'token': token, 'name': name, 'desc': desc})
-                return {'ok': False, 'need_approve': True, 'token': token, 'summary': desc + '，等主人点头'}
+                desc = self._learn_desc(name, args)
+                rec = self.action_propose({
+                    'kind': name,
+                    'args': args,
+                    'desc': desc,
+                }, win=win)
+                if rec.get('ok'):
+                    return {'ok': False, 'need_approve': True,
+                            'token': rec.get('action_id') or '',
+                            'action_id': rec.get('action_id') or '',
+                            'summary': rec.get('summary') or (desc + '，等主人点头')}
+                return rec
         except Exception as e:
             _dbg(f'[tool] backend {name!s} fail {e!r}')
             return {'ok': False, 'summary': '工具出错：%s' % str(e)[:120]}
@@ -3803,7 +4556,11 @@ class Api:
         return {'ok': False, 'summary': '没有这个写操作'}
 
     def approve(self, token):
-        item = PENDING.pop(str(token or ''), None)
+        token = str(token or '')
+        rec = self._actions.record(token)
+        if rec is not None:
+            return self.action_apply(token, True)
+        item = PENDING.pop(token, None)
         if not item:
             return {'ok': False, 'err': '这条已经过期了'}
         if time.time() - item['at'] > APPROVE_TTL:
@@ -3818,7 +4575,10 @@ class Api:
         return {'ok': bool(res.get('ok')), 'summary': res.get('summary') or ''}
 
     def reject(self, token):
-        item = PENDING.pop(str(token or ''), None)
+        token = str(token or '')
+        if self._actions.record(token) is not None:
+            return self.action_cancel(token)
+        item = PENDING.pop(token, None)
         if not item:
             return {'ok': False, 'err': '这条已经过期了'}
         self._agent_event({'type': 'note', 'text': '· 好，这次不写了'})
@@ -3828,7 +4588,15 @@ class Api:
         now = time.time()
         for k in [k for k, v in list(PENDING.items()) if now - v['at'] > APPROVE_TTL]:
             PENDING.pop(k, None)
-        return {'ok': True, 'items': [{'token': k, 'name': v['name'], 'desc': v['desc'], 'at': int(v['at'])} for k, v in PENDING.items()]}
+        items = []
+        for rec in self._actions.pending():
+            items.append({'token': rec['action_id'], 'action_id': rec['action_id'],
+                          'run_id': rec.get('run_id') or '', 'step': rec.get('step') or 0,
+                          'name': rec.get('kind') or '', 'desc': rec.get('desc') or '',
+                          'at': int(rec.get('at') or 0)})
+        items += [{'token': k, 'name': v['name'], 'desc': v['desc'], 'at': int(v['at'])} for k, v in PENDING.items()]
+        return {'ok': True, 'items': items}
+
 
     def files_get(self):
         return {'ok': True, 'cfg': files_cfg(), 'path': str(FILE_CFG)}
@@ -3847,12 +4615,13 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:150]}
 
-    def _agent_say(self, text, win=None):
+    def _agent_say(self, text, win=None, req_id=''):
         '''把最终答复按块吐给页面，复用流式那套回调。'''
 
         text = str(text or '').strip()
         if not text:
-            self._emit("window.__chatErr && window.__chatErr('接口没返回内容')", win)
+            self._emit('window.__chatErr && window.__chatErr(%s, %s)'
+                       % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
             return
         i = 0
         while i < len(text):
@@ -3860,9 +4629,11 @@ class Api:
                 break
             piece = text[i:i + 24]
             i += 24
-            self._emit('window.__chatChunk && window.__chatChunk(%s)' % json.dumps(piece), win)
+            self._emit('window.__chatChunk && window.__chatChunk(%s, %s)'
+                       % (json.dumps(piece), json.dumps(req_id or '')), win)
             time.sleep(0.02)
-        self._emit('window.__chatDone && window.__chatDone(%s)' % json.dumps(text), win)
+        self._emit('window.__chatDone && window.__chatDone(%s, %s, %s, %s)'
+                   % (json.dumps(text), json.dumps(''), json.dumps(0), json.dumps(req_id or '')), win)
 
     def _agent_bg_say(self, text, meta=None, win=None, ok=True):
         '''后台任务的结果：不走 typing/流式，直接落一条宠物消息 + 气泡。
@@ -3878,19 +4649,20 @@ class Api:
             return
         self._emit(f'window.__agentSay && window.__agentSay({json.dumps(text, ensure_ascii=False)!s}, {json.dumps(meta or {}, ensure_ascii=False)!s})', win)
 
-    def _agent_worker(self, messages, base, key, model, cfg, bg=False, meta=None, target=None):
+    def _agent_worker(self, messages, base, key, model, cfg, bg=False, meta=None, target=None, req_id=''):
         url = base.rstrip('/')
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
         msgs = [dict(m) for m in messages]
         temp = float(cfg.get('temp') or 0.7)
         no_tools = False
-        say = (lambda t: self._agent_bg_say(t, meta, target)) if bg else (lambda t: self._agent_say(t, target))
+        say = (lambda t: self._agent_bg_say(t, meta, target)) if bg else (lambda t: self._agent_say(t, target, req_id))
         ev = lambda e: self._agent_event(e, target)
         try:
             for step in range(AGENT_MAX_STEPS):
                 if not bg and self._agent_cancel:
-                    self._emit("window.__chatErr && window.__chatErr('停下了')", target)
+                    self._emit('window.__chatErr && window.__chatErr(%s, %s)'
+                               % (json.dumps('停下了'), json.dumps(req_id or '')), target)
                     return
                 payload = {'model': model, 'messages': msgs, 'temperature': temp,
                            'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
@@ -3937,7 +4709,7 @@ class Api:
                     ev({'type': 'tool_result', 'id': call.get('id') or name, 'name': name,
                         'ok': bool(res.get('ok')), 'summary': str(res.get('summary') or '')[:120]})
                     msgs.append({'role': 'tool', 'tool_call_id': call.get('id') or name,
-                                 'content': json.dumps(res, ensure_ascii=False)[:2000]})
+                                 'content': _tool_result_content(res)})
             say('这一步有点绕，我先停一下。你告诉我先做哪件，我再接着弄。')
         except Exception as e:
             import urllib.error
@@ -3975,12 +4747,13 @@ class Api:
 
     def mem_write(self, text):
         try:
-            MEM_FILE.parent.mkdir(parents=True, exist_ok=True)
-            if MEM_FILE.exists():
-                shutil.copyfile(MEM_FILE, MEM_FILE.with_suffix('.md.prev'))
-            tmp = MEM_FILE.with_suffix('.md.tmp')
-            tmp.write_text(str(text or ''), encoding='utf-8')
-            os.replace(tmp, MEM_FILE)
+            with MEM_WRITE_LOCK:
+                MEM_FILE.parent.mkdir(parents=True, exist_ok=True)
+                if MEM_FILE.exists():
+                    shutil.copyfile(MEM_FILE, MEM_FILE.with_suffix('.md.prev'))
+                tmp = MEM_FILE.with_suffix('.md.tmp')
+                tmp.write_text(str(text or ''), encoding='utf-8')
+                os.replace(tmp, MEM_FILE)
             return {'ok': True, 'path': str(MEM_FILE), 'size': MEM_FILE.stat().st_size}
         except Exception as e:
             return {'ok': False, 'err': str(e)[:150]}
@@ -4026,43 +4799,102 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:150]}
 
+    def _settle_before_exit(self, timeout=1.5):
+        '''退出前给在途写入一个收尾窗口，并记下等到的结果。'''
+
+        t0 = time.time()
+        settled = False
+        try:
+            settled = self._learn_lock.acquire(timeout=timeout)
+            if settled:
+                self._learn_lock.release()
+        except Exception:
+            settled = False
+        # v183：等正在往主窗推数据的 evaluate_js 收尾，销毁前不能有它在飞
+        push_wait = 0.0
+        deadline = time.time() + 1.5
+        while time.time() < deadline and int(getattr(self, '_pushing', 0)) > 0:
+            time.sleep(0.02)
+            push_wait = round(time.time() - t0, 3)
+        if int(getattr(self, '_pushing', 0)) > 0:
+            _dbg('[life] settle: 仍有 domain-sync 在飞，放弃等待')
+        # 桥接调用也必须落地：销毁窗口时还有回执没写回去，WebView2 直接抛 CLR 异常
+        bridge_wait = 0.0
+        deadline = time.time() + 1.5
+        while time.time() < deadline and int(getattr(self, '_in_bridge', 0)) > 0:
+            time.sleep(0.02)
+            bridge_wait = round(time.time() - t0, 3)
+        if int(getattr(self, '_in_bridge', 0)) > 0:
+            _dbg('[life] settle: 仍有桥接调用在飞，放弃等待')
+        self._quit_stage = 'exit'
+        _life('exit', waited=round(time.time() - t0, 3), push=push_wait, bridge=bridge_wait,
+              settled=bool(settled), ops=len(getattr(self, '_learn_ops', {})),
+              chat=getattr(self, '_chat_state', 'none'))
+        if not settled:
+            _dbg('[life] settle timeout: 还有写入没排空，交给 SQLite 回执恢复')
+        return settled
+
     def quit(self, from_closed=False):
         '''退出：托盘/按钮/关窗三条路都走这里，只跑一次。
 
         v140 修：以前关窗事件里再 destroy 一次会偶发崩（窗口已经被销毁，
         再调 destroy 在 pywebview 里可能直接触发进程异常）；托盘退出又会让
-        closed 事件再进来一遍。用 _quitting 挡住重入，关窗路径直接收尾。'''
+        closed 事件再进来一遍。用 _quitting 挡住重入，关窗路径直接收尾。
+
+        v182：销毁同样推迟到这次桥接调用返回之后，并在退出前给在途写入留
+        收尾时间；硬退出分支超时会记下卡在哪个阶段，退出码不再掩盖它。'''
         global _QUITTING
         if getattr(self, '_quitting', False):
+            _life('quit-reentry', at=self._quit_stage)
             return
         self._quitting = True
         _QUITTING = True
+        self._quit_stage = 'tray'
+        _life('quit-begin', from_closed=from_closed)
         try:
             if self._tray:
                 self._tray.stop()
         except Exception:
             pass
         if from_closed:
+            self._settle_before_exit()
             os._exit(0)
-        # v141：独立聊天窗开着时只销毁主窗，pywebview 会等它一起关，进程就吊在那儿。
-        # 先把聊天窗收掉，再兜一个 3 秒的硬退出，避免任何一路卡住。
-        cw = getattr(self, '_chat_win', None)
-        if cw is not None:
-            try:
-                cw.destroy()
-            except Exception:
-                pass
+        self._quit_stage = 'windows'
+        with self._win_lock:
+            cw = getattr(self, '_chat_win', None)
             self._chat_win = None
-        try:
-            t = threading.Timer(3.0, lambda: os._exit(0))
-            t.daemon = True
-            t.start()
-        except Exception:
-            pass
-        try:
-            self._window.destroy()
-        except Exception:
+            if cw is not None:
+                self._chat_state = 'closing'
+        main_win = self._window
+
+        def _teardown():
+            # 先等在途回执落地，再拆窗口：顺序反了就是 0xE0434352
+            self._quit_stage = 'settle'
+            self._settle_before_exit()
+            if cw is not None:
+                try:
+                    if self._destroy_window(cw, tag='quit-chat'):
+                        _life('quit-chat-destroyed')
+                except Exception as e:
+                    _dbg('[quit] chat destroy fail %r' % (e,))
+            self._quit_stage = 'main'
+            try:
+                if self._destroy_window(main_win, tag='quit-main'):
+                    _life('quit-main-destroyed')
+            except Exception:
+                _life('quit-main-destroy-fail')
+                os._exit(0)
+
+        def _hard_exit():
+            _dbg('[quit] hard exit at stage=%s' % (self._quit_stage,))
             os._exit(0)
+
+        t = threading.Timer(0.2, _teardown)
+        t.daemon = True
+        t.start()
+        t2 = threading.Timer(3.0, _hard_exit)
+        t2.daemon = True
+        t2.start()
 
     def toggle_show(self):
         try:
@@ -4774,7 +5606,7 @@ def main():
         except Exception as e:
             _dbg(f'[plugins] 宿主初始化失败 {e!r}')
             PLUGIN_HOST = None
-    port = start_local_server()
+    port = static_server.start_local_server(BASE, logger=_dbg)
     app_api._port = port
     _dbg('http server on 127.0.0.1:%d  BASE=%s' % (port, BASE))
     mini0 = bool(st.get('collapsed'))
@@ -4792,7 +5624,7 @@ def main():
     _WINDOW = win
     app_api._state = st
     try:
-        app_api._bridge_port = start_whu_bridge(app_api)
+        app_api._bridge_port = start_whu_bridge(app_api, logger=_dbg)
     except Exception as e:
         _dbg(f'[whu] bridge start fail {e!r}')
         app_api._bridge_port = 0
@@ -4899,3 +5731,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
