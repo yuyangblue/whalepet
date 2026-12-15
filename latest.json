@@ -1,8 +1,8 @@
 {
-  "version": "v196",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/v196/whalepet-v196.zip",
-  "sha256": "fbc099eeb49b5d3a0269c86986b646c29a86948c5f09c6950a791f40e5f5c3e5",
-  "size": 20100040,
-  "notes": "损坏JSON统一SQLite恢复；水合成功才开放写入；收录v167-v195迁移累积",
+  "version": "v197",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/v197/whalepet-v197.zip",
+  "sha256": "26e4608097bbe4b9c509ec9490ad09462c4cd7e7a270fee2d7b978e2a6a48fb2",
+  "size": 20104432,
+  "notes": "三处旧入口收口：专注业务搬Python(focus_live域)、旧日期选择器与流式DOM回退删除、独立窗专注同步及时化；旧桥退役",
   "released": "2026-12-15"
 }
