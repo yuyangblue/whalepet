@@ -841,20 +841,8 @@
 
 </div>
 
-<section id="todoDatePicker" class="todo-picker" role="dialog" aria-label="选择待办日期" hidden>
-  <div class="todo-picker-head">
-    <button type="button" data-picker-month="-1" aria-label="上个月">‹</button>
-    <b id="todoPickerMonth" aria-live="polite"></b>
-    <button type="button" data-picker-month="1" aria-label="下个月">›</button>
-  </div>
-  <div class="todo-picker-week" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
-  <div id="todoPickerDays" class="todo-picker-days"></div>
-  <div class="todo-picker-shortcuts">
-    <button type="button" data-picker-shortcut="0">今天</button>
-    <button type="button" data-picker-shortcut="1">明天</button>
-    <button type="button" data-picker-shortcut="">不设日期</button>
-  </div>
-</section>
+<!-- v197：旧静态日期选择器已删除；这个空壳是 Vue TodoForm 日期弹层的 Teleport 目标 -->
+<section id="todoDatePicker" class="todo-picker" role="dialog" aria-label="选择待办日期" hidden></section>
 <script src="assets/vendor/pixi.min.js"></script>
 <script src="assets/vendor/live2dcubismcore.min.js"></script>
 <script src="assets/vendor/cubism4.min.js"></script>
@@ -862,8 +850,8 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=11"></script>
-<script src="webui/chat-view.js?b=19"></script>
-<script src="app.js?b=279"></script>
+<script src="webui/chat-view.js?b=20"></script>
+<script src="app.js?b=280"></script>
 </body>
 </html>
 

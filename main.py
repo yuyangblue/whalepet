@@ -384,7 +384,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v196'
+APP_VERSION = 'v197'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1963,41 +1963,6 @@ class Api:
             _dbg('[domain] service rebuild fail %r' % (e,))
             return None
 
-    def _live_state(self):
-        '''网页里只剩计时器这一小段实时态：正在走的专注与「刚结束待决定」。
-
-        v183 起快照的数据全部来自 SQLite，这里只问这两个字段，3 秒就放弃；
-        拿不到也不影响快照其余部分。
-        '''
-        js = ('(window.__liveFocus ? window.__liveFocus() : null)')
-        box = {}
-        if getattr(self, '_quitting', False):
-            return {}
-
-        def work():
-            try:
-                w = getattr(self, '_window', None)
-                if w is None:
-                    box['e'] = 'no-window'
-                    return
-                box['v'] = w.evaluate_js(js)
-            except Exception as e:
-                box['e'] = e
-
-        t = threading.Thread(target=work, daemon=True)
-        t.start()
-        t.join(3)
-        if 'e' in box or 'v' not in box:
-            _dbg('[domain] live focus fail %r' % (box.get('e'),))
-            return {}
-        v = box.get('v')
-        if isinstance(v, str):
-            try:
-                v = json.loads(v)
-            except Exception:
-                return {}
-        return v if isinstance(v, dict) else {}
-
     def _push_domain_sync(self, payload, retry=True):
         '''把 Python 已提交的域数据推给主窗，让界面立刻用上权威结果。
 
@@ -2051,13 +2016,13 @@ class Api:
 
     @_bridge_guard
     def learn_snapshot(self):
-        '''js_api：学习快照。数据全部读 SQLite，只有计时器实时态问一次网页。'''
+        '''js_api：学习快照。数据全部读 SQLite（v197 起含计时器实时态）。'''
         svc = self._domain_svc()
         if svc is None:
             return {'ok': False, 'code': 'E_NO_DOMAIN',
                     'err': '分域库没打开，读不到学习数据；重启一次或看 debug.log 的 [domain] 行'}
         try:
-            snap = svc.snapshot(self._live_state())
+            snap = svc.snapshot()
         except Exception as e:
             _dbg('[domain] snapshot fail %r' % (e,))
             return {'ok': False, 'code': 'E_SNAPSHOT', 'err': '学习数据读不出来：%s' % str(e)[:80]}
@@ -2196,20 +2161,12 @@ class Api:
             else:
                 _dbg(f'[domain] op {kind!r} fail {res.get("err")!r}')
             return res
-        js = 'window.__learnApplyLocal ? window.__learnApplyLocal(%s) : null' % json.dumps(op, ensure_ascii=False)
-        res = self._call_main_js(js, timeout=25)
-        _life('write-end', op=oid[:24], kind=op.get('kind'), ok=bool(res.get('ok')),
-              ms=int((time.time() - t0) * 1000), chat=getattr(self, '_chat_state', 'none'),
-              quit=self._quit_stage, err=str(res.get('err') or '')[:40])
-        if res.get('ok'):
-            with self._learn_lock:
-                self._learn_ops[oid] = dict(res)
-                if len(self._learn_ops) > 300:
-                    for k in list(self._learn_ops)[:100]:
-                        self._learn_ops.pop(k, None)
-        else:
-            _dbg(f'[learn] op {op.get("kind")!r} fail {res.get("err")!r}')
-        return res
+        # v197：旧主窗 JS 业务桥（__learnApplyLocal）已退役。所有写入都走
+        # Python 域服务；没接管的操作明确报错，不再偷偷回退到网页侧执行。
+        _life('write-end', op=oid[:24], kind=kind, ok=False, src='python',
+              err='E_NOT_MIGRATED', ms=int((time.time() - t0) * 1000))
+        return {'ok': False, 'code': 'E_NOT_MIGRATED',
+                'err': '这个操作还没搬到 Python：' + kind}
 
     @_bridge_guard
     def domain_commit(self, payload):

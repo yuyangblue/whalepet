@@ -164,6 +164,9 @@ DOMAINS = (
     DomainSpec("todos", ("todos",), "list", "id"),
     DomainSpec("dues", ("dues",), "list", "id"),
     DomainSpec("focus", ("focus",), "list"),
+    # v197：正在走/刚结束待决定的那一轮，业务层独占写，界面只照着显示。
+    # 空 map = 没有活跃轮次；轮次结束后记录仍落 focus 域，统计口径不变。
+    DomainSpec("focus_live", ("focusLive",), "map"),
     DomainSpec("schedules", ("sched",), "list", "id"),
     DomainSpec("courses", ("courses",), "list", "id"),
     DomainSpec("checkins", ("checkins",), "map"),

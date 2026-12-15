@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta
 
 # 已经由 Python 接管的写入种类
 PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply',
+            'focus_start', 'focus_pause', 'focus_resume', 'focus_end', 'focus_cancel', 'focus_decide',
             'memory_add', 'memory_delete', 'memory_update',
             'todo_delete', 'due_add', 'due_update', 'due_delete',
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
@@ -634,8 +635,8 @@ class DomainService:
 
     # ---------- 快照 ----------
     def snapshot(self, live=None):
-        """给独立窗和 Agent 的学习快照。live 只带计时器那点实时态。"""
-        live = live if isinstance(live, dict) else {}
+        """给独立窗和 Agent 的学习快照。v197 起计时器实时态也来自已提交的
+        focus_live 域，不再问主窗网页（live 参数仅为兼容保留，忽略）。"""
         now = datetime.now()
         tk = ymd(now.date())
         week1 = str(self._data_obj().get('week1') or '')
@@ -683,6 +684,18 @@ class DomainService:
                           + ((' · ' + str(c['place'])) if c.get('place') else '')}
 
         focus_rows = self._list('focus')
+        # v197：活跃轮次/刚结束待决定都从 focus_live 域推导，双窗同一份已提交状态
+        lr = self._live_round()
+        focus_view, ended_view = None, None
+        if lr.get('status') in ('running', 'paused'):
+            focus_view = self._live_focus_view(lr)
+        elif lr.get('status') == 'ended':
+            rec_at = int(lr.get('recAt') or lr.get('at') or 0)
+            rec = next((r for r in focus_rows if int(r.get('at') or 0) == rec_at), None) or {}
+            ended_view = {'id': lr.get('todoId') or '', 'todo': lr.get('todo') or '',
+                          'kind': lr.get('kind') or '', 'mins': int(lr.get('min') or 0),
+                          'recAt': rec_at, 'recRev': int(rec.get('rev') or 0),
+                          'recall': rec.get('recall') or ''}
         today_rounds = [r for r in focus_rows if str(r.get('d') or '') == tk]
         week_rows = [r for r in focus_rows if wmon <= str(r.get('d') or '') <= wend]
         focus_today = {
@@ -718,7 +731,7 @@ class DomainService:
             'dues': dues,
             'next': next_class,
             'due': next_due,
-            'focus': live.get('focus'),
+            'focus': focus_view,
             'focusToday': focus_today,
             'weekStart': wmon,
             'weekEnd': wend,
@@ -730,7 +743,7 @@ class DomainService:
                              'recall': r.get('recall') or '', 'at': r.get('at') or 0,
                              'rev': int(r.get('rev') or 0)}
                             for r in reversed(today_rounds)],
-            'ended': live.get('ended'),
+            'ended': ended_view,
             'cks': cks,
             'coursesToday': courses_today,
             'revs': self.revs(),
@@ -930,6 +943,198 @@ class DomainService:
                 'summary': ('回顾记下了：' + rec['recall'][:20]) if rec['recall'] else '回顾清空了',
                 'sync': {'domain': 'focus', 'items': items, 'rev': rev,
                          'touched': [], 'kind': 'focus_recall'}}
+
+    # ---------- v197：专注轮次（开始/暂停/继续/结束/取消/三选一） ----------
+    # 活跃轮次存 focus_live 域（业务层独占写），结束那一刻才往 focus 域落记录，
+    # 统计口径与旧版一致；两个窗口都照已提交状态显示，不再经旧主窗 JS 桥执行。
+    def _live_round(self):
+        r = self._map('focus_live')
+        return r if r.get('at') and r.get('status') else {}
+
+    def _save_live(self, round_obj, action, op_id):
+        saved = self.store.replace_domain('focus_live', round_obj or {}, source='learn_apply',
+                                          action=action, note=str(op_id or '')[:40], bump=True)
+        return int(saved.get('version') or 0)
+
+    def _live_sync(self, round_obj, rev, kind):
+        return {'domain': 'focus_live', 'items': round_obj or {}, 'rev': rev,
+                'touched': [], 'kind': kind}
+
+    def _live_focus_view(self, r):
+        """快照里 focus 字段的形状，与旧 __liveFocus 保持一致。"""
+        left = int(r.get('left') or 0)
+        if r.get('status') == 'running':
+            ms = int(r.get('endsAt') or 0) - int(time.time() * 1000)
+            left = max(0, (ms + 999) // 1000)
+        return {'todo': r.get('todo') or '', 'id': r.get('todoId') or '',
+                'kind': r.get('kind') or '', 'left': left,
+                'totalSec': int(r.get('min') or 0) * 60, 'minutes': int(r.get('min') or 0),
+                'mode': 'work', 'paused': r.get('status') == 'paused'}
+
+    def _live_at_match(self, live, op):
+        at = op.get('at')
+        if at in (None, ''):
+            return True
+        try:
+            return int(at) == int(live.get('at') or 0)
+        except Exception:
+            return False
+
+    def _op_focus_start(self, op):
+        live = self._live_round()
+        if live.get('status') in ('running', 'paused'):
+            return {'ok': False, 'code': 'E_RUNNING', 'err': '已经有一轮在走了',
+                    'focus': self._live_focus_view(live)}
+        bind_id, bind_text, bind_kind = '', '', ''
+        if op.get('ck_id'):
+            ck = next((c for c in self._list('checkin_tasks')
+                       if str(c.get('id') or '') == str(op.get('ck_id'))), None)
+            if ck is None:
+                return {'ok': False, 'code': 'E_NOTFOUND', 'err': '这个打卡已经不在了'}
+            bind_id, bind_text, bind_kind = str(ck.get('id')), str(ck.get('name') or ''), 'ck'
+        elif op.get('id') or op.get('keyword') or op.get('task') or op.get('text'):
+            t, fuzzy = self._pick(self._todos(), op)
+            if t is None:
+                return self._miss(op, fuzzy)
+            bind_id, bind_text = str(t.get('id')), str(t.get('text') or '')
+        elif not op.get('free'):
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': '这条待办已经不在了'}
+        try:
+            mins = int(op.get('minutes') or 0)
+        except Exception:
+            mins = 0
+        if mins <= 0:
+            mins = 25
+        mins = max(1, min(120, mins))
+        now_ms = int(time.time() * 1000)
+        r = {'at': now_ms, 'min': mins, 'todo': bind_text[:40], 'todoId': bind_id,
+             'kind': bind_kind, 'status': 'running', 'endsAt': now_ms + mins * 60000,
+             'left': mins * 60, 'decision': ''}
+        rev = self._save_live(r, 'focus_start', op.get('op_id'))
+        summary = ('开始专注「%s」（%d 分钟）' % (bind_text, mins)) if bind_text \
+            else ('开始自由专注（%d 分钟）' % mins)
+        return {'ok': True, 'id': bind_id, 'text': bind_text, 'minutes': mins,
+                'at': now_ms, 'summary': summary,
+                'sync': self._live_sync(r, rev, 'focus_start')}
+
+    def _op_focus_pause(self, op):
+        live = self._live_round()
+        if not live or live.get('status') != 'running':
+            return {'ok': False, 'code': 'E_NO_ROUND', 'err': '现在没有正在走的一轮'}
+        if not self._live_at_match(live, op):
+            return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
+        ms = int(live.get('endsAt') or 0) - int(time.time() * 1000)
+        left = max(0, (ms + 999) // 1000)
+        if left <= 0:
+            return self._op_focus_end(op)      # 时间其实已经到了，直接收尾
+        live.update(status='paused', left=left, endsAt=0)
+        rev = self._save_live(live, 'focus_pause', op.get('op_id'))
+        return {'ok': True, 'at': live.get('at'), 'left': left, 'summary': '计时暂停了',
+                'sync': self._live_sync(live, rev, 'focus_pause')}
+
+    def _op_focus_resume(self, op):
+        live = self._live_round()
+        if not live or live.get('status') != 'paused':
+            return {'ok': False, 'code': 'E_NO_ROUND', 'err': '现在没有暂停着的一轮'}
+        if not self._live_at_match(live, op):
+            return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
+        left = max(1, int(live.get('left') or 0))
+        live.update(status='running', endsAt=int(time.time() * 1000) + left * 1000)
+        rev = self._save_live(live, 'focus_resume', op.get('op_id'))
+        return {'ok': True, 'at': live.get('at'), 'left': left, 'summary': '继续这一轮',
+                'sync': self._live_sync(live, rev, 'focus_resume')}
+
+    def _op_focus_end(self, op):
+        live = self._live_round()
+        if not live or live.get('status') not in ('running', 'paused'):
+            return {'ok': False, 'code': 'E_NO_ROUND', 'err': '这一轮已经不在走了'}
+        if not self._live_at_match(live, op):
+            return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
+        items = self._list('focus')
+        rec = {'d': today_key(), 'min': int(live.get('min') or 0),
+               'at': int(live.get('at') or 0), 'recall': ''}
+        if live.get('todo'):
+            rec['todo'] = str(live['todo'])[:40]
+            rec['todoId'] = live.get('todoId') or ''
+        items.append(rec)
+        cut = ymd((datetime.now() - timedelta(days=365)).date())
+        items = [x for x in items if str(x.get('d') or '') >= cut]
+        saved = self.store.replace_domain('focus', items, source='learn_apply',
+                                          action='focus_end', note=str(op.get('op_id') or '')[:40],
+                                          bump=True)
+        frev = int(saved.get('version') or 0)
+        # 自由专注没有待办可决定，落完记录就收掉活跃轮次（与旧版无结束卡一致）
+        if live.get('todo') or live.get('todoId'):
+            live.update(status='ended', left=0, endsAt=0, recAt=rec['at'])
+            lrev = self._save_live(live, 'focus_end', op.get('op_id'))
+            live_payload = live
+        else:
+            lrev = self._save_live({}, 'focus_end', op.get('op_id'))
+            live_payload = {}
+        return {'ok': True, 'at': rec['at'], 'rec': rec, 'minutes': rec['min'],
+                'summary': '这轮 %d 分钟结束了' % rec['min'],
+                'sync': [{'domain': 'focus', 'items': items, 'rev': frev,
+                          'touched': [], 'kind': 'focus_end'},
+                         self._live_sync(live_payload, lrev, 'focus_end')]}
+
+    def _op_focus_cancel(self, op):
+        live = self._live_round()
+        if not live:
+            return {'ok': True, 'already': True, 'summary': '本来就没有在走的一轮'}
+        if not self._live_at_match(live, op):
+            return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
+        rev = self._save_live({}, 'focus_cancel', op.get('op_id'))
+        return {'ok': True, 'summary': '这一轮放下了',
+                'sync': self._live_sync({}, rev, 'focus_cancel')}
+
+    def _op_focus_decide(self, op):
+        action = str(op.get('action') or '')
+        if action not in ('done', 'again', 'later'):
+            return {'ok': False, 'err': '这个决定不认识：' + action}
+        live = self._live_round()
+        if not live or live.get('status') != 'ended':
+            return {'ok': False, 'code': 'E_NO_END', 'err': '现在没有刚结束、等你决定的一轮'}
+        at = op.get('at')
+        if at not in (None, ''):
+            try:
+                if int(at) != int(live.get('recAt') or live.get('at') or 0):
+                    return {'ok': False, 'code': 'E_STALE', 'err': '这轮已经处理过了'}
+            except Exception:
+                pass
+        syncs = []
+        oid = op.get('op_id')
+        if action == 'done':
+            tid = live.get('todoId')
+            if tid and live.get('kind') != 'ck':
+                items = self._todos()
+                t = next((x for x in items if str(x.get('id') or '') == str(tid)), None)
+                if t is not None and not t.get('done'):
+                    t['done'] = True
+                    t['doneAt'] = int(time.time() * 1000)
+                    t['focusAt'] = int(live.get('recAt') or live.get('at') or 0)
+                    t['rev'] = int(t.get('rev') or 0) + 1
+                    trev = self._save_todos(items, 'focus_done', oid)
+                    syncs.append({'domain': 'todos', 'items': items, 'rev': trev,
+                                  'touched': [tid], 'kind': 'todo_done'})
+            rev = self._save_live({}, 'focus_decide', oid)
+            syncs.append(self._live_sync({}, rev, 'focus_decide'))
+            summary = ('好，把「%s」划掉了' % live.get('todo')) if live.get('todo') else '这轮完成了'
+            return {'ok': True, 'action': action, 'summary': summary, 'sync': syncs}
+        if action == 'again':
+            now_ms = int(time.time() * 1000)
+            mins = max(1, int(live.get('min') or 25))
+            nr = {'at': now_ms, 'min': mins, 'todo': live.get('todo') or '',
+                  'todoId': live.get('todoId') or '', 'kind': live.get('kind') or '',
+                  'status': 'running', 'endsAt': now_ms + mins * 60000,
+                  'left': mins * 60, 'decision': ''}
+            rev = self._save_live(nr, 'focus_decide', oid)
+            summary = ('再来一轮：%s（%d 分钟）' % (live.get('todo'), mins)) if live.get('todo') \
+                else ('再来一轮专注（%d 分钟）' % mins)
+            return {'ok': True, 'action': action, 'minutes': mins, 'at': now_ms,
+                    'summary': summary, 'sync': self._live_sync(nr, rev, 'focus_decide')}
+        rev = self._save_live({}, 'focus_decide', oid)
+        return {'ok': True, 'action': action, 'summary': '行，先放着，待办还在',
+                'sync': self._live_sync({}, rev, 'focus_decide')}
 
     # ---------- 今晚计划写入 ----------
     def _courses_on_date(self, ds):

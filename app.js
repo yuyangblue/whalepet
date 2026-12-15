@@ -60,6 +60,7 @@
     d.courses = d.courses || [];// 课程表
     d.week1 = d.week1 || '';    // 第 1 周周一日期，用来把「周次」换算成真实日期
     d.focus = d.focus || [];    // 专注记录 { d:'YYYY-MM-DD', min, at }
+    d.focusLive = d.focusLive || {};   // v197：活跃轮次（Python 独占写，网页只读）
     d.doneDays = d.doneDays || {}; // v141：已归档的完成待办按天计数（清掉以后周报还能算）
     d.chat = d.chat || [];      // 聊天记录（窗口里只留最近 60 条，旧的在 chatOld）
     d.chatOld = Array.isArray(d.chatOld) ? d.chatOld.slice(-5000) : [];  // v142：被挤出窗口的原文，留着查和导出
@@ -375,6 +376,8 @@
         if (window.__schedBoot) window.__schedBoot();
         chatStoreBoot();   // v144：聊天原文库开起来，第一次会把 data.json 的 chat + chatOld 搬进去
         bgBoot();          // v147：上次没跑完的后台任务，开机说一句
+        // v197：上次退出时还在走/刚结束的那一轮，照已提交状态接着显示
+        if (typeof fxSyncFromDB === 'function') fxSyncFromDB();
         const a0 = api();
         if (a0 && a0.log) a0.log('native data loaded: todos=' + DB.todos.length + ' tasks=' + DB.ckTasks.length);
       } catch (e) {
@@ -896,105 +899,19 @@
     return parts.length ? '<div class="todo-schedule-meta">' + parts.join('') + '</div>' : '';
   }
 
-  let todoPickerOwner = null;
-  let todoPickerMonth = null;
-
-  function syncTodoForm(form) {
-    const v = window.__todoFormVue && window.__todoFormVue.get(form);
-    if (v) { refreshHitRects(); return; }
-    const date = form.querySelector('[data-todo-date]').value;
-    const button = form.querySelector('[data-todo-date-button]');
-    button.textContent = todoScheduleLabel(date) || '选择日期';
-    button.classList.toggle('selected', !!date);
-    const active = form.querySelector('[data-todo-remind]').checked;
-    form.querySelector('[data-todo-time-label]').hidden = !active;
-    form.querySelector('[data-todo-remind] + span').textContent = active ? '取消提醒' : '提醒（可选）';
-    const time = form.querySelector('[data-todo-time]');
-    time.disabled = !active;
-    time.required = active;
-    setTimeout(refreshHitRects, 40);
-  }
-
-  function closeTodoPicker(restoreFocus) {
-    if (!todoPickerOwner) return;
-    const button = todoPickerOwner.querySelector('[data-todo-date-button]');
-    button.setAttribute('aria-expanded', 'false');
-    todoPickerOwner = null;
-    $('todoDatePicker').hidden = true;
-    if (restoreFocus) button.focus();
-    setTimeout(refreshHitRects, 30);
-  }
-
-  function placeTodoPicker() {
-    if (!todoPickerOwner) return;
-    const picker = $('todoDatePicker');
-    const r = todoPickerOwner.querySelector('[data-todo-date-button]').getBoundingClientRect();
-    if (!r.width) { closeTodoPicker(false); return; }
-    const top = r.bottom + picker.offsetHeight + 8 <= innerHeight
-      ? r.bottom + 5 : r.top - picker.offsetHeight - 5;
-    picker.style.left = Math.max(8, Math.min(r.left, innerWidth - picker.offsetWidth - 8)) + 'px';
-    picker.style.top = Math.max(8, Math.min(top, innerHeight - picker.offsetHeight - 8)) + 'px';
-    refreshHitRects();
-  }
-
-  function renderTodoPicker() {
-    const first = todoPickerMonth;
-    const selected = todoPickerOwner.querySelector('[data-todo-date]').value;
-    const today = todayKey();
-    $('todoPickerMonth').textContent = first.getFullYear() + ' 年 ' + (first.getMonth() + 1) + ' 月';
-    const leading = (first.getDay() + 6) % 7;
-    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-    let content = '<span></span>'.repeat(leading);
-    for (let i = 1; i <= days; i++) {
-      const ds = ymd(new Date(first.getFullYear(), first.getMonth(), i));
-      content += '<button type="button" data-picker-day="' + ds + '" aria-label="' + ds + '" aria-pressed="'
-        + (ds === selected) + '"' + (ds === today ? ' aria-current="date"' : '') + '>' + i + '</button>';
-    }
-    $('todoPickerDays').innerHTML = content;
-    placeTodoPicker();
-  }
-
-  function openTodoPicker(form) {
-    if (todoPickerOwner === form) { closeTodoPicker(true); return; }
-    closeTodoPicker(false);
-    const ds = form.querySelector('[data-todo-date]').value;
-    const d = validTodoDate(ds) ? new Date(ds + 'T00:00:00') : new Date();
-    todoPickerMonth = new Date(d.getFullYear(), d.getMonth(), 1);
-    todoPickerOwner = form;
-    form.querySelector('[data-todo-date-button]').setAttribute('aria-expanded', 'true');
-    $('todoDatePicker').hidden = false;
-    renderTodoPicker();
-    const grid = $('todoPickerDays');
-    const focus = grid.querySelector('[aria-pressed=true], [aria-current=date]') || grid.querySelector('button');
-    if (focus) focus.focus();
-  }
+  /* v197：旧日期选择器机制（todoPickerOwner/Month、syncTodoForm、closeTodoPicker、
+     placeTodoPicker、renderTodoPicker、openTodoPicker）已删除。
+     日期弹层完全由 Vue TodoForm 自带（Teleport 到 #todoDatePicker 空壳）。 */
 
   function resetTodoForm(form) {
     const v = window.__todoFormVue && window.__todoFormVue.get(form);
-    if (v) { v.reset(); return; }
-    delete form.dataset.todoId;
-    form.reset();
-    form.querySelector('[data-todo-date]').value = '';
-    form.querySelector('[data-todo-status]').hidden = true;
-    form.querySelector('[data-todo-cancel]').hidden = true;
-    form.querySelector('[type=submit]').textContent = '添加待办';
-    syncTodoForm(form);
+    if (v) v.reset();
   }
 
   function editTodoSchedule(form, t) {
     if (!t) return;
     const v = window.__todoFormVue && window.__todoFormVue.get(form);
-    if (v) { v.edit(t); return; }
-    resetTodoForm(form);
-    form.dataset.todoId = t.id;
-    form.querySelector('[data-todo-text]').value = t.text;
-    form.querySelector('[data-todo-date]').value = t.date || '';
-    form.querySelector('[data-todo-time]').value = t.at || '';
-    form.querySelector('[data-todo-remind]').checked = !!t.at;
-    form.querySelector('[data-todo-cancel]').hidden = false;
-    form.querySelector('[type=submit]').textContent = '保存';
-    syncTodoForm(form);
-    form.querySelector('[data-todo-date-button]').focus();
+    if (v) v.edit(t);
   }
 
   /* v183：界面上的写入统一交给 Python 领域服务（SQLite 事务 + 回执 + 域版本）。
@@ -1012,92 +929,18 @@
     const form = $(CHAT_ONLY ? 'cwTodoForm' : 'mainTodoForm');
     if (!form) return;
     const vue = window.__todoFormVue;
-    if (vue) {
-      window.__todoFormBridge = {
-        async submit(op, mode) {
-          const result = mode === 'chat' ? await cwApply(op) : await applyOp(op);
-          if (result && result.ok && mode !== 'chat') {
-            renderSelectedDay();
-            showBubble(result.summary || '已保存');
-          }
-          return result;
+    if (!vue) return;   // v197：表单完全由 Vue 接管，没有旧回退
+    window.__todoFormBridge = {
+      async submit(op, mode) {
+        const result = mode === 'chat' ? await cwApply(op) : await applyOp(op);
+        if (result && result.ok && mode !== 'chat') {
+          renderSelectedDay();
+          showBubble(result.summary || '已保存');
         }
-      };
-      vue.mount(form);
-      return;
-    }
-    const remind = form.querySelector('[data-todo-remind]');
-    remind.addEventListener('change', () => syncTodoForm(form));
-    form.querySelector('[data-todo-date-button]').addEventListener('click', () => openTodoPicker(form));
-    form.querySelector('[data-todo-cancel]').addEventListener('click', () => {
-      closeTodoPicker(false);
-      resetTodoForm(form);
-      form.querySelector('[data-todo-text]').focus();
-    });
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      const button = form.querySelector('[type=submit]');
-      if (button.disabled) return;
-      closeTodoPicker(false);
-      const op = {
-        op_id: 'todo:' + uid(),
-        kind: form.dataset.todoId ? 'todo_update' : 'todo_add',
-        id: form.dataset.todoId,
-        text: form.querySelector('[data-todo-text]').value.trim(),
-        date: form.querySelector('[data-todo-date]').value,
-        at: remind.checked ? form.querySelector('[data-todo-time]').value : ''
-      };
-      const status = form.querySelector('[data-todo-status]');
-      button.disabled = true;
-      try {
-        const result = CHAT_ONLY ? await cwApply(op) : await applyOp(op);
-        if (result && result.ok) {
-          resetTodoForm(form);
-          if (!CHAT_ONLY) {
-            renderSelectedDay();
-            showBubble(result.summary || '已保存');
-          }
-          form.querySelector('[data-todo-text]').focus();
-        } else {
-          status.textContent = (result && (result.err || result.summary)) || '没保存成功，稍后再试';
-          status.hidden = false;
-        }
-      } finally { button.disabled = false; }
-    });
-    $('todoDatePicker').addEventListener('click', e => {
-      const step = e.target.closest('[data-picker-month]');
-      if (step) {
-        todoPickerMonth = new Date(todoPickerMonth.getFullYear(),
-          todoPickerMonth.getMonth() + Number(step.dataset.pickerMonth), 1);
-        renderTodoPicker();
-        return;
+        return result;
       }
-      const choice = e.target.closest('[data-picker-day], [data-picker-shortcut]');
-      if (!choice) return;
-      let ds = choice.dataset.pickerDay || '';
-      if (choice.dataset.pickerShortcut) {
-        const d = new Date();
-        d.setDate(d.getDate() + Number(choice.dataset.pickerShortcut));
-        ds = ymd(d);
-      }
-      const owner = todoPickerOwner;
-      owner.querySelector('[data-todo-date]').value = ds;
-      syncTodoForm(owner);
-      closeTodoPicker(true);
-    });
-    document.addEventListener('pointerdown', e => {
-      if (!todoPickerOwner || e.target.closest('#todoDatePicker, [data-todo-date-button]')) return;
-      closeTodoPicker(false);
-    });
-    document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || !todoPickerOwner) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      closeTodoPicker(true);
-    }, true);
-    window.addEventListener('resize', placeTodoPicker);
-    document.addEventListener('scroll', placeTodoPicker, true);
-    resetTodoForm(form);
+    };
+    vue.mount(form);
   }
 
   /* ================= 提醒 ================= */
@@ -3135,6 +2978,66 @@
   let fxBind = null;      // v140：从「今天」点进来的待办，本轮专注算在它头上
   let fxEnd = null;       // v142：本轮结束后等主人决定「完成 / 再来 / 稍后」
 
+  /* v197：轮次的权威状态在 Python focus_live 域，网页只照着显示。
+     写入统一走 learn_apply；提交成功后 __domainSync 推回来，fxSyncFromDB 对表。
+     休息模式是纯本地显示，不进业务层。 */
+  function fxLiveRec() {
+    const v = DB.focusLive;
+    return (v && v.at && v.status) ? v : null;
+  }
+  function focusOp(kind, args) {
+    const a = api();
+    if (!nativeDataReady || !a || typeof a.learn_apply !== 'function') {
+      return Promise.resolve({ ok: false, code: 'E_NATIVE', err: '原生接口还没准备好，稍后再试' });
+    }
+    const op = Object.assign({ op_id: 'fx:' + uid(), kind: kind, win: WIN_TAG }, args || {});
+    return Promise.resolve(a.learn_apply(op)).then(res => {
+      fxSyncFromDB();
+      if (typeof renderToday === 'function') renderToday();
+      return res || { ok: false, err: '没有回执' };
+    }).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
+  }
+  function fxSyncFromDB() {
+    const r = fxLiveRec();
+    if (r && (r.status === 'running' || r.status === 'paused')) {
+      if (fxEnd) { fxEnd = null; hideFxEndAndRecall(); }
+      fxBind = (r.todoId || r.todo) ? { id: r.todoId || '', text: r.todo || '', kind: r.kind || '' } : null;
+      fx.mode = 'work';
+      fx.total = Math.max(60, (Number(r.min) || 25) * 60);
+      if (r.status === 'running') {
+        fx.running = true;
+        fx.endsAt = Number(r.endsAt) || 0;
+        fx.left = fxRemain();
+        if (!fxTimer) fxTimer = setInterval(fxTick, 500);
+      } else {
+        fx.running = false; fx.endsAt = 0;
+        fx.left = Math.max(0, Number(r.left) || 0);
+        if (fxTimer) { clearInterval(fxTimer); fxTimer = 0; }
+      }
+      fxRender();
+      return;
+    }
+    if (r && r.status === 'ended' && (r.todoId || r.todo)) {
+      if (fxTimer) { clearInterval(fxTimer); fxTimer = 0; }
+      fx.running = false; fx.endsAt = 0;
+      const recAt = Number(r.recAt || r.at) || 0;
+      const rec = (DB.focus || []).find(x => Number(x.at) === recAt) || { at: recAt, min: r.min, recall: '' };
+      fxEnd = { bind: { id: r.todoId || '', text: r.todo || '', kind: r.kind || '' },
+                rec: rec, mins: Number(r.min) || 0 };
+      fxBind = null;
+      renderFxEnd();
+      return;
+    }
+    // 没有活跃轮次：停掉业务计时、收掉结束卡（本地休息不受影响）
+    if (fxEnd) { fxEnd = null; hideFxEndAndRecall(); }
+    if (fx.running && fx.mode === 'work') {
+      fx.running = false; fx.endsAt = 0;
+      if (fxTimer) { clearInterval(fxTimer); fxTimer = 0; }
+      fxRender();
+    }
+    fxBind = null;
+  }
+
   function fxSetMode(mode, mins) {
     if (fx.running) { fx.running = false; clearInterval(fxTimer); fxTimer = 0; }
     fx.mode = mode;
@@ -3242,24 +3145,49 @@
     fxRender();
   }
   function fxStartStop() {
-    if (fx.running) {
-      fxResync();                 // 先按真实时间对一次，暂停后数字才准
-      if (!fx.running) return;
-      fx.running = false;
-      fx.endsAt = 0;
-      clearInterval(fxTimer); fxTimer = 0;
+    if (fx.mode === 'break') {
+      // 休息是纯本地显示，不进业务层
+      if (fx.running) {
+        fx.left = fxRemain();
+        fx.running = false; fx.endsAt = 0;
+        clearInterval(fxTimer); fxTimer = 0;
+        fxRender();
+        showBubble('先歇一下，随时继续', 1500);
+        return;
+      }
+      if (fx.left <= 0) fx.left = fx.total;
+      fx.running = true;
+      fx.endsAt = Date.now() + fx.left * 1000;
+      if (!fxTimer) fxTimer = setInterval(fxTick, 500);
       fxRender();
-      showBubble('先歇一下，随时继续', 1500);
+      companionSay('focus', '好好休息一下', 2000);
+      setExp('闭眼口水', 2600);
       return;
     }
-    fx.running = true;
-    fx.endsAt = Date.now() + fx.left * 1000;
-    if (!fxTimer) fxTimer = setInterval(fxTick, 500);
-    fxEnd = null;
-    renderFxEnd();
-    fxRender();
-    companionSay('focus', fx.mode === 'break' ? '好好休息一下' : '我安静陪着你，加油', 2000);
-    setExp('闭眼口水', 2600);
+    const r = fxLiveRec();
+    if (r && r.status === 'running') {
+      focusOp('focus_pause', { at: r.at }).then(res => {
+        if (res && res.ok) showBubble('先歇一下，随时继续', 1500);
+        else if (res && res.err) showBubble(res.err, 2400);
+      });
+      return;
+    }
+    if (r && r.status === 'paused') {
+      focusOp('focus_resume', { at: r.at }).then(res => {
+        if (res && res.ok) {
+          companionSay('focus', '我安静陪着你，加油', 2000);
+          setExp('闭眼口水', 2600);
+        } else if (res && res.err) showBubble(res.err, 2400);
+      });
+      return;
+    }
+    const mins = Math.max(1, Math.min(120, Math.round((Number(fx.total) || fxCfg.work * 60) / 60)));
+    focusOp('focus_start', { free: true, minutes: mins }).then(res => {
+      if (res && res.ok) {
+        companionSay('focus', '我安静陪着你，加油', 2000);
+        setExp('闭眼口水', 2600);
+      } else if (res && res.err) showBubble(res.err, 2600);
+    });
   }
 
   // 提示音默认开；关掉后连系统通知都不响（通知本身仍然弹）
@@ -3300,29 +3228,39 @@
     const wasWork = fx.mode === 'work';
     const mins = Math.round(fx.total / 60);
     if (wasWork) {
-      const rec = recordFocus(mins, fxBind);
       const bind = fxBind ? Object.assign({}, fxBind) : null;
       const bound = bind && bind.text ? bind.text : '';
-      // v142：不再替主人自动勾待办。记完这一轮先问一句：完成 / 再来一轮 / 稍后继续
-      fxEnd = bind ? { bind: bind, rec: rec, mins: mins } : null;
-      bumpAffinity(3, 'focus');
-      petReact('done');
-      setExp('开心兴奋', 5000);
-      fxCelebrate();
-      fxChime('focus');
-      const label = bound
-        ? '「' + bound + '」这轮走完了' + (mins >= 1 ? '，' + mins + ' 分钟' : '') + '，这件事算完成了吗？'
-        : (mins >= 1 ? '专注 ' + mins + ' 分钟完成！起来动动吧' : '这一小轮完成，起来动动吧');
-      showBubble(label, 6000);
-      sysNotify('专注完成 🎉', (bound ? bound + ' · ' : '') + (mins >= 1 ? mins + ' 分钟' : '') + '，起来动动');
-      moodApply({ joy: 8, trust: 1 });
-      // 收起态不方便翻到专注页：直接在小窗问一句回顾，顺带给出三选一
-      if (typeof askMiniRecall === 'function' && document.body.classList.contains('collapsed')) {
-        askMiniRecall(rec);
+      const r = fxLiveRec();
+      // v197：轮次记录由 Python 在 focus_end 事务里落库，这里只做表现层
+      const after = res => {
+        const rec = (res && res.rec) || (DB.focus || []).slice(-1)[0] || { at: Date.now(), min: mins, recall: '' };
+        fxSyncFromDB();
+        // v142：不再替主人自动勾待办。记完这一轮先问一句：完成 / 再来一轮 / 稍后继续
+        if (bind && !fxEnd) fxEnd = { bind: bind, rec: rec, mins: mins };
+        bumpAffinity(3, 'focus');
+        petReact('done');
+        setExp('开心兴奋', 5000);
+        fxCelebrate();
+        fxChime('focus');
+        const label = bound
+          ? '「' + bound + '」这轮走完了' + (mins >= 1 ? '，' + mins + ' 分钟' : '') + '，这件事算完成了吗？'
+          : (mins >= 1 ? '专注 ' + mins + ' 分钟完成！起来动动吧' : '这一小轮完成，起来动动吧');
+        showBubble(label, 6000);
+        sysNotify('专注完成 🎉', (bound ? bound + ' · ' : '') + (mins >= 1 ? mins + ' 分钟' : '') + '，起来动动');
+        moodApply({ joy: 8, trust: 1 });
+        // 收起态不方便翻到专注页：直接在小窗问一句回顾，顺带给出三选一
+        if (typeof askMiniRecall === 'function' && document.body.classList.contains('collapsed')) {
+          askMiniRecall(rec);
+        }
+        fxBind = null;
+        renderFxEnd();
+        if (typeof renderToday === 'function') renderToday();
+      };
+      if (r && (r.status === 'running' || r.status === 'paused')) {
+        focusOp('focus_end', { at: r.at }).then(after);
+      } else {
+        after(null);
       }
-      fxBind = null;
-      renderFxEnd();
-      if (typeof renderToday === 'function') renderToday();
     } else {
       // v142：休息时按陪伴档位换个反应，别每次都是同一张脸
       const mode = companionCfg().mode;
@@ -3340,19 +3278,8 @@
     renderWeekly();
   }
 
-  /* v142 专注结束三选一：只改待办状态，时长和回顾在上面的 recordFocus 里已经落盘 */
-  function markTodoDone(id, at) {
-    if (!id) return false;
-    const td = (DB.todos || []).filter(t => t.id === id)[0];
-    if (!td || td.done) return false;
-    td.done = true;
-    td.doneAt = Date.now();
-    if (at) td.focusAt = at;
-    saveDB();
-    if (typeof renderTodo === 'function') renderTodo();
-    if (typeof renderToday === 'function') renderToday();
-    return true;
-  }
+  /* v142 专注结束三选一：v197 起决定也走 Python（done 联动勾待办在同一事务里），
+     旧 markTodoDone 本地写路径已退役。 */
   function renderFxEnd() {
     const card = $('fxEndCard');
     if (!card) return;
@@ -3394,25 +3321,22 @@
     // 小窗里可能一边写了回顾一边点按钮，先把那句留住
     const rb = $('miniRecall');
     if (rb && !rb.hidden && typeof saveMiniRecall === 'function') saveMiniRecall();
-    if (kind === 'done') {
-      markTodoDone(b.id, e.rec && e.rec.at);
-      fxEnd = null;
-      hideFxEndAndRecall();
-      showBubble(b.text ? '好，把「' + b.text + '」划掉了' : '这轮完成了', 2200);
-    } else if (kind === 'again') {
-      fxEnd = null;
-      hideFxEndAndRecall();
-      fxBind = b.id || b.text ? Object.assign({}, b) : null;
-      fxSetMode('work', fxCfg.work);
-      fxStartStop();
-      showBubble((b.text ? '再来一轮：' + b.text : '再来一轮专注') + '（' + fxCfg.work + ' 分钟）', 2600);
-    } else {
-      fxEnd = null;
-      hideFxEndAndRecall();
-      showBubble('行，先放着，待办还在', 2000);
-    }
-    if (typeof renderToday === 'function') renderToday();
-    if (typeof renderWeekly === 'function') renderWeekly();
+    const at = (e.rec && e.rec.at) || 0;
+    focusOp('focus_decide', { action: kind, at: at }).then(res => {
+      if (!res || !res.ok) {
+        if (res && res.err) showBubble(res.err, 2400);
+        return;
+      }
+      if (kind === 'done') {
+        showBubble(b.text ? '好，把「' + b.text + '」划掉了' : '这轮完成了', 2200);
+      } else if (kind === 'again') {
+        showBubble((b.text ? '再来一轮：' + b.text : '再来一轮专注') + '（' + (res.minutes || fxCfg.work) + ' 分钟）', 2600);
+      } else {
+        showBubble('行，先放着，待办还在', 2000);
+      }
+      if (typeof renderToday === 'function') renderToday();
+      if (typeof renderWeekly === 'function') renderWeekly();
+    });
     return true;
   }
   function hideFxEndAndRecall() {
@@ -3432,16 +3356,7 @@
   };
   window.__fxChoose = function (k) { return fxChoose(k); };
   window.__fxFinish = function () { fxFinish(); return true; };   // 验收用：把这一轮直接走到结束
-  function recordFocus(mins, bind) {
-    DB.focus = DB.focus || [];
-    const rec = { d: todayKey(), min: mins, at: Date.now(), recall: '' };
-    if (bind && bind.text) { rec.todo = String(bind.text).slice(0, 40); rec.todoId = bind.id || ''; }
-    DB.focus.push(rec);
-    const cut = new Date(Date.now() - 365 * 86400000);
-    DB.focus = DB.focus.filter(x => new Date(x.d) >= cut);
-    saveDB();
-    return rec;
-  }
+  /* v197：recordFocus 已退役——轮次记录由 Python focus_end 事务落库。 */
   function focusMinsOn(ds) {
     return (DB.focus || []).filter(x => x.d === ds).reduce((a, x) => a + (x.min || 0), 0);
   }
@@ -3528,6 +3443,8 @@
       });
     });
     if (reset) reset.addEventListener('click', () => {
+      const r = fxLiveRec();
+      if (r) focusOp('focus_cancel', { at: r.at });
       fx.running = false; clearInterval(fxTimer); fxTimer = 0;
       fxEnd = null;
       fxSetMode('work', fxCfg.work);
@@ -3538,6 +3455,10 @@
     document.querySelectorAll('.fxLen').forEach(b => {
       b.addEventListener('click', () => {
         const min = +b.dataset.min || 25;
+        const r = fxLiveRec();
+        if (r && (r.status === 'running' || r.status === 'paused')) {
+          focusOp('focus_cancel', { at: r.at });
+        }
         if (min === 5) { fxCfg.brk = 5; fxSetMode('break', 5); }
         else { fxCfg.work = min; fxSetMode('work', min); }
         fxRender();
@@ -8346,14 +8267,15 @@
     }
     const wasDone = taskDone(ck, todayKey());
     if (!wasDone) toggleCheckin(todayKey(), id);      // 先打卡，再进专注
-    fxBind = { id: ck.id, text: ck.name, kind: 'ck' };
     todayOpen(false);
     miniMode(false);
-    fxSetMode('work', fxCfg.work);
-    fxStartStop();
-    showBubble((wasDone ? '再来一轮专注：' : '打卡成功，开始专注：') + ck.name
-      + '（' + fxCfg.work + ' 分钟）', 3400);
-    renderToday();
+    focusOp('focus_start', { ck_id: id, minutes: fxCfg.work }).then(res => {
+      if (res && res.ok) {
+        showBubble((wasDone ? '再来一轮专注：' : '打卡成功，开始专注：') + ck.name
+          + '（' + fxCfg.work + ' 分钟）', 3400);
+      } else if (res && res.err) showBubble(res.err, 2600);
+      renderToday();
+    });
     return true;
   }
   function addTodayCk() {
@@ -8524,13 +8446,19 @@
       return false;
     }
     const use = Math.max(1, Math.min(120, Number(mins) || fxCfg.work));
-    fxBind = { id: t.id, text: t.text };
     todayOpen(false);
     miniMode(false);
-    fxSetMode('work', use);
-    fxStartStop();
-    showBubble('开始专注：' + t.text + '（' + use + ' 分钟）', 3200);
-    renderToday();
+    focusOp('focus_start', { id: id, minutes: use }).then(res => {
+      if (res && res.ok) {
+        showBubble('开始专注：' + t.text + '（' + use + ' 分钟）', 3200);
+      } else if (res && res.code === 'E_RUNNING') {
+        if (!document.body.classList.contains('collapsed')) goView('focus');
+        showBubble('这一轮还在走，先看本轮计时', 2400);
+      } else if (res && res.err) {
+        showBubble(res.err, 2600);
+      }
+      renderToday();
+    });
     return true;
   }
   let miniRecallAt = 0, miniRecallDirty = false;   // 只有主人真在这格里打过字，才把内容写回那一轮
@@ -8711,108 +8639,22 @@
       }).map(c => ({ name: c.name, start: c.start, end: c.end || '' })),
     };
   }
-  function learnTrimOps() {
-    const keys = Object.keys(DB.learnOps || {});
-    if (keys.length <= 200) return;
-    keys.slice(0, keys.length - 200).forEach(k => { delete DB.learnOps[k]; });
-  }
   function learnApplyLocal(op) {
-    /* v183：待办/提醒已经由 Python 领域服务接管（SQLite 事务 + 回执 + 域版本），
-       这里只剩还得靠网页状态的几样：专注计时器（focus_start/focus_decide）、
-       计划卡写入（plan_apply）和记事本（memory_*）。
+    /* v197：全部业务写入都已搬到 Python 领域服务（SQLite 事务 + 回执 + 域版本）。
+       这个旧入口只留给探针和老调用方做兼容：一律拒绝，不再有任何网页侧写路径。
        不要从这里直接调 `__learnApi.apply`，那会绕回 Python 形成环。 */
     op = op || {};
     const oid = String(op.op_id || '').trim();
     if (!oid) return { ok: false, err: '缺少操作 ID' };
-    DB.learnOps = DB.learnOps || {};
-    if (DB.learnOps[oid]) return Object.assign({}, DB.learnOps[oid], { dedup: true });
     const kind = String(op.kind || '');
-    let res = null;
-    const find = id => (DB.todos || []).filter(t => t && t.id === id)[0];
-    /* Agent 常常只知道待办的名字（或其中几个字），这里按名字兜底：
-       先找完全同名的，再找唯一包含的；同时命中好几条就不猜，让它回去问清楚 */
-    let fuzzy = 0;
-    const pick = () => {
-      const hit = find(op.id);
-      if (hit) return hit;
-      const q = String(op.keyword || op.text || op.task || '').trim();
-      if (!q || op.id) return null;
-      const open = (DB.todos || []).filter(t => !t.done);
-      const exact = open.filter(t => t.text === q);
-      if (exact.length === 1) return exact[0];
-      if (exact.length > 1) { fuzzy = exact.length; return null; }
-      const part = open.filter(t => t.text.indexOf(q) >= 0);
-      fuzzy = part.length;
-      return part.length === 1 ? part[0] : null;
-    };
-    const miss = () => {
-      const label = String(op.text || op.keyword || op.task || '').slice(0, 20);
-      return {
-        ok: false,
-        code: 'E_NOTFOUND',
-        err: fuzzy > 1
-          ? '有 ' + fuzzy + ' 条都像「' + label + '」，先说是哪一条'
-          : (label && !op.id ? '找不到叫「' + label + '」的待办' : '这条待办已经不在了'),
-      };
-    };
-    if (kind === 'todo_add' || kind === 'todo_done' || kind === 'todo_update') {
-      /* v183：待办的写入已经搬到 Python 领域服务（SQLite 事务 + 动作回执 + 域版本）。
-         网页这边不再留第二条写路径，真走到这里说明调用方绕过 pywebview，明确拒绝。 */
+    const OWNED = ['todo_add', 'todo_done', 'todo_update', 'focus_start', 'focus_decide',
+                   'focus_recall', 'plan_apply', 'memory_add', 'memory_delete', 'memory_update',
+                   'persona_set'];
+    if (OWNED.indexOf(kind) >= 0) {
       return { ok: false, code: 'E_PY_OWNED',
-               err: '待办的写入交给 Python 了，这条操作没有在网页侧执行' };
-    } else if (kind === 'focus_start') {
-      const t = pick();
-      if (!t) return miss();
-      if (fx.running) {
-        return { ok: false, err: '这一轮还在走，先结束再开', code: 'E_RUNNING',
-                 focus: learnSnapshot().focus };
-      }
-      const mins = Number(op.minutes) || fxCfg.work;
-      startFocusTodo(t.id, mins);
-      res = { ok: true, id: t.id, text: t.text, minutes: Math.round(fx.total / 60), summary: '已开始「' + t.text + '」' };
-    } else if (kind === 'focus_decide') {
-      if (!fxEnd) return { ok: false, err: '这一轮已经处理过了', code: 'E_NO_END' };
-      const act = String(op.action || '');
-      if (['done', 'again', 'later'].indexOf(act) < 0) return { ok: false, err: '不知道要选哪个' };
-      const b = fxEnd.bind || {};
-      fxChoose(act);
-      res = { ok: true, action: act, done: act === 'done',
-              summary: act === 'done' ? ('已完成「' + (b.text || '这一轮') + '」')
-                : act === 'again' ? '再来一轮，已经在走了' : '先放着，待办还在' };
-    } else if (kind === 'focus_recall') {
-      /* v186：回顾写入已搬到 Python 领域服务（SQLite 事务 + base_rev 守卫 + 域版本）。
-         网页不再留第二条写路径，真走到这里说明调用方绕过 pywebview，明确拒绝。 */
-      return { ok: false, code: 'E_PY_OWNED',
-               err: '回顾的写入交给 Python 了，这条操作没有在网页侧执行' };
-    } else if (kind === 'plan_apply') {
-      /* v187：今晚计划写入已搬到 Python 领域服务（planValidate + 事务落库 + 通知重置经域推送）。 */
-      return { ok: false, code: 'E_PY_OWNED',
-               err: '计划的写入交给 Python 了，这条操作没有在网页侧执行' };
-    } else if (kind === 'memory_add' || kind === 'memory_delete' || kind === 'memory_update') {
-      /* v188：记忆写入已搬到 Python 领域服务（事务落库 + memory.md 原子写 + 双域推送）。 */
-      return { ok: false, code: 'E_PY_OWNED',
-               err: '记忆的写入交给 Python 了，这条操作没有在网页侧执行' };
-    } else if (kind === 'persona_set') {
-      /* v192：性格写入已搬到 Python 领域服务（独立 persona 域 + 事务落库），
-         两个窗口都只走这一条写路径。 */
-      return { ok: false, code: 'E_PY_OWNED',
-               err: '性格的写入交给 Python 了，这条操作没有在网页侧执行' };
-    } else {
-      return { ok: false, err: '这个操作还不支持：' + kind };
+               err: '这个操作的写入交给 Python 了，没有在网页侧执行' };
     }
-    if (res && res.ok) {
-      DB.learnOps[oid] = res;
-      learnTrimOps();
-      saveDB();
-      renderTodo(); renderCalendar(); renderToday();
-      if (typeof renderNextUp === 'function') renderNextUp();
-      if (typeof cwSnapRefresh === 'function') cwSnapRefresh();
-      if (kind === 'focus_recall') {
-        if (typeof renderFocusStats === 'function') renderFocusStats();
-        if (typeof renderFxEnd === 'function') renderFxEnd();
-      }
-    }
-    return res;
+    return { ok: false, err: '这个操作还不支持：' + kind };
   }
   if (!CHAT_ONLY) {
     window.__learnApplyLocal = learnApplyLocal;
@@ -8834,28 +8676,26 @@
      - __liveFocus：只交代计时器这一小段实时态（正在走的一轮、刚结束待决定的一轮）；
      - __domainSync：业务层提交成功后，把权威数据推回来，界面立刻用已提交的结果渲染。
      两个都不做写入，写入统一走 pywebview 的 learn_apply。 */
-  window.__liveFocus = function () {
-    return {
-      focus: fx.running ? {
-        todo: (fxBind && fxBind.text) || '', id: (fxBind && fxBind.id) || '',
-        kind: (fxBind && fxBind.kind) || '', left: fx.left, totalSec: fx.total,
-        minutes: Math.round((Number(fx.total) || 0) / 60), mode: fx.mode,
-      } : null,
-      ended: fxEnd ? {
-        id: (fxEnd.bind && fxEnd.bind.id) || '',
-        todo: (fxEnd.bind && fxEnd.bind.text) || '',
-        kind: (fxEnd.bind && fxEnd.bind.kind) || '',
-        mins: fxEnd.mins || 0,
-        recAt: (fxEnd.rec && fxEnd.rec.at) || 0,
-        recRev: Number(fxEnd.rec && fxEnd.rec.rev) || 0,
-        recall: (fxEnd.rec && fxEnd.rec.recall) || '',
-      } : null,
-    };
-  };
+  /* v197：__liveFocus 已退役——计时器实时态改由 Python focus_live 域随快照下发，
+     不再让 Python 反过来问网页。__domainSync 仍是权威数据推回的唯一入口。 */
 
   window.__domainSync = function (p) {
     if (!p || !p.domain) return { ok: false, err: 'bad payload' };
-    if (CHAT_ONLY) return { ok: true };           // 独立窗按自己的节奏重新取快照
+    if (CHAT_ONLY) {
+      // 独立窗不落地权威值（避免旧快照盖草稿），但专注/待办这类变化要马上重取快照，
+      // 不能只等 15s 轮询——否则别窗刚保存的回顾，冲突条要等很久才挂出来。
+      // cwApplySnap 里的 staleSnap 守卫已经挡住「比本窗刚写的还旧」的快照。
+      const dn = String(p.domain);
+      if (dn === 'focus' || dn === 'focus_live' || dn === 'todos'
+          || dn === 'checkin_tasks' || dn === 'checkins') {
+        if (window.__cwSyncTimer) clearTimeout(window.__cwSyncTimer);
+        window.__cwSyncTimer = setTimeout(() => {
+          window.__cwSyncTimer = 0;
+          if (typeof window.cwSnapRefresh === 'function') { try { window.cwSnapRefresh(); } catch (e) { /* ignore */ } }
+        }, 120);
+      }
+      return { ok: true };
+    }
     const name = String(p.domain);
     const items = p.items;
     DB.domainRev = DB.domainRev || {};
@@ -8865,6 +8705,8 @@
       todos: v => { DB.todos = v; },
       dues: v => { DB.dues = v; },
       focus: v => { DB.focus = v; },
+      // v197：活跃轮次只由 Python 写，这里接住权威值供计时器对表（不参与 commitDomains）
+      focus_live: v => { DB.focusLive = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; },
       courses: v => { DB.courses = v; },
       schedules: v => { DB.sched = v; },
       checkin_tasks: v => { DB.ckTasks = v; },
@@ -8903,8 +8745,16 @@
       if (typeof renderCourse === 'function') renderCourse();
       if (typeof renderMind === 'function') renderMind();
       if (name === 'focus') {
+        // 回顾在别处改过时，把结束卡里那条记录换成权威版本
+        if (fxEnd && fxEnd.rec) {
+          const nr = (DB.focus || []).find(x => Number(x.at) === Number(fxEnd.rec.at));
+          if (nr) fxEnd.rec = nr;
+        }
         if (typeof renderFocusStats === 'function') renderFocusStats();
         if (typeof renderFxEnd === 'function') renderFxEnd();
+      }
+      if (name === 'focus_live' || name === 'focus') {
+        if (typeof fxSyncFromDB === 'function') fxSyncFromDB();
       }
       if (name === 'persona') fillPerso();
       if (typeof renderNextUp === 'function') renderNextUp();
@@ -10343,53 +10193,29 @@
     showBubble(n ? '清空了 ' + n + ' 条对话' : '本来就是空的', 1800);
   }
 
-  /* ---- 流式渲染：原生侧边读 SSE 边调下面三个回调 ---- */
-  let streamEl = null, streamText = '', streamCtx = null;
+  /* ---- 流式渲染：原生侧边读 SSE 边调下面三个回调 ----
+     v197：旧 DOM 回退已删除，流式进度只走 Vue 聊天视图（__chatView.setProgress）。 */
+  let streamText = '', streamCtx = null;
 
   function streamBegin() {
     streamText = '';
     const v = chatVue();
-    if (v) { v.setProgress('typing', ''); return; }
-    const log = $('chatLog');
-    if (!log) return;
-    const near = chatAtBottom(log);
-    const t = log.querySelector('.typing');
-    if (t) t.remove();
-    streamEl = document.createElement('div');
-    streamEl.className = 'msg pet streaming';
-    streamEl.innerHTML = '<span class="stx"></span>';
-    log.appendChild(streamEl);
-    if (near) log.scrollTop = log.scrollHeight;
-    else chatNewMsgShow(true);
+    if (v) v.setProgress('typing', '');
   }
 
   function streamClear() {
-    const v = chatVue();
-    if (v) { streamText = ''; v.setProgress(''); return; }
-    if (streamEl && streamEl.parentNode) streamEl.parentNode.removeChild(streamEl);
-    streamEl = null;
     streamText = '';
+    const v = chatVue();
+    if (v) v.setProgress('');
   }
 
   window.__chatChunk = function (t, reqId) {
     if (reqId && (!streamCtx || String(reqId) !== String(streamCtx.req))) return;
     const v = chatVue();
-    if (v) {
-      streamText += String(t || '');
-      v.setProgress('streaming', stripEmoteTag(streamText));
-      return;
-    }
-    if (!streamEl) return;
-    const log = $('chatLog');
-    const near = chatAtBottom(log);
+    if (!v) return;
     streamText += String(t || '');
-    const tx = streamEl.querySelector('.stx');
     // 开头那个【情绪】标签先藏起来，等结束时统一处理
-    if (tx) tx.textContent = stripEmoteTag(streamText);
-    if (log) {
-      if (near) log.scrollTop = log.scrollHeight;
-      else chatNewMsgShow(true);
-    }
+    v.setProgress('streaming', stripEmoteTag(streamText));
   };
 
   window.__chatDone = function (full, think, secs, reqId) {
