@@ -174,6 +174,13 @@ DOMAINS = (
     DomainSpec("mistakes", ("mistakes",), "list", "id"),
     DomainSpec("inbox", ("inbox",), "list", "id"),
     DomainSpec("done_days", ("doneDays",), "map"),
+    # v211 / 总表第 14 节：按天一条的学习自述（学/玩分钟、主题、一句话），
+    # key=YYYY-MM-DD；与 focus 计时器分开存，不合并口径。
+    DomainSpec("daylog", ("daylog",), "map"),
+    # 总表 §15：有起止日期的小计划与每日进度。计划和当天安排/总结分两个列表域，
+    # 业务层按 sid+day upsert，前端只读取快照，不直接写。
+    DomainSpec("sprints", ("sprints",), "list", "id"),
+    DomainSpec("sprint_logs", ("sprintLogs",), "list", "id"),
     # v192：性格四件套以前只在 data.json 里，谁后写谁赢；现在当正式域，
     # 由 `domain_service.persona_set` 在事务里改，独立窗和桌宠不会再互相盖掉。
     DomainSpec("persona", ("persona",), "blob"),

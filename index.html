@@ -4,9 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=281"><link rel="icon" href="assets/icon-whale.png?b=3">
+<link rel="stylesheet" href="style.css?b=301"><link rel="icon" href="assets/icon-whale.png?b=3">
 </head>
 <body>
+
+<!-- v205 S5：页签线性图标 sprite（currentColor，无外链/无 CDN） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="wp-i-cal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>
+    </symbol>
+    <symbol id="wp-i-ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="8.5"/><path d="m8.4 12.2 2.4 2.4 4.8-5"/>
+    </symbol>
+    <symbol id="wp-i-focus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="13" r="7.5"/><path d="M12 9.4V13l2.6 1.8M9 2.8h6"/>
+    </symbol>
+    <symbol id="wp-i-todo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="m8 9.2 1.4 1.4L12 8M8 15.2l1.4 1.4L12 14M14.5 10.5H17M14.5 15.5H17"/>
+    </symbol>
+    <symbol id="wp-i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/>
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/>
+    </symbol>
+    <symbol id="wp-i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5v-3.5h-.5A2.5 2.5 0 0 1 4 13.5z"/>
+      <path d="M8.5 9.5h7M8.5 12.5h4.5"/>
+    </symbol>
+  </defs>
+</svg>
 
 <div id="app">
 
@@ -70,13 +96,13 @@
       </div>
     </header>
 
-    <nav id="tabs">
-      <button class="tab on" data-tab="cal">日历</button>
-      <button class="tab" data-tab="ck">打卡</button>
-      <button class="tab" data-tab="focus">专注</button>
-      <button class="tab" data-tab="todo">待办<span id="badge" hidden>0</span></button>
-      <button class="tab" data-tab="more">更多</button>
-      <button class="tab" data-tab="chat">聊天</button>
+    <nav id="tabs" aria-label="主功能">
+      <button class="tab on" data-tab="cal"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-cal"></use></svg><span class="tab-tx">日历</span></button>
+      <button class="tab" data-tab="ck"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-ck"></use></svg><span class="tab-tx">打卡</span></button>
+      <button class="tab" data-tab="focus"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-focus"></use></svg><span class="tab-tx">专注</span></button>
+      <button class="tab" data-tab="todo"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-todo"></use></svg><span class="tab-tx">待办</span><span id="badge" hidden>0</span></button>
+      <button class="tab" data-tab="more"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-more"></use></svg><span class="tab-tx">更多</span></button>
+      <button class="tab" data-tab="chat"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-chat"></use></svg><span class="tab-tx">聊天</span></button>
     </nav>
 
     <div id="views">
@@ -212,11 +238,11 @@
               <b>倒数日</b>
               <i id="moreDueN">—</i>
             </button>
-            <button class="drz-card drz-note-card" data-sub="note">
+            <button class="drz-card drz-note-card" data-sub="weekly">
               <span class="drz-fold"></span>
               <span class="drz-pen"><u></u></span>
-              <b>随手记</b>
-              <i>写一条</i>
+              <b>学习周报</b>
+              <i>本周 ›</i>
             </button>
           </div>
 
@@ -224,7 +250,7 @@
                记忆与目标、任务与审批、文件与搜索、插件 标 .off 不显示，
                入口改走放大聊天窗 ⚙ 的「更多设置」；节点留着是为了状态数字还能同步过去 -->
           <div class="drz-list">
-            <button class="drz-row" data-sub="weekly"><s class="drz-dot d1"></s><span>学习周报</span><em>本周</em></button>
+            <button class="drz-row" data-sub="note"><s class="drz-dot d2"></s><span>随手记</span><em>写一条</em></button>
             <button class="drz-row" data-sub="mistake"><s class="drz-dot d3"></s><span>错题本</span><em id="moreMkS">—</em></button>
             <button class="drz-row off" data-sub="mind"><s class="drz-dot d1"></s><span>记忆与目标</span><em id="moreMindS">—</em></button>
             <button class="drz-row off" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em id="moreTaskS">—</em></button>
@@ -371,6 +397,11 @@
 
           <div class="sub" data-sub="weekly">
             <button class="subback" data-back="1">‹ 返回</button>
+            <div class="wk-mode" role="tablist">
+              <button id="wkModeWeek" type="button" class="on">周</button>
+              <button id="wkModeMonth" type="button">月</button>
+              <button id="wkModeTerm" type="button">学期</button>
+            </div>
             <div class="wk-nav">
               <button id="wkPrev" type="button">‹ 上一周</button>
               <span id="wkRange">—</span>
@@ -387,6 +418,7 @@
             <div id="wkList"></div>
             <div class="wk-tools">
               <button id="wkExport" type="button">导出 Markdown</button>
+              <button id="wkExportAll" type="button">导出全部数据</button>
               <button id="wkBackup" type="button">备份数据</button>
               <button id="wkRestore" type="button">从备份恢复</button>
             </div>
@@ -435,6 +467,7 @@
             </div>
             <label class="setlab">SearXNG 地址<em>自己搭的搜索，用它上网查</em></label>
             <input id="setSearx" class="setin" placeholder="http://127.0.0.1:8080" spellcheck="false">
+            <label class="swrow"><input type="checkbox" id="setDeepSeekSearch"><span>优先 DeepSeek 搜索</span><em>复用当前模型 Key；失败自动回退 SearXNG/Bing/DuckDuckGo</em></label>
             <label class="setlab">能读写的目录<em>一行一个；不在这里面的路径它碰不到</em></label>
             <textarea id="setRoots" class="setin setta" spellcheck="false"></textarea>
             <label class="setlab">笔记库路径<em>note_append 往这里写收件箱</em></label>
@@ -553,6 +586,7 @@
             </div>
             <div class="ch-acts">
               <button id="cwMenuBtn" class="cw-menu" title="打开导航" aria-label="打开导航">☰</button>
+              <button id="chatBig" class="chat-big" type="button" data-open-big title="放大居中" aria-label="放大居中">⤢</button>
               <button id="chatZoomOut" title="字小一点">A-</button>
               <button id="chatZoomIn" title="字大一点">A+</button>
               <span id="chatZoomVal">100%</span>
@@ -590,9 +624,12 @@
                 <label class="cfgrow comp-q">免打扰
                   <span><input id="compQS" type="time" value="23:00"> — <input id="compQE" type="time" value="07:00"></span>
                 </label>
-                <div class="cfghint" id="compHint">普通：按原来的节奏陪你 · 免打扰 23:00–07:00</div>
+                <label class="cfgrow">系统通知<input id="compSysNotify" type="checkbox"></label>
+                <label class="cfgrow">聊天内导入课表<input id="jwglCardToggle" type="checkbox"></label>
+                <div class="cfghint" id="compHint">普通消息只弹气泡 + 托盘未读；打开系统通知后才发 Windows 通知。</div>
                 <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
                 <div class="perso" id="persoBox">
+                  <div class="perso-core" id="persoCore" title="内核层写死，不可改"></div>
                   <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
                   <label class="cfgrow">语气<select id="persoTone">
                     <option value="warm">黏人一点</option>
@@ -607,8 +644,10 @@
                   <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
                   <div class="cfgbtns">
                     <button id="persoSave" type="button">保存</button>
+                    <button id="persoUndo" class="ghostb" type="button">撤回上次改动</button>
                     <button id="persoReset" class="ghostb" type="button">恢复默认</button>
                   </div>
+                  <div class="cfghint" id="persoAffinity"></div>
                   <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
                 </div>
               </section>
@@ -661,6 +700,25 @@
                     <button id="cfgForget" class="ghostb">忘掉记忆</button>
                   </div>
                 </div>
+                <div class="memobox approval-box" id="approvalBox">
+                  <div class="memohead">
+                    <span>审批权限</span>
+                    <em id="approvalCount">每次询问</em>
+                  </div>
+                  <label class="approval-all">
+                    <input type="checkbox" id="approvalAll">
+                    <span><b>开放所有权限</b><em>命令、文件、删除、QQ/微信发送和登录操作也直接执行</em></span>
+                  </label>
+                  <div id="approvalArm" class="approval-arm" hidden>
+                    <span>开启后桌宠不会再弹确认卡。建议只在你清楚它要连续执行一批操作时短时开启。</span>
+                    <div class="approval-arm-btns">
+                      <button type="button" id="approvalAllConfirm">我了解风险，开启</button>
+                      <button type="button" class="ghostb" id="approvalAllCancel">取消</button>
+                    </div>
+                  </div>
+                  <div id="approvalList" class="approval-list"></div>
+                  <div class="hint">默认只可逐项开放待办、打卡、专注等本机记录；高风险动作可通过上方总开关一次性放行。</div>
+                </div>
                 <div class="hint">密钥只存在本机，不上传；插件、文件、更新这些和桌宠共用一份设置。</div>
                 <div id="chatHistBox">
                   <div id="chatHistHead">
@@ -701,6 +759,7 @@
     <div id="cwPages" hidden>
       <div class="cwp-head">
         <b id="cwpTitle">今天</b>
+        <button id="cwpBig" class="cwp-big" type="button" data-open-big title="放大居中" aria-label="放大居中">⤢</button>
         <button id="cwpBack" type="button">回聊天</button>
       </div>
       <div class="cwp-body">
@@ -764,6 +823,10 @@
         <i></i><b id="fxFloatTime">25:00</b><span id="fxFloatLabel">专注</span>
       </button>
       <div id="bubble" hidden></div>
+      <button id="usageBadge" hidden title="今日 token 与估算费用（点看明细）">
+        <b id="usageTok">0</b><span id="usageCost">¥0.00</span>
+      </button>
+      <div id="usagePop" hidden></div>
       <canvas id="l2d"></canvas>
       <div id="deskTools" hidden>
       <button id="deskUndo" title="撤销上一次操作">↶</button>
@@ -806,6 +869,23 @@
       <div id="tpTodos"></div>
       <div class="tp-t">今天要打卡<span id="tpCkN"></span></div>
       <div id="tpCks"></div>
+      <div id="tpSprints" class="tp-sprints"></div>
+      <div id="tpSprintEdit" class="tp-sprint-edit" hidden>
+        <div class="tse-head">
+          <button type="button" id="tsePrev" title="前一天">‹</button>
+          <b id="tseDate">今天</b>
+          <span id="tseIndex"></span>
+          <button type="button" id="tseNext" title="后一天">›</button>
+          <button type="button" id="tseClose" title="关闭">×</button>
+        </div>
+        <textarea id="tsePlan" rows="3" maxlength="300" placeholder="今天打算做什么？一行一条"></textarea>
+        <input id="tseNote" maxlength="60" placeholder="实际做到哪了，一句话">
+        <div class="tse-actions">
+          <button type="button" id="tseMiss">明确没做</button>
+          <button type="button" id="tseDone" class="primary">完成打卡</button>
+          <button type="button" id="tseSave">存文字</button>
+        </div>
+      </div>
       <div class="tp-add">
         <input id="tpCkInput" maxlength="12" placeholder="加一个打卡，比如 背单词">
         <button id="tpCkAdd" title="加打卡">＋</button>
@@ -849,9 +929,9 @@
 <script src="assets/vendor/lunar.js"></script>
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
-<script src="pure.js?b=11"></script>
-<script src="webui/chat-view.js?b=20"></script>
-<script src="app.js?b=280"></script>
+<script src="pure.js?b=24"></script>
+<script src="webui/chat-view.js?b=25"></script>
+<script src="app.js?b=310"></script>
 </body>
 </html>
 

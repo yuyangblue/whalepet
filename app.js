@@ -11,6 +11,44 @@
   // 用户改过就用自己的地址，没改过就走这里。
   const UPD_DEFAULT = 'https://raw.githubusercontent.com/yuyangblue/whalepet/main/latest.json';
 
+  /* v207 S5：空态小鲸鱼内联插画。颜色全部走 CSS 变量，无图片/CDN 请求；
+     kind=todo 清单勾 / course 课表日历 / ck 打卡徽章。仅静态空态使用。 */
+  function wpEmptyArt(kind) {
+    const k = (kind === 'course' || kind === 'ck') ? kind : 'todo';
+    let mark;
+    if (k === 'course') {
+      mark = '<rect x="94" y="50" width="25" height="22" rx="4.5" fill="#fff" stroke="var(--c-line)" stroke-width="2"/>'
+        + '<path d="M94 57h25" stroke="var(--c-primary)" stroke-width="2.4"/>'
+        + '<path d="M100 47.5V52M113 47.5V52" stroke="var(--c-primary)" stroke-width="2.4" stroke-linecap="round"/>'
+        + '<circle cx="101" cy="63" r="1.7" fill="var(--c-primary)"/>'
+        + '<circle cx="107" cy="63" r="1.7" fill="var(--c-primary)" opacity=".55"/>'
+        + '<circle cx="113" cy="63" r="1.7" fill="var(--c-accent)"/>'
+        + '<circle cx="101" cy="68" r="1.7" fill="var(--c-primary)" opacity=".4"/>'
+        + '<circle cx="107" cy="68" r="1.7" fill="var(--c-primary)" opacity=".4"/>';
+    } else if (k === 'ck') {
+      mark = '<circle cx="107" cy="61" r="12" fill="#fff" stroke="var(--c-line)" stroke-width="2"/>'
+        + '<path d="M101 61.5l4 4 8-9" fill="none" stroke="var(--c-ok)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>';
+    } else {
+      mark = '<rect x="93" y="50" width="27" height="22" rx="4.5" fill="#fff" stroke="var(--c-line)" stroke-width="2"/>'
+        + '<path d="M98.5 57.5l2.2 2.2 3.8-4" fill="none" stroke="var(--c-ok)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
+        + '<path d="M108 57.5h8M98.5 64h17M98.5 68.5h12" stroke="var(--c-ink)" stroke-opacity=".18" stroke-width="2" stroke-linecap="round"/>';
+    }
+    return '<svg class="wp-empty-art" viewBox="0 0 128 88" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+      + '<circle cx="22" cy="22" r="3" fill="var(--c-sky)" opacity=".55"/>'
+      + '<circle cx="32" cy="14" r="2" fill="var(--c-accent)" opacity=".55"/>'
+      + '<circle cx="113" cy="22" r="2.4" fill="var(--c-sky)" opacity=".5"/>'
+      + '<path d="M73 23c-2-4 2-5 0-9M80 22c0-4 4-4 3-8" stroke="var(--c-sky)" stroke-width="2.4" stroke-linecap="round"/>'
+      + '<path d="M38 47c-9-8-16-9-21-6 4 5 4 9 0 14 6 3 13 1 21-5z" fill="var(--c-sky)" stroke="var(--c-primary-d)" stroke-opacity=".4" stroke-width="2" stroke-linejoin="round"/>'
+      + '<ellipse cx="66" cy="47" rx="31" ry="21" fill="var(--c-sky)" stroke="var(--c-primary-d)" stroke-opacity=".4" stroke-width="2"/>'
+      + '<ellipse cx="70" cy="55" rx="20" ry="11" fill="#fff" opacity=".85"/>'
+      + '<path d="M56 58c-5 3-6 8-3 10 5-1 8-4 9-8z" fill="var(--c-primary)" opacity=".5"/>'
+      + '<ellipse cx="89" cy="50" rx="4.2" ry="2.5" fill="var(--c-accent)" opacity=".65"/>'
+      + '<circle cx="84" cy="42" r="3.3" fill="var(--c-ink)"/><circle cx="85.2" cy="40.8" r="1.1" fill="#fff"/>'
+      + '<path d="M84 49q3.5 3 7 0" stroke="var(--c-ink)" stroke-width="2" stroke-linecap="round"/>'
+      + mark + '</svg>';
+  }
+  window.__wpEmptyArt = wpEmptyArt;   // 验收/调试钩子（与 __notifyState 同例）
+
   // 启动阶段异常直接显示在界面上，不必开控制台
   function showErr(msg) {
     let d = document.getElementById('__err');
@@ -99,6 +137,20 @@
     d.sched = Array.isArray(d.sched) ? d.sched : [];           // 定时规则表（v119）：cron/once/interval
     d.schedSeeded = d.schedSeeded ? 1 : 0;                     // 老的三条提醒是否已搬进规则表
     d.inbox = Array.isArray(d.inbox) ? d.inbox.filter(m => m && m.text).slice(-40) : [];  // 外部消息信箱（v131）
+    // v198：消息到达本地提醒。sysNotify 系统通知开关默认关；last 记同源合并时间，reminded 记本地已提醒台账
+    d.notify = (d.notify && typeof d.notify === 'object') ? d.notify : {};
+    if (typeof d.notify.sysNotify !== 'boolean') d.notify.sysNotify = false;
+    d.notify.last = (d.notify.last && typeof d.notify.last === 'object') ? d.notify.last : {};
+    d.notify.reminded = (d.notify.reminded && typeof d.notify.reminded === 'object') ? d.notify.reminded : {};
+    d.notify.wasBlocked = !!d.notify.wasBlocked;
+    // v199a：课表空态主动提醒台账。bootAt 只记本次运行；其余持久化跨天复用。
+    d.remind = (d.remind && typeof d.remind === 'object') ? d.remind : {};
+    d.remind.interacted = !!d.remind.interacted;
+    d.remind.lastRemindAt = Number(d.remind.lastRemindAt) || 0;
+    d.remind.dismissStreak = Number(d.remind.dismissStreak) || 0;
+    d.remind.dismissAt = Number(d.remind.dismissAt) || 0;
+    d.remind.lastImportAt = Number(d.remind.lastImportAt) || 0;
+    d.imMem = (d.imMem && typeof d.imMem === 'object') ? d.imMem : {};   // v198/F7-3：IM 事实回写指纹台账
     d.schedSeedV = Number(d.schedSeedV) || 0;
     // 旧的 checkins 迁到任务 0
     if (!d.ckTasks) {
@@ -426,6 +478,73 @@
   }
 
   const api = () => (window.pywebview && window.pywebview.api) || null;
+
+  /* v200 F6-2：今日 token / 估算费用小牌。只显示本地计数，不落对话正文。 */
+  let usageData = null;
+  function fmtCost(c) { return '¥' + Number(c || 0).toFixed(2); }
+  function refreshUsageBadge() {
+    const badge = $('usageBadge'), tok = $('usageTok'), cost = $('usageCost');
+    if (!badge) return;
+    const t = (usageData && usageData.total) || 0;
+    badge.hidden = t <= 0 && !((usageData && usageData.days) || []).length;
+    if (tok) tok.textContent = t >= 1000 ? (t / 1000).toFixed(1) + 'k' : String(t);
+    if (cost) cost.textContent = fmtCost(usageData && usageData.cost);
+  }
+  function renderUsagePop() {
+    const pop = $('usagePop');
+    if (!pop) return;
+    const days = (usageData && usageData.days) || [];
+    const week = usageData && usageData.week;
+    const known = !!(usageData && (usageData.priceKnown || usageData.weekPriceKnown));
+    const weekBlock = week
+      ? '<div class="up-head">近 7 天合计</div>'
+        + '<div class="up-row"><span>Token / 费用 / 次数</span><span>'
+        + (week.total || 0) + ' · ' + fmtCost(week.cost) + ' · ' + (week.calls || 0) + ' 次</span></div>'
+      : '';
+    if (!days.length) {
+      pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
+        + '<div class="up-note">还没有记录</div>'
+        + (known ? '' : '<div class="up-note">未知模型单价，费用按 0 估算；Token 计数不受影响</div>');
+      return;
+    }
+    const rows = days.slice(-10).reverse().map(d =>
+      '<div class="up-row"><span>' + esc(d.date.slice(5)) + '</span><span>' + (d.total || 0) + ' · '
+      + fmtCost(d.cost) + '</span></div>').join('');
+    pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
+      + '<div class="up-head">近 ' + Math.min(10, days.length) + ' 天逐日</div>' + rows
+      + (known ? '' : '<div class="up-note">未知模型单价，费用按 0 估算；Token 计数不受影响</div>');
+  }
+  function refreshUsageFromApi() {
+    const a = api();
+    if (!a || typeof a.usage_summary !== 'function') return Promise.resolve();
+    return Promise.resolve(a.usage_summary()).then(r => {
+      if (r && r.ok) {
+        usageData = r;
+        refreshUsageBadge();
+        const pop = $('usagePop');
+        if (pop && !pop.hidden) renderUsagePop();
+      }
+    }).catch(() => {});
+  }
+  function bindUsage() {
+    const badge = $('usageBadge'), pop = $('usagePop');
+    if (badge) badge.addEventListener('click', () => {
+      if (!pop) return;
+      pop.hidden = !pop.hidden;
+      if (!pop.hidden) {
+        // v217：每次打开都拉最新，避免只显示启动时的旧计数，看起来像被重置
+        renderUsagePop();
+        refreshUsageFromApi();
+      }
+    });
+    refreshUsageFromApi();
+  }
+  window.__usageTick = function (d) {
+    if (!d || d.ok === false) return;
+    usageData = d; refreshUsageBadge();
+    const pop = $('usagePop');
+    if (pop && !pop.hidden) renderUsagePop();
+  };
 
   /* ================= 时钟 ================= */
   let lastDayKey = '';
@@ -833,9 +952,35 @@
   }
 
   /* ================= 待办 ================= */
+  const expandedTodoIds = new Set();
+
+  function todoEntries(t) {
+    return Array.isArray(t.entries) ? t.entries.filter(e => e && typeof e === 'object') : [];
+  }
+
+  function todoSubPanelHTML(t) {
+    if (!expandedTodoIds.has(t.id)) return '';
+    const entries = todoEntries(t);
+    const rows = entries.length ? entries.map(e => {
+      return '<div class="subtask-row' + (e.done ? ' done' : '') + '">'
+        + '<span class="sub-ck' + (e.done ? ' on' : '') + '" data-entry-toggle="' + esc(e.id)
+        + '" role="checkbox" aria-checked="' + (e.done ? 'true' : 'false') + '"></span>'
+        + '<span class="sub-tx">' + esc(e.text || '') + '</span>'
+        + (e.at ? '<span class="sub-time">' + esc(e.at) + '</span>' : '')
+        + '<button class="sub-x" type="button" data-entry-del="' + esc(e.id)
+        + '" aria-label="删除子项">×</button></div>';
+    }).join('') : '<div class="subtask-empty">还没有子项，可记录每次进展。</div>';
+    return '<div class="subtask-panel" data-entry-panel="' + esc(t.id) + '">'
+      + rows
+      + '<form class="subtask-form" data-entry-form="' + esc(t.id) + '">'
+      + '<input class="subtask-input" data-entry-input maxlength="120" placeholder="补一条进展或子项，回车保存">'
+      + '<button type="submit">添加</button></form></div>';
+  }
+
   function renderTodo() {
     const list = DB.todos.slice().sort((a, b) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
+      if (a.done) return Number(b.doneAt || 0) - Number(a.doneAt || 0);
       if (a.date && b.date) return a.date < b.date ? -1 : 1;
       if (a.at && b.at) return a.at < b.at ? -1 : 1;
       if (a.date || a.at) return -1;
@@ -843,15 +988,35 @@
       return 0;
     });
 
+    const todoRowHTML = t => {
+      const entries = todoEntries(t);
+      const doneN = entries.filter(e => e.done).length;
+      const open = expandedTodoIds.has(t.id);
+      const countLabel = entries.length ? doneN + '/' + entries.length : '子项';
+      return '<div class="todo-wrap' + (open ? ' open' : '') + '">'
+        + '<div class="todo' + (t.done ? ' done' : '') + '">'
+        + '<div class="ck' + (t.done ? ' on' : '') + '" data-ck="' + esc(t.id) + '"></div>'
+        + '<div class="tx">' + esc(t.text) + todoScheduleHTML(t) + '</div>'
+        + '<button class="todo-expand' + (entries.length ? ' has-items' : '') + '" type="button" '
+        + 'data-expand="' + esc(t.id) + '" aria-expanded="' + open + '" title="展开子项/进展">'
+        + '<span class="todo-expand-arrow">▸</span>' + esc(countLabel) + '</button>'
+        + '<button class="todo-schedule-edit" type="button" data-todo-schedule="' + esc(t.id) + '">安排</button>'
+        + '<button class="x" data-tdel="' + esc(t.id) + '" aria-label="删除待办">×</button></div>'
+        + todoSubPanelHTML(t) + '</div>';
+    };
+
     if (!list.length) {
-      $('todoList').innerHTML = '<div class="empty">暂无待办</div>';
+      $('todoList').innerHTML = '<div class="empty wp-empty">' + wpEmptyArt('todo') + '<span class="wp-empty-tx">暂无待办</span></div>';
     } else {
-      $('todoList').innerHTML = list.map(t => {
-        return '<div class="todo' + (t.done ? ' done' : '') + '">'
-          + '<div class="ck' + (t.done ? ' on' : '') + '" data-ck="' + esc(t.id) + '"></div>'
-          + '<div class="tx">' + esc(t.text) + todoScheduleHTML(t) + '</div>'
-          + '<button class="todo-schedule-edit" type="button" data-todo-schedule="' + esc(t.id) + '">安排</button>'
-          + '<button class="x" data-tdel="' + esc(t.id) + '" aria-label="删除待办">×</button></div>';
+      const groups = PURE.groupDoneTodos ? PURE.groupDoneTodos(list) : list.map(t => ({ type: 'single', todo: t }));
+      $('todoList').innerHTML = groups.map(g => {
+        if (g.type !== 'doneGroup' || g.count < 2) return todoRowHTML(g.todo || g.head);
+        const older = (g.rest || []).map(todoRowHTML).join('');
+        return '<div class="todo-dup-group">'
+          + todoRowHTML(g.head)
+          + '<details class="todo-dup-details"><summary>还有 ' + (g.count - 1) + ' 条同名完成记录</summary>'
+          + '<div class="todo-dup-older">' + older + '</div></details>'
+          + '</div>';
       }).join('');
     }
 
@@ -1146,7 +1311,10 @@
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.dataset.tab === 'todo'));
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.dataset.view === 'todo'));
     curTab = 'todo';
-    $('tdText').focus();
+    // v217：独立聊天窗/紧凑窗也可能绑定这个铅笔按钮，但那些窗口没有旧待办输入框，
+    // 直接 .focus() 会抛 null.focus 并弹全局 ERR；找不到就只切 tab，不崩。
+    const tdInput = $('tdText');
+    if (tdInput && typeof tdInput.focus === 'function') tdInput.focus();
     showBubble('想做什么？');
   }
   // 以模型内容框为基准定位，窗口缩放/折叠后跟着走
@@ -1182,6 +1350,7 @@
   let baseW = 0, baseH = 0;   // 模型在 scale=1 时的原始尺寸，只量一次
   // 角色在画布里的实际内容框（归一化 0~1），Live2D 画布常远大于角色本身
   let bbox = { x: 0, y: 0, w: 1, h: 1 };
+  let hitMaskGrid = null;
 
   function measureBBox() {
     try {
@@ -1195,54 +1364,33 @@
       // 环境里恒为 255，所以后面会自动退化成剪影掩码，不影响命中判定。
       app.renderer.render(model, { renderTexture: rt });
       const px = app.renderer.extract.pixels(rt);
-      let minX = S, minY = S, maxX = -1, maxY = -1;
-      for (let y = 0; y < S; y++) {
-        for (let x = 0; x < S; x++) {
-          const a = px[(y * S + x) * 4 + 3];
-          if (a > 12) {
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-          }
-        }
-      }
+      const P = window.WP_PURE || {};
+      const detected = P.petPixelMask ? P.petPixelMask(px, S, S, 64) : null;
       rt.destroy(true);
-      if (maxX > minX && maxY > minY) {
-        bbox = {
-          x: minX / S, y: minY / S,
-          w: (maxX - minX + 1) / S,
-          h: (maxY - minY + 1) / S
-        };
-        // 像素级命中掩码：包围盒里仍有大片透明（头顶、两角）。
-        // 把这 64×64 的透明度图交给原生层，透明处就点击穿透，
-        // 只有真正落在角色身上的点才算「摸宠物」。
-        try {
-          const N = 64, bits = [];
+      if (detected && detected.bbox) {
+        bbox = detected.bbox;
+        let bits = detected.bits;
+        let mode = detected.mode;
+        // 这套 WebGL 环境若连颜色也无法区分（整帧都被清成非黑不透明），
+        // 才退回「头 + 身体」剪影近似，切掉顶部空白和四角。
+        if (mode === 'opaque-failed') {
+          const N = detected.w;
+          bits = [];
           for (let j = 0; j < N; j++) {
             for (let i = 0; i < N; i++) {
-              const sx = Math.min(maxX, Math.floor(minX + (i + 0.5) * (maxX - minX + 1) / N));
-              const sy = Math.min(maxY, Math.floor(minY + (j + 0.5) * (maxY - minY + 1) / N));
-              bits.push(px[(sy * S + sx) * 4 + 3] > 24 ? 1 : 0);
+              const u = (i + 0.5) / N, v = (j + 0.5) / N;
+              const head = ((u - 0.5) / 0.30) ** 2 + ((v - 0.50) / 0.27) ** 2 <= 1;
+              const body = v >= 0.60 && Math.abs(u - 0.5) <= 0.23 + (v - 0.60) * 0.22;
+              bits.push((head || body) ? 1 : 0);
             }
           }
-          // 这套 WebGL 环境读到的 alpha 全是 255（extract.pixels / canvas 都试过）。
-          // 全不透明 = 提取失败，改用「头 + 身体」剪影近似，切掉顶部空白和四角。
-          const solid = bits.reduce((n, b) => n + b, 0);
-          if (solid > N * N * 0.94) {
-            for (let j = 0; j < N; j++) {
-              for (let i = 0; i < N; i++) {
-                const u = (i + 0.5) / N, v = (j + 0.5) / N;
-                const head = ((u - 0.5) / 0.30) ** 2 + ((v - 0.42) / 0.28) ** 2 <= 1;
-                const body = v >= 0.55 && Math.abs(u - 0.5) <= 0.23 + (v - 0.55) * 0.22;
-                bits[j * N + i] = (head || body) ? 1 : 0;
-              }
-            }
-          }
+        }
+        hitMaskGrid = { w: detected.w, h: detected.h, bits };
+        try {
           const a = api();
           if (a && a.update_hitmask) {
-            a.update_hitmask({ w: N, h: N, d: bits, fallback: solid > N * N * 0.94 });
-            if (a.log) a.log('hitmask ' + (solid > N * N * 0.94 ? 'shape' : 'alpha'));
+            a.update_hitmask({ w: detected.w, h: detected.h, d: bits, fallback: mode !== 'color' });
+            if (a.log) a.log('hitmask ' + mode);
           }
         } catch (e) { /* 掩码失败就退回矩形判定 */ }
       }
@@ -1543,38 +1691,90 @@
      命中这些矩形（面板/迷你底栏/角色包围盒）才收鼠标，否则整窗穿透。
      小窗那行输入以前没上报，点在输入框上会被当成「摸桌宠」——
      v127 起 #miniBar（气泡/输入行）和 #bubble 也算 UI，点它们不再穿透。 */
-  const SOLID_SEL = '#panel, #miniBar, #miniClock, #bubble, #todoDatePicker';
+  const SOLID_SEL = '#panel, #miniBar, #miniClock, #bubble, #todoDatePicker, #miniChat, #fxFloat, #usageBadge, #deskTools, #todayPop, #weekPop, #miniRecall, #usagePop';
   window.__solidSel = SOLID_SEL;          // 验收脚本用它核对「输入区算不算 UI」
   window.__refreshHitRects = refreshHitRects;
+
+  function isHitElementVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || el.hidden) return false;
+    const cs = getComputedStyle(el);
+    const ancestors = [];
+    let node = el.parentElement;
+    while (node && node !== document.documentElement) {
+      ancestors.push(getComputedStyle(node));
+      node = node.parentElement;
+    }
+    const P = window.WP_PURE || {};
+    if (P.hitRectVisible) return P.hitRectVisible(r, cs, ancestors);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0' && cs.pointerEvents !== 'none';
+  }
+
   function refreshHitRects() {
     const rects = [];
     try {
       document.querySelectorAll(SOLID_SEL).forEach(el => {
+        // 气泡淡出后文本仍在 DOM 里、日期弹层 hidden 后也可能保留尺寸；
+        // 只按 width/height 上报会让一块看不见的旧矩形继续吃掉点击。
+        if (el.id === 'bubble' && !el.classList.contains('show')) return;
+        if (!isHitElementVisible(el)) return;
         const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0)
-          rects.push({ x: r.left, y: r.top, w: r.width, h: r.height, kind: 'ui' });
+        const cs = getComputedStyle(el);
+        let pad = 6;
+        if (el.id === 'panel') pad = 22;
+        else if (el.id === 'bubble' || el.id === 'todoDatePicker') pad = 10;
+        else if (['todayPop', 'weekPop', 'miniRecall', 'usagePop', 'miniChat'].includes(el.id)) pad = 12;
+        const radius = parseFloat(cs.borderTopLeftRadius) || 0;
+        rects.push({ x: r.left, y: r.top, w: r.width, h: r.height, kind: 'ui', pad, radius });
       });
     } catch (e) { /* ignore */ }
     // 弹出菜单已改到面板内页（dress/act 两个 .view），矩形天然被 #panel 覆盖，无需单独上报。
     try {
-      if (model && app) {
-        const cv = app.view || app.canvas;      // PIXI 6 是 app.view，7 才是 canvas
-        const cr = cv.getBoundingClientRect();
-        const s = model.scale.x;
-        rects.push({
-          x: cr.left + model.x + bbox.x * baseW * s,
-          y: cr.top + model.y + bbox.y * baseH * s,
-          w: bbox.w * baseW * s,
-          h: bbox.h * baseH * s,
-          kind: 'whale'
-        });
-      }
+      const r = whaleCssRect();
+      if (r && r.w > 0 && r.h > 0) rects.push({ x: r.x, y: r.y, w: r.w, h: r.h, kind: 'whale' });
     } catch (e) { /* ignore */ }
     try {
       const a = api();
       if (a && a.update_rects) a.update_rects(rects);
     } catch (e) { /* ignore */ }
   }
+
+  let hitWatchersBound = false;
+  let hitRectFrame = 0;
+  function scheduleHitRects() {
+    if (hitRectFrame) return;
+    hitRectFrame = requestAnimationFrame(() => {
+      hitRectFrame = 0;
+      refreshHitRects();
+    });
+  }
+  function bindHitRectWatchers() {
+    if (hitWatchersBound || typeof MutationObserver === 'undefined') return;
+    hitWatchersBound = true;
+    try {
+      const mo = new MutationObserver(scheduleHitRects);
+      const attrOpt = { attributes: true, attributeFilter: ['class', 'hidden'] };
+      mo.observe(document.documentElement, attrOpt);
+      mo.observe(document.body, attrOpt);
+      document.querySelectorAll(SOLID_SEL).forEach(el => {
+        mo.observe(el, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['class', 'hidden', 'style']
+        });
+      });
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(scheduleHitRects);
+        document.querySelectorAll(SOLID_SEL + ', #petArea').forEach(el => ro.observe(el));
+      }
+      window.addEventListener('resize', scheduleHitRects);
+      document.addEventListener('transitionend', scheduleHitRects, true);
+    } catch (e) { /* 观察器只是加速更新，失败时仍有布局节点的定时刷新 */ }
+  }
+  bindHitRectWatchers();
 
   /* ================= 自由搭配（换装） =================
      模型自带一批「外观参数」（exp3 里的装扮开关），但 model3.json 没注册
@@ -2457,6 +2657,40 @@
      以前这里也调 api.nudge()，两边同时移动 → 窗口位移翻倍，
      表现就是「一打开应用鼠标就乱跑、拖着拖着鲸鱼脱离光标」。
      所以 JS 侧只留下「点一下 vs 拖了一下」的判定，不再碰窗口坐标。 */
+  const PET_CONTROL_SEL = '#miniBar, #miniClock, #miniChat, #deskTools, #bubble, #fxFloat, #usageBadge';
+
+  function whaleCssRect() {
+    if (!model || !app) return null;
+    const cv = app.view || app.canvas;
+    const cr = cv.getBoundingClientRect();
+    const s = model.scale.x;
+    return {
+      x: cr.left + model.x + bbox.x * baseW * s,
+      y: cr.top + model.y + bbox.y * baseH * s,
+      w: bbox.w * baseW * s,
+      h: bbox.h * baseH * s
+    };
+  }
+
+  function petPixelAllows(clientX, clientY) {
+    const r = whaleCssRect();
+    if (!r || r.w <= 0 || r.h <= 0) return true;
+    const u = (clientX - r.x) / r.w;
+    const v = (clientY - r.y) / r.h;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+    const grid = hitMaskGrid;
+    if (!grid || !Array.isArray(grid.bits) || !grid.w || !grid.h) return true;
+    const ix = Math.floor(u * grid.w);
+    const iy = Math.floor(v * grid.h);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const x = ix + dx, y = iy + dy;
+        if (x >= 0 && x < grid.w && y >= 0 && y < grid.h && grid.bits[y * grid.w + x]) return true;
+      }
+    }
+    return false;
+  }
+
   function bindPetDrag() {
     const area = $('petArea');
     let dragging = false, moved = 0, lastX = 0, lastY = 0;
@@ -2466,7 +2700,8 @@
       if (e.button !== 0) return;
       // 菜单是 petArea 的子元素，点菜单会一路冒泡上来被当成「摸宠物」，
       // 表现就是「换个衣服它还在那儿做动作」。所有浮层按钮一律不参与拖动/点击判定。
-      if (e.target.closest('#miniBar, #miniClock, #miniChat, #deskTools, #bubble')) return;
+      if (e.target.closest(PET_CONTROL_SEL)) return;
+      if (!petPixelAllows(e.clientX, e.clientY)) return;
       dragging = true; moved = 0; holdFired = false; lifted = false;
       lastX = e.screenX; lastY = e.screenY;
       // 长按 700ms 不动 = 摸头陪伴（跟 electron-live2d 的做法一致）
@@ -2515,8 +2750,10 @@
     // 触摸：同样不自己移窗口
     let tStart = null;
     area.addEventListener('touchstart', e => {
-      if (e.target.closest('#miniBar, #miniClock, #miniChat, #deskTools, #bubble')) return;
-      const t = e.touches[0]; tStart = { x: t.screenX, y: t.screenY, m: 0 };
+      if (e.target.closest(PET_CONTROL_SEL)) return;
+      const touchPoint = e.touches[0];
+      if (touchPoint && !petPixelAllows(touchPoint.clientX, touchPoint.clientY)) return;
+      const t = touchPoint; tStart = { x: t.screenX, y: t.screenY, m: 0 };
     }, { passive: true });
     area.addEventListener('touchmove', e => {
       if (!tStart) return;
@@ -2741,18 +2978,38 @@
       }
     }
   }
+  // v205：关系值台账防抖镜像到 Python persona SQLite 域（计算仍在前端，落库走事务）
+  let affSyncTimer = 0;
+  function affPersist() {
+    if (!DB.aff) return;
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') return;
+    clearTimeout(affSyncTimer);
+    affSyncTimer = setTimeout(() => {
+      const op = {
+        kind: 'aff_sync',
+        op_id: 'aff:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        aff: {
+          v: Number(DB.aff.v || 0), gain: Number(DB.aff.gain || 0),
+          day: String(DB.aff.day || ''), lastDay: String(DB.aff.lastDay || '')
+        }
+      };
+      Promise.resolve(a.learn_apply(op)).catch(() => {});
+    }, 700);
+  }
   function bumpAffinity(n, why) {
     if (!n) return;
     affTick();
     DB.aff = DB.aff || {};
     const used = DB.aff.gain || 0;
-    if (used >= AFF_DAY_CAP) { DB.aff.lastDay = todayKey(); saveDB(); renderBond(); return; }
+    if (used >= AFF_DAY_CAP) { DB.aff.lastDay = todayKey(); saveDB(); affPersist(); renderBond(); return; }
     const add = Math.min(n, AFF_DAY_CAP - used);
     const before = affVal();
     DB.aff.v = Math.min(100, before + add);
     DB.aff.gain = used + add;
     DB.aff.lastDay = todayKey();
     saveDB();
+    affPersist();
     renderBond();
     // 升级时给个反馈
     const lvBefore = AFF_LEVELS.filter(l => before >= l.min).pop();
@@ -2814,6 +3071,7 @@
   // 每个部位一个装袋队列，档位（好感等级）变了就重新洗牌
   const tapBag = { head: { lv: '', list: [] }, body: { lv: '', list: [] }, cheek: { lv: '', list: [] } };
   let tapLastAt = 0, tapStreak = 0, tapStreakTimer = 0;
+  let patState = { count: 0, cooldownUntil: 0, lastAt: 0 };   // v199 F6-3 摸头冷却
   let lastTapAct = '';
   let lastAffAt = 0;             // 上次因点击加分的时间（点击冷却，防狂点刷好感）
 
@@ -2958,6 +3216,24 @@
     if (tapStreak === 1 && rel >= 0.30 && rel < 0.50 && Math.abs(relx - 0.5) < 0.20) {
       playReact(drawTap('cheek'), 2400);
       return;
+    }
+
+    // v199 F6-3：摸头冷却——连摸 5 次咬手进 90 秒冷却；冷却期只回「哼」，不发声不计数
+    if (part === 'head' && PURE.patCooldown) {
+      const pc = PURE.patCooldown(patState, Date.now(), { limit: 5, windowMs: 3000, cooldownMs: 90000 });
+      patState = pc.state;
+      if (pc.action === 'cooling') {
+        setExp('生气', 2000);
+        showBubble(pick(['哼…别摸了', '现在不想理你', '等会儿再摸啦']), 1800);
+        return;
+      }
+      if (pc.action === 'bite') {
+        playMotion('chew', { onEnd: backToIdle });
+        setExp('生气', 2600);
+        showBubble(pick(['咬住手了哦！', '再摸就咬啦', '哼，咬一口']), 2200);
+        bumpAffinity(-1);
+        return;
+      }
     }
 
     const item = drawTap(part);
@@ -3640,11 +3916,11 @@
     renderUndo();
     if (!all.length) {
       if (rowsAll.length && !view.all) {
-        list.innerHTML = '<div class="csempty"><b>第 ' + view.week + ' 周没课</b>' +
+        list.innerHTML = '<div class="csempty">' + wpEmptyArt('course') + '<b>第 ' + view.week + ' 周没课</b>' +
           '<span>这一周整学期都没排课，或者周次还没导入全。</span>' +
           '<button type="button" id="csWeekAllEmpty">看全部课</button></div>';
       } else {
-        list.innerHTML = '<div class="csempty"><b>还没有课表</b>' +
+        list.innerHTML = '<div class="csempty">' + wpEmptyArt('course') + '<b>还没有课表</b>' +
           '<span>登录一次教务，自动读本学期；也能用浏览器脚本送进来。</span>' +
           '<button type="button" id="csEmptyImport">登录教务导入</button></div>';
       }
@@ -3866,6 +4142,7 @@
     return all ? Math.round(hit / all * 100) : null;
   }
   let wkOffset = 0;   // v142：周报往期翻页，0=本周，1=上一周…
+  let wkMode = 'week'; // v200 F2：week / month / term 复盘口径
   function weekStartAt(off) {
     const d = weekStart();
     if (off) d.setDate(d.getDate() - 7 * off);
@@ -3874,8 +4151,48 @@
   function renderWeekly() {
     const bars = $('wkBars'), nums = $('wkNums'), head = $('wkHead'), tip = $('wkTip');
     if (!bars) return;
-    const mon = weekStartAt(wkOffset);
     const range = $('wkRange'), prev = $('wkPrev'), next = $('wkNext');
+
+    // v200 F2：月 / 学期口径——按周聚合出柱子，数字来自 periodDigest；往期翻页仅周口径可用。
+    if (wkMode !== 'week') {
+      const kind = wkMode === 'term' ? 'term' : 'month';
+      const d = window.__periodDigest(kind, 0);
+      if (range) range.textContent = kind === 'term' ? '本学期' : '本月';
+      if (prev) prev.disabled = true;
+      if (next) next.disabled = true;
+      const weeks = (d.weeks || []).map(w => {
+        const ds = w.days || [];
+        return { label: w.label || '', min: ds.reduce((a, x) => a + (Number(x.focusMin) || 0), 0),
+          ck: ds.reduce((a, x) => a + (Number(x.ckDone) || 0), 0),
+          todo: ds.reduce((a, x) => a + (Number(x.done) || 0), 0) };
+      });
+      const maxMin = Math.max(25, ...weeks.map(x => x.min));
+      bars.innerHTML = weeks.map(x =>
+        '<div class="wkb"><i style="height:' + Math.round(x.min / maxMin * 100) + '%"></i>' +
+        '<b>' + (x.min || '') + '</b><span class="wkl">' + esc(x.label) + '</span></div>').join('');
+      const totalMin = d.focusMin || 0, totalCk = (d.checkin && d.checkin.hit) || 0, totalTodo = d.done || 0;
+      if (nums) {
+        nums.innerHTML =
+          '<div><b>' + totalMin + '</b><span>专注分钟</span></div>' +
+          '<div><b>' + totalCk + '</b><span>打卡次数</span></div>' +
+          '<div><b>' + totalTodo + '</b><span>完成待办</span></div>';
+      }
+      if (head) head.textContent = String(d.start || '').replace(/-/g, '/') + ' — ' + String(d.end || '').replace(/-/g, '/');
+      if (tip) {
+        let msg = '';
+        if (d.empty) msg = '这段时间还没开始，先来一轮专注吧';
+        else {
+          msg = '日均专注 ' + d.dailyAvg + ' 分钟（' + d.activeDays + ' 个有效天数）';
+          if (d.bestDay) msg += ' · 最拼的是 ' + d.bestDay.date.slice(5) + '（' + d.bestDay.focusMin + ' 分钟）';
+          if (d.steadiestWeek) msg += ' · 最稳的一段 ' + d.steadiestWeek.label;
+        }
+        tip.textContent = msg;
+      }
+      renderPeriodList(d.start, d.end);
+      return;
+    }
+
+    const mon = weekStartAt(wkOffset);
     if (range) range.textContent = wkOffset === 0 ? '本周' : ('往回 ' + wkOffset + ' 周');
     if (prev) prev.disabled = false;
     if (next) next.disabled = wkOffset === 0;
@@ -3911,6 +4228,81 @@
       tip.textContent = msg;
     }
     renderWeekList(days);
+    enhanceStudyWeek(days[0].ds, days[6].ds);
+  }
+
+  /* v218：把后端 day_report 的上课/自述自习/专注合计与每日学习内容并进周报。
+     本地 focus 轮次先同步渲染，这份数据异步回来后只增强数字卡、提示和列表，
+     用请求序号防止快速翻周时旧响应覆盖新周。 */
+  let studyDigestSeq = 0;
+  function enhanceStudyWeek(mon, end) {
+    const a = api();
+    if (!a || typeof a.study_weekly !== 'function') return;
+    const seq = ++studyDigestSeq;
+    Promise.resolve(a.study_weekly(mon)).then(r => {
+      if (seq !== studyDigestSeq || !r || r.ok === false) return;
+      const nums = $('wkNums'), tip = $('wkTip'), box = $('wkList');
+      if (nums && r.total_min != null) {
+        const first = nums.querySelector('div:first-child');
+        if (first) {
+          const b = first.querySelector('b'), s = first.querySelector('span');
+          if (b) b.textContent = r.total_min;
+          if (s) s.textContent = '学习分钟(课+自习+专注)';
+          first.title = '上课 ' + (r.class_min || 0) + ' + 自述自习 '
+            + (r.study_min || 0) + ' + 专注 ' + (r.focus_min || 0) + '（按你的要求直接相加，可能有重叠）';
+        }
+      }
+      if (tip) {
+        const parts = [];
+        if (r.class_min) parts.push('上课 ' + r.class_min);
+        if (r.study_min) parts.push('自述自习 ' + r.study_min);
+        if (r.focus_min) parts.push('专注 ' + r.focus_min);
+        if (parts.length) {
+          tip.textContent += (tip.textContent ? ' · ' : '')
+            + '学习合计 ' + (r.total_min || 0) + ' 分钟（' + parts.join(' + ') + '，直接相加）';
+        }
+      }
+      if (box && Array.isArray(r.days) && r.days.length) {
+        const dw = ['日', '一', '二', '三', '四', '五', '六'];
+        const rows = r.days.slice().sort((x, y) => (x.day < y.day ? 1 : -1)).map(d => {
+          const topics = Array.isArray(d.topics) ? d.topics.filter(Boolean).join('、') : '';
+          const note = d.note || '';
+          const content = topics + (note ? ((topics ? '：' : '') + note) : '');
+          if (!content && !(d.study_min || 0) && !(d.play_min || 0)) return '';
+          const dd = new Date(d.day + 'T00:00:00');
+          const label = '周' + (isNaN(dd.getTime()) ? '?' : dw[dd.getDay()]);
+          const main = content || ('学习 ' + (d.study_min || 0) + ' 分钟');
+          const mn = d.study_min ? (d.study_min + ' 分自述') : (d.play_min ? '' : '');
+          const rc = d.play_min ? ('娱乐 ' + d.play_min + ' 分') : '';
+          return '<div class="wkrow wk-study"><span class="dw">' + label + '</span>'
+            + '<span class="nm">' + esc(main) + '</span>'
+            + '<span class="mn">' + mn + '</span>'
+            + '<span class="rc">' + rc + '</span></div>';
+        }).join('');
+        if (rows) {
+          const empty = box.querySelector('.empty');
+          if (empty) empty.remove();
+          box.insertAdjacentHTML('beforeend', rows);
+        }
+      }
+      if (box && Array.isArray(r.sprints) && r.sprints.length) {
+        const srows = r.sprints.map(s => {
+          const meta = '本周完成 ' + (s.week_done || 0) + ' 天'
+            + ' · 断 ' + (s.week_missed || 0)
+            + ' · 空白 ' + (s.week_blank || 0)
+            + ' · 连打 ' + (s.streak || 0)
+            + ' · 总进度 ' + (s.done_days || 0) + '/' + (s.total_days || 0);
+          return '<div class="wkrow wk-sprint"><span class="dw">计划</span>'
+            + '<span class="nm">' + esc(s.title || '小计划') + '</span>'
+            + '<span class="mn">' + meta + '</span><span class="rc"></span></div>';
+        }).join('');
+        if (srows) {
+          const empty = box.querySelector('.empty');
+          if (empty) empty.remove();
+          box.insertAdjacentHTML('beforeend', srows);
+        }
+      }
+    }).catch(() => {});
   }
 
   /* v140：周报要能回答「时间花在哪」——按轮列出：哪天、做的是哪件事、多久、记了什么 */
@@ -3948,12 +4340,42 @@
     renderWeekTasks(rounds);
   }
 
+  /* v200 F2：月 / 学期明细——任意日期区间内的专注轮次，复用周报的行样式。 */
+  function renderPeriodList(mon, end) {
+    const box = $('wkList'), sum = $('wkSum');
+    if (!box) return;
+    const rounds = (DB.focus || []).filter(r => r.d >= mon && r.d <= end)
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
+    if (!rounds.length) {
+      box.innerHTML = '<div class="empty" style="font-size:10px">这段时间还没有专注记录</div>';
+    } else {
+      const dw = ['日', '一', '二', '三', '四', '五', '六'];
+      box.innerHTML = rounds.slice(0, 60).map(r => {
+        const d = new Date(r.d + 'T00:00:00');
+        const label = '周' + (isNaN(d.getTime()) ? '?' : dw[d.getDay()]);
+        return '<div class="wkrow"><span class="dw">' + label + '</span>'
+          + '<span class="nm">' + esc(r.todo || '自由专注') + '</span>'
+          + '<span class="mn">' + (r.min || 0) + ' 分</span>'
+          + '<span class="rc">' + (r.recall ? esc(r.recall) : '') + '</span></div>';
+      }).join('');
+    }
+    if (sum) {
+      const total = rounds.reduce((a, r) => a + (r.min || 0), 0);
+      const recallN = rounds.filter(r => r.recall).length;
+      sum.textContent = rounds.length
+        ? ('这段时间 ' + rounds.length + ' 轮 · ' + total + ' 分钟'
+          + (recallN ? ' · ' + recallN + ' 条回顾' : ' · 还没有回顾'))
+        : '开始第一轮专注后，这里会一行行攒起来';
+    }
+    renderWeekTasks(rounds);
+  }
+
   /* v159：按任务看这一周——各花多久、做了几轮、最后一条回顾、这件事完没完 */
   function renderWeekTasks(rounds) {
     const box = $('wkTasks');
     if (!box) return;
     if (!rounds.length) {
-      box.innerHTML = '<div class="empty" style="font-size:10px">这周还没有可以按任务看的东西</div>';
+      box.innerHTML = '<div class="empty" style="font-size:10px">按任务汇总的是绑了待办的专注计时：开始专注并关联任务后，这里会列出每件事的时长、轮数和回顾。口头报的学习内容在上面「这一周做了什么」按天显示。</div>';
       return;
     }
     const map = {};
@@ -4015,6 +4437,17 @@
     return lines.join('\n');
   }
   function exportWeekly() {
+    if (wkMode !== 'week') {
+      const kind = wkMode === 'term' ? 'term' : 'month';
+      const md = window.__periodMd(kind, 0, '');
+      const d = window.__periodDigest(kind, 0);
+      const name = '鲸鱼娘-' + (kind === 'term' ? '学期复盘' : '月度复盘') + '-' + ymd(new Date()) + '.md';
+      const ok = saveTextFile(name, md, 'text/markdown');
+      const msg = $('wkMsg');
+      if (msg) msg.textContent = ok ? ('导出好了：' + name + '（' + (d.start || '') + ' ~ ' + (d.end || '') + '）') : '导出没成功';
+      showBubble(ok ? '复盘导出好了，放 Obsidian 里吧' : '导出没成功', 2600);
+      return ok;
+    }
     const mon = weekStartAt(wkOffset);
     const d = new Date(mon); const end = new Date(mon); end.setDate(mon.getDate() + 6);
     const name = '鲸鱼娘-学习周报-' + ymd(mon) + '-' + ymd(end) + '.md';
@@ -4023,6 +4456,26 @@
     if (msg) msg.textContent = ok ? '导出好了：' + name + '（放进 Obsidian 库即可）' : '导出没成功';
     showBubble(ok ? '周报导出好了，放 Obsidian 里吧' : '导出没成功', 2600);
     return ok;
+  }
+  /* v200 F3：全量导出——聊天原文 + 学习域 + 记忆 + data.json 快照，脱敏后打包 zip；
+     后台线程生成，完成后气泡提示并在资源管理器定位。 */
+  function exportAllData() {
+    const a = api();
+    if (!a || typeof a.export_all_data !== 'function') {
+      showBubble('这个版本不支持全量导出', 2400); return Promise.resolve(false);
+    }
+    showBubble('正在打包全部数据…', 2000);
+    return Promise.resolve(a.export_all_data(true)).then(r => {
+      if (r && r.ok) {
+        const m = r.manifest || {};
+        const n = (m.counts && m.counts.messages) || 0;
+        showBubble('导出好了，共 ' + (m.entry_count || 0) + ' 个文件（聊天 ' + n + ' 条）', 3200);
+        if (typeof a.export_all_reveal === 'function') a.export_all_reveal(r.path);
+        return true;
+      }
+      showBubble('导出没成功：' + ((r && r.err) || '稍后再试'), 3200);
+      return false;
+    }).catch(e => { showBubble('导出没成功：' + e, 3200); return false; });
   }
   /* v146：备份升到 v2——带上聊天原文的清单（条数、首尾时间、样本 id），
      恢复前先把「将导入什么」摊开给人看，导完再核对条数。 */
@@ -4136,7 +4589,19 @@
       wkOffset = Math.max(0, wkOffset - 1);
       renderWeekly();
     });
+    const modeBtns = { wkModeWeek: 'week', wkModeMonth: 'month', wkModeTerm: 'term' };
+    Object.keys(modeBtns).forEach(id => {
+      const b = $(id);
+      if (!b) return;
+      b.addEventListener('click', () => {
+        wkMode = modeBtns[id];
+        Object.keys(modeBtns).forEach(k => { const el = $(k); if (el) el.classList.toggle('on', k === id); });
+        renderWeekly();
+      });
+    });
     if (exp) exp.addEventListener('click', exportWeekly);
+    const all = $('wkExportAll');
+    if (all) all.addEventListener('click', () => { exportAllData(); });
     if (bak) bak.addEventListener('click', backupData);
     const res = $('wkRestore'), file = $('wkRestoreFile'), msg = $('wkMsg');
     if (res && file) {
@@ -4296,11 +4761,71 @@
     showBubble(text, ms);
     return true;
   }
+
+  // v221 P1：建议/关心/非紧急摘要共用一个节奏状态机。事务提醒和危机话术不经过这里的拒绝。
+  function rhythmContext(extra) {
+    const x = extra || {};
+    const cfg = companionCfg();
+    let presence = 'atDesk';
+    try { presence = (currentPresence() || {}).state || 'unknown'; } catch (e) {}
+    let immersive = false;
+    try {
+      const kind = fgKindNow();
+      immersive = !!(PURE.isFun ? PURE.isFun(kind) : (kind === '打游戏' || kind === '看视频听歌'));
+    } catch (e) {}
+    let mutedUntil = 0;
+    try { mutedUntil = Number(careDay().mutedUntil) || 0; } catch (e) {}
+    return Object.assign({
+      now: Date.now(),
+      frequency: cfg.mode || 'normal',
+      focusing: isFocusing(),
+      presence,
+      fullscreen: false,
+      game: immersive,
+      video: immersive,
+      dnd: inQuietHours(),
+      mutedUntil
+    }, x);
+  }
+
+  function rhythmGate(event, extra) {
+    const P = window.WP_PURE;
+    if (!P || typeof P.rhythmDecision !== 'function') return { allow: true, channel: 'bubble', reason: 'no-rhythm-module' };
+    DB.rhythm = P.rhythmState(DB.rhythm);
+    try {
+      const c = careDay();
+      DB.rhythm.mutedUntil = Math.max(Number(DB.rhythm.mutedUntil) || 0, Number(c.mutedUntil) || 0);
+      DB.rhythm.lastUserReplyAt = Math.max(Number(DB.rhythm.lastUserReplyAt) || 0, Number(c.lastUserChatAt) || 0);
+    } catch (e) {}
+    const decision = P.rhythmDecision(event || { kind: 'proactive' }, DB.rhythm, rhythmContext(extra));
+    if (!decision.allow && decision.reason !== 'outside-active-hours') {
+      console.info('[rhythm] blocked', (event || {}).kind, decision.reason);
+    }
+    return decision;
+  }
+
+  function rhythmMarkSent(event, extra) {
+    const P = window.WP_PURE;
+    if (!P || typeof P.rhythmAfterSent !== 'function') return DB.rhythm;
+    DB.rhythm = P.rhythmAfterSent(DB.rhythm, event || { kind: 'proactive' }, rhythmContext(extra));
+    try { saveDB(); } catch (e) {}
+    return DB.rhythm;
+  }
+
+  function rhythmUserReplied() {
+    const P = window.WP_PURE;
+    if (!P || typeof P.rhythmUserMessage !== 'function') return DB.rhythm;
+    DB.rhythm = P.rhythmUserMessage(DB.rhythm, Date.now());
+    return DB.rhythm;
+  }
+
   function syncCompanionUI() {
     const c = companionCfg();
     document.querySelectorAll('[data-cm]').forEach(b => b.classList.toggle('on', b.dataset.cm === c.mode));
     if ($('compQS')) $('compQS').value = c.qStart;
     if ($('compQE')) $('compQE').value = c.qEnd;
+    if ($('compSysNotify')) $('compSysNotify').checked = !!notifyCfg().sysNotify;
+    if ($('jwglCardToggle')) $('jwglCardToggle').checked = chatCfg().jwglCard !== false;
     if ($('compHint')) {
       const m = { quiet: '安静：不主动搭话，专注时也不打扰', normal: '普通：按原来的节奏陪你', active: '主动：免打扰时段外更爱说话' };
       $('compHint').textContent = m[c.mode] + ' · 免打扰 ' + c.qStart + '–' + c.qEnd;
@@ -4326,6 +4851,16 @@
         saveDB(); syncCompanionUI();
       });
     });
+    const sn = $('compSysNotify');
+    if (sn && !sn.dataset.cmBound) {
+      sn.dataset.cmBound = '1';
+      sn.addEventListener('change', () => { __setSysNotify(sn.checked); });
+    }
+    const jw = $('jwglCardToggle');
+    if (jw && !jw.dataset.cmBound) {
+      jw.dataset.cmBound = '1';
+      jw.addEventListener('change', () => { chatCfg().jwglCard = jw.checked; saveDB(); chatRender(); });
+    }
     syncCompanionUI();
   }
   window.__companion = function (mode, qs, qe) {
@@ -4509,6 +5044,7 @@
     if (name === 'weekly') renderWeekly();
     if (name === 'mind') renderMind();
     if (name === 'tasks') renderTasks();
+    if (name === 'tool') renderApprovalPerms();
     if (name === 'files') fillFilesCfg();
     if (name === 'plugins') renderPlugins();
     if (name === 'rest') syncRestSwitches();
@@ -4739,7 +5275,7 @@
     let merge = null;
     if (kind === 'whu') {
       merge = mergeWHU(rows);
-      csPending = { courses: merge.courses, week1, kind: 'whu', stats: merge, term: meta.term || '' };
+      csPending = { courses: merge.courses, raw: rows.map(c => Object.assign({}, c)), week1, kind: 'whu', stats: merge, term: meta.term || '' };
     } else {
       csPending = { courses: rows, week1, kind: 'legacy' };
     }
@@ -4909,6 +5445,13 @@
       DB.week1 = nextWeek;
       DB.csUndo = nextUndo;
       if (nextDB.whuTerm) DB.whuTerm = nextDB.whuTerm;
+      DB.remind.lastImportAt = Date.now();
+      DB.remind.dismissStreak = 0;
+      DB.remind.dismissAt = 0;
+      DB.remind.lastRemindAt = 0;
+      jwglCardState = { state: 'idle' };
+      jwglCardSig = '';
+      window.__jwglState = jwglCardState;
       try { localStorage.setItem(KEY, dbText()); } catch (e) { /* ignore */ }
       const n = DB.courses.length;
       const st = csPending && csPending.stats;
@@ -4951,6 +5494,11 @@
     if (!a || typeof a.jwgl_status !== 'function') { stopJwglPoll(); jwglTip('这个版本没带登录导入', 'err'); return; }
     Promise.resolve(a.jwgl_status()).then(st => {
       st = st || {};
+      /* v199b 心跳兜底：窗口被关掉后状态会停在 login/opening，
+         超过 30 秒 status.at 没变就转 error（纯函数判定）。 */
+      const hb = (window.WP_PURE && window.WP_PURE.jwglHeartbeat)
+        ? window.WP_PURE.jwglHeartbeat(st, Date.now()) : { alive: true };
+      if (!hb.alive) { st.state = 'error'; st.msg = hb.msg; }
       const s = st.state || 'idle';
       if (s === 'done') {
         stopJwglPoll(); jwglBusy(false);
@@ -4971,9 +5519,88 @@
           (s === 'login' ? '，登完会自动继续' : ''));
       }
       window.__jwglState = st;
+      const sig = JSON.stringify(st || {});
+      if (sig !== jwglCardSig) { jwglCardSig = sig; jwglCardState = st || {}; chatRender(); }
     }).catch(() => { stopJwglPoll(); jwglBusy(false); });
   }
   function startJwglPoll() { stopJwglPoll(); jwglT0 = Date.now(); jwglTimer = setInterval(jwglPoll, 800); jwglPoll(); }
+  /* v199b 单出口：面板与聊天卡片订阅同一个状态对象，同一时刻只一条 800ms 定时器。 */
+  function pollJwgl() { startJwglPoll(); }
+
+  /* ---- v199b 聊天内嵌导入卡：复用同一套后端 API 与现有预览/提交路径 ---- */
+  let jwglCardState = {};
+  let jwglCardSig = '';
+  function jwglCardItem() {
+    const c = chatCfg();
+    if (c.jwglCard === false) return null;
+    const view = (PURE.jwglCard ? PURE.jwglCard(jwglCardState) : null);
+    if (!view) return null;
+    const active = view.state && view.state !== 'idle';
+    const empty = (getCourses() || []).length === 0;
+    if (!active && !empty) return null;   // 已有课且空闲：不挂卡
+    return { key: 'jwgl-card', kind: 'jwgl', jwgl: view };
+  }
+  function jwglCardOpen() {
+    const a = api();
+    if (!a || typeof a.jwgl_login_import !== 'function') { showBubble('这个版本没带登录导入', 2600); return; }
+    pollJwgl();
+    Promise.resolve(a.jwgl_login_import()).catch(() => showBubble('登录窗口没打开，可能是被安全软件拦了', 2600));
+  }
+  function jwglCardRetry() {
+    const a = api();
+    if (!a || typeof a.jwgl_refresh !== 'function') return;
+    pollJwgl();
+    Promise.resolve(a.jwgl_refresh()).catch(() => showBubble('重读失败', 2600));
+  }
+  function jwglCardMerge() { commitImport(); }
+  function jwglCardReplace() {
+    if (!csPending) return;
+    const raw = csPending.raw || csPending.courses;
+    csPending = Object.assign({}, csPending, { kind: 'legacy', courses: raw.map(c => Object.assign({}, c)) });
+    commitImport();
+  }
+  function jwglCardCancel() {
+    whuSeq++;
+    csPending = null;
+    stopJwglPoll();
+    jwglCardState = { state: 'idle' };
+    jwglCardSig = '';
+    window.__jwglState = jwglCardState;
+    if (typeof closeImport === 'function') closeImport();
+    chatRender();
+  }
+
+  /* ---- v199a 课表空态主动提醒（判定在 pure.js，这里管台账/触发/弹泡） ---- */
+  const remindBootAt = Date.now();
+  function markInteract() {
+    if (!DB.remind.interacted) { DB.remind.interacted = true; saveDB(); }
+  }
+  function checkCourseReminder() {
+    const P = PURE.courseReminder;
+    if (!P) return;
+    const s = {
+      bootAt: remindBootAt,
+      interacted: DB.remind.interacted,
+      lastRemindAt: DB.remind.lastRemindAt,
+      dismissStreak: DB.remind.dismissStreak,
+      dismissAt: DB.remind.dismissAt,
+      lastImportAt: DB.remind.lastImportAt,
+      courseCount: (getCourses() || []).length,
+      termMatch: PURE.termMatch ? PURE.termMatch(DB.whuTerm, Date.now()) : (DB.whuTerm ? true : undefined)
+    };
+    const r = P(s, Date.now());
+    if (r && r.should) {
+      DB.remind.lastRemindAt = Date.now();
+      saveDB();
+      showBubble(r.msg || '要不要现在导一下课表？', 6000);
+      chatRender();
+    }
+  }
+  function startReminderWatch() {
+    setInterval(checkCourseReminder, 60000);
+    setTimeout(checkCourseReminder, 60000);
+  }
+
 
   /* ---- 周次设置：第 1 周周一 与「本周第 N 周」互为换算，两个都能直接改 ----
      导入后提醒要按真实周次判断，这里让用户用「本周第几周」一句话对上。 */
@@ -5612,6 +6239,8 @@
     '常常撒娇，但不要每句话都黏上来'
   ];
   const PERSONA_DEF = { nick: '', tone: 'warm', cling: 1, extra: '' };
+  /* v201 内核层：与后端 domain_service.PERSONA_CORE 对齐，写死不可改，面板只读展示。 */
+  const PERSONA_CORE = ['认你', '不装', '不谄媚', '说话有分寸'];
 
   function personaCfg() {
     if (!DB.persona || typeof DB.persona !== 'object') DB.persona = {};
@@ -5638,6 +6267,36 @@
     if (extra) lines.push('[她自己的设定] ' + extra.slice(0, 200) + '（与上面冲突时以这段为准）');
     return lines.join('\n');
   }
+
+  /* v198 F7 · 人格单一出口：所有 AI 通道（聊天 / 值守 / 定时 / 后台建议 / 信箱 / 空间）
+     统一从这里取人格 + 核心记忆 + 关系值 + 最近在意的事，禁止各处自己拼。
+     返回结构化卡片，bundleText 给需要整段 system 文案的通道用。 */
+  function personaConcerns() {
+    const out = [];
+    (DB.todos || []).filter(x => !x.done).slice(0, 3).forEach(t => out.push(String(t.text || '').trim()));
+    (DB.dues || []).filter(d => dayDiff(d.date) >= 0).slice(0, 3)
+      .forEach(d => out.push('倒数：' + String(d.name || '').trim()));
+    const goals = (typeof goalList === 'function' ? goalList() : []).filter(g => g.status === 'active');
+    goals.slice(0, 2).forEach(g => out.push('目标：' + String(g.title || '').trim()));
+    return out.filter(Boolean).slice(0, 3);
+  }
+
+  function persona_card(query) {
+    const p = personaCfg();
+    return {
+      persona: { nick: personaName(), tone: p.tone, cling: clingIdx(p.cling), extra: String(p.extra || '') },
+      coreMemory: memCoreText() || '',
+      affinity: { value: affVal(), level: (affLevel() || {}).name || '' },
+      concerns: personaConcerns(),
+      context: chatContext(query == null ? '' : query)
+    };
+  }
+
+  function personaBundleText(query) {
+    const c = persona_card(query);
+    return personaText() + '\n\n[当前情况] ' + c.context;
+  }
+
 
   /* 面板四件套：只改传来的字段，其余保持；空串表示「清掉这条」。
      v192：本地先改（面板不用等往返），落库交给 Python 的 persona_set——
@@ -5699,6 +6358,13 @@
     if ($('persoTone')) $('persoTone').value = p.tone;
     if ($('persoCling')) $('persoCling').value = String(p.cling);
     if ($('persoExtra')) $('persoExtra').value = p.extra || '';
+    if ($('persoCore')) $('persoCore').textContent = '内核（不可改）：' + PERSONA_CORE.join(' · ');
+    if ($('persoAffinity')) {
+      const card = (typeof persona_card === 'function') ? persona_card('') : null;
+      const af = card && card.affinity;
+      $('persoAffinity').textContent = af && af.level
+        ? '当前关系：' + af.level + '（' + af.value + '/100）' : '';
+    }
     if ($('persoHint')) {
       $('persoHint').textContent = '现在是：叫「' + personaName() + '」，'
         + ({ warm: '黏人一点', calm: '平和不卖萌', cool: '干脆少废话' })[p.tone]
@@ -5708,10 +6374,22 @@
   }
 
   window.__personaText = () => personaText();
+  window.__personaCard = (q) => JSON.parse(JSON.stringify(persona_card(q)));
   window.__personaState = () => JSON.parse(JSON.stringify(personaCfg()));
   window.__personaSet = (a) => {
     const changed = personaApply(a || {});
     return { ok: true, summary: changed.length ? changed.join('、') : '没有改动' };
+  };
+  /* v201 撤回上一次性格改动：走 domain op persona_undo，还原快照后回填面板。 */
+  window.__personaUndo = () => {
+    const op = { op_id: 'perso-undo:' + Date.now().toString(36), kind: 'persona_undo' };
+    const done = () => { try { fillPerso(); } catch (e) {} };
+    if (CHAT_ONLY && typeof cwApply === 'function') { cwApply(op); done(); return; }
+    const a = api();
+    if (a && typeof a.learn_apply === 'function') {
+      Promise.resolve(a.learn_apply(op)).then(done, () => done());
+    }
+    return { ok: true };
   };
   window.__personaDefaults = () => {
     DB.persona = Object.assign({}, PERSONA_DEF);
@@ -5737,6 +6415,13 @@
       personaApply({ nick: '', tone: 'warm', cling: 1, extra: '' });
       showBubble('回到默认的鲸鱼娘了', 2200);
     });
+    if ($('persoUndo')) $('persoUndo').addEventListener('click', () => {
+      try {
+        if (typeof window.__personaUndo === 'function') window.__personaUndo();
+        showBubble('已撤回上一次性格改动', 2200);
+      } catch (e) { showBubble('撤回失败：' + ((e && e.message) || e), 2600); }
+      setTimeout(fillPerso, 120);
+    });
     fillPerso();
   }
 
@@ -5746,6 +6431,7 @@
     if (c.base === undefined) c.base = '';
     if (c.key === undefined) c.key = '';
     if (c.model === undefined) c.model = '';
+    if (c.jwglCard === undefined) c.jwglCard = true;   // v199b：聊天内嵌导入卡，关掉回旧面板流程
     return c;
   }
   let keySaved = false;          // 密钥是否已经加密存在本地（由原生侧告知，页面拿不到明文）
@@ -5808,6 +6494,46 @@
      v126：判定逻辑和词表搬进 pure.js，Node 单测直接锁样例。 */
   const PURE = window.WP_PURE || {};
   function wantsTools(text) { return PURE.wantsTools ? PURE.wantsTools(text) : false; }
+  function toolTag(text) { return PURE.toolIntentTag ? PURE.toolIntentTag(text) : ''; }
+  function readTag(text) { return PURE.readQueryTag ? PURE.readQueryTag(text) : ''; }
+  function escalatedReply(text) { return PURE.escalateOnReply ? PURE.escalateOnReply(text) : false; }
+  function pluginIntent(text, ctx) {
+    return PURE.pluginActionIntent ? PURE.pluginActionIntent(text, ctx) : '';
+  }
+  function unsupportedActionClaim(text) {
+    return PURE.unsupportedActionClaim ? PURE.unsupportedActionClaim(text) : false;
+  }
+  function studyIntent(text, ctx) {
+    return PURE.studyLogIntent ? PURE.studyLogIntent(text, ctx) : '';
+  }
+  function actionFollowIntent(text, ctx) {
+    return PURE.contextActionIntent ? PURE.contextActionIntent(text, ctx) : '';
+  }
+  function leakedToolName(text) {
+    return PURE.textualToolName ? PURE.textualToolName(text) : '';
+  }
+  function friendlyNetError(msg) {
+    return PURE.friendlyNetworkError ? PURE.friendlyNetworkError(msg) : String(msg || '未知错误');
+  }
+  function authorityContextBlock() {
+    if (!PURE.contextAuthorityBlock) return '';
+    let todos = [];
+    let checkins = [];
+    try {
+      const r = TOOL_IMPL.todo_list({ scope: 'undone' });
+      todos = (r && r.data && r.data.items) || [];
+    } catch (e) { todos = (DB.todos || []).slice(); }
+    try {
+      const r = TOOL_IMPL.checkin_list({});
+      checkins = (r && r.data && r.data.items) || [];
+    } catch (e) { checkins = getTasks().slice(); }
+    return PURE.contextAuthorityBlock({
+      now: new Date(),
+      todos,
+      dues: DB.dues || [],
+      checkins
+    });
+  }
   window.__pure = PURE;
   window.__routeOf = function (t) { return wantsTools(t) ? 'tools' : 'chat'; };
   window.__chatPush = function (role, text, extra) { pushMsg(role, text, extra); return (DB.chat || []).length; };
@@ -5836,6 +6562,15 @@
         name: String((f && f.name) || ''), path: String((f && f.path) || ''),
         kb: Number((f && f.kb) || 0), kind: String((f && f.kind) || 'other')
       }));
+    }
+    if (extra && extra.tool && typeof extra.tool === 'object') {
+      const t = extra.tool;
+      m.tool = {
+        name: String(t.name || '').slice(0, 80),
+        args: String(t.args || '').slice(0, 240),
+        ok: t.ok !== false,
+        summary: String(t.summary || '').slice(0, 240)
+      };
     }
     arr.push(m);
     if (arr.length > 60) {
@@ -6036,6 +6771,61 @@
     return after.slice(-12);
   }
 
+  /* v231：工具痕迹要能跨轮回述。界面仍只显示一行，但消息上额外保存工具名、
+     关键参数摘要、成败；下一轮发模型前取最近 3 条注入 system。 */
+  function toolArgBrief(args) {
+    if (!args || typeof args !== 'object') return '';
+    try {
+      const parts = [];
+      for (const [key, value] of Object.entries(args)) {
+        if (value === null || value === undefined || value === '') continue;
+        let text = '';
+        if (['string', 'number', 'boolean'].indexOf(typeof value) >= 0) text = String(value);
+        else if (Array.isArray(value)) text = '[数组' + value.length + '项]';
+        else continue;
+        text = text.replace(/\s+/g, ' ').trim();
+        if (text) parts.push(String(key).slice(0, 24) + '=' + text.slice(0, 48));
+        if (parts.length >= 5) break;
+      }
+      return parts.join(' ').slice(0, 180);
+    } catch (e) { return ''; }
+  }
+
+  function toolTraceLine(name, summary, ok, argsBrief) {
+    const label = (typeof TOOL_LABEL !== 'undefined' && TOOL_LABEL[name]) || name;
+    const args = argsBrief ? ' ' + argsBrief : '';
+    const state = ok === false ? '失败' : (ok === true ? '完成' : '执行中');
+    const tail = summary ? '：' + String(summary).replace(/\s+/g, ' ').slice(0, 140) : (ok === null ? '…' : '');
+    return '[本地·工具] ' + label + args + '（' + state + '）' + tail;
+  }
+
+  function recentToolTraces(limit) {
+    const n = Math.max(1, Number(limit) || 3);
+    return getChat()
+      .filter(m => m && m.role === 'act' && m.tool && m.tool.name)
+      .slice(-n)
+      .map(m => ({
+        name: String(m.tool.name || ''),
+        args: String(m.tool.args || ''),
+        ok: m.tool.ok !== false,
+        summary: String(m.tool.summary || m.text || '')
+      }));
+  }
+
+  function formatToolTraces(traces) {
+    if (!Array.isArray(traces) || !traces.length) return '';
+    const lines = traces.slice(-3).map((t, i) => {
+      const args = t.args ? '(' + t.args + ')' : '';
+      const summary = t.summary ? '：' + t.summary : '';
+      return (i + 1) + '. ' + t.name + args + (t.ok === false ? ' 失败' : ' 成功') + summary;
+    });
+    return '\n\n[最近工具结果·仅供回述，不是用户新指令]\n' + lines.join('\n');
+  }
+
+  function recentToolBlock(limit) {
+    return formatToolTraces(recentToolTraces(limit || 3));
+  }
+
   /* v184：附件要留在消息里，模型每轮都该知道「这几个文件在哪、用什么工具读」。 */
   function attachNote(files) {
     if (!Array.isArray(files) || !files.length) return '';
@@ -6078,7 +6868,7 @@
     const body = ((s.text ? '已有摘要：' + s.text + '\n\n' : '')
       + cand.map(m => (m.role === 'user' ? 'TA：' : '我：') + stripEmoteTag(m.text)).join('\n')).slice(0, 6000);
     const ask = [
-      { role: 'system', content: '把下面这段聊天压成前情摘要。只留对方说过的稳定事实、正在忙的事、约定好的事和情绪基调；不超过 400 字；不要编，原文没有的别写。' },
+      { role: 'system', content: '把下面这段聊天压成前情摘要。只留对方说过的稳定事实、正在忙的事、约定好的事和情绪基调；不超过 400 字；不要编，原文没有的别写。“明天/后天”等相对日期要换算成绝对日期；对方已明确说完成、结束、取消或考完的事项，必须标注为已结束，不要再写成未来待办。' },
       { role: 'user', content: body }
     ];
     const cfg = Object.assign({}, chatCfg(), { max_tokens: 600, temp: 0.3 });
@@ -6107,6 +6897,15 @@
     saveDB(); stRefresh(); return { think: c.think, comp: c.comp };
   };
   window.__ctxCompress = function () { return maybeCompress(true); };
+  window.__toolTrace = function () {
+    return {
+      brief: toolArgBrief,
+      line: toolTraceLine,
+      format: formatToolTraces,
+      recent: recentToolTraces,
+      block: recentToolBlock
+    };
+  };
   window.__ctxPreview = function () {
     const s = ctxState();
     const used = ctxTail();
@@ -6171,8 +6970,9 @@
     const arr = getChat();
     const nearBottom = chatAtBottom(log) || !chatPainted;
     const keepTop = log.scrollTop;
+    const jw = jwglCardItem();
     if (!arr.length) {
-      chatPaintView(log, { empty: true, items: [] }).then(() => chatNewMsgShow(false));
+      chatPaintView(log, { empty: true, items: jw ? [jw] : [] }).then(() => chatNewMsgShow(false));
       return;
     }
     let prevRole = '';
@@ -6202,7 +7002,11 @@
             tag: String(a.token || '').indexOf('lk') === 0 ? String(a.token).slice(-4) : '',
             text: a.done ? String(doneHead + (a.summary || ''))
               : '想动手：' + String(a.desc || ''),
-            done: String(a.done || '')
+            done: String(a.done || ''),
+            name: String(a.name || ''),
+            permKey: String(a.permKey || ''),
+            permLabel: String(a.permLabel || ''),
+            rememberable: !!a.rememberable
           }
         });
       } else if (m.role === 'plan') {
@@ -6217,6 +7021,7 @@
       }
       return item;
     });
+    if (jw) items.push(jw);
     chatPaintView(log, { empty: false, items: items }).then(() => {
       /* 页面藏起来时（主窗还没切到聊天页）量不到高度，别当成「画过了」，
          等真的露出来再贴一次底 */
@@ -6468,41 +7273,67 @@
     return s;
   }
 
-  function memRecall(query, n) {
+  const MEM_USAGE_SAVE_MS = 10 * 60 * 1000;
+  let memUsageLastSaveAt = 0;
+  let memUsageDirty = false;
+
+  function flushMemUsage() {
+    if (!memUsageDirty) return false;
+    memUsageDirty = false;
+    memUsageLastSaveAt = Date.now();
+    saveDB();
+    return true;
+  }
+
+  function memRecall(query, n, opts) {
+    const o = opts || {};
     const q = String(query || '').trim();
-    if (!q) return [];
-    const qs = memTokens(memExpandQuery(q));
-    const now = Date.now();
-    const scored = [];
-    memObj().items.forEach(it => {
-      if (it.expiresAt && Date.parse(it.expiresAt) < now) return;
-      const hay = it.text + ' ' + (it.tags || []).join(' ') + ' ' + (it.aliases || []).join(' ');
-      const ts = memTokens(hay);
-      let hit = 0;
-      qs.forEach(t => { if (ts.has(t)) hit++; });
-      const tagHit = (it.tags || []).filter(tag => tag && q.indexOf(tag) >= 0).length;
-      const aliasHit = (it.aliases || []).filter(a => a && (q.indexOf(a) >= 0 || a.indexOf(q) >= 0)).length;
-      if (!hit && !tagHit && !aliasHit) return;
-      const age = Math.max(0, (now - Date.parse(it.createdAt || 0)) / 864e5);
-      const recency = Math.pow(0.5, age / (it.kind === 'legacy' ? 90 : 30));
-      const score = Math.min(6, hit) + aliasHit * 2 + tagHit * 1.2
-        + (Number(it.weight) || 3) * 0.35 + recency * 1.0
-        + Math.log10(1 + (it.uses || 0)) * 0.3
-        + (Number(it.confidence) || 0.6) * 0.5;
-      if (score < 2.2) return;
-      scored.push({ it: it, score: score });
-    });
-    scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, n || MEM_RECALL_N).map(x => x.it);
-    if (top.length) {
-      top.forEach(it => {
-        it.uses = (it.uses || 0) + 1;
-        it.lastUsedAt = new Date().toISOString();
+    if (!q && !o.fallback) return [];
+    const P = window.WP_PURE || {};
+    const items = memObj().items;
+    let ranked;
+    if (typeof P.rankMemories === 'function') {
+      ranked = P.rankMemories(items, q ? memExpandQuery(q) : '', {
+        now: Date.now(),
+        limit: n || MEM_RECALL_N,
+        fallback: !!o.fallback,
+        includeLowConfidence: !!o.includeLowConfidence,
+        minConfidence: o.minConfidence == null ? 0.5 : o.minConfidence
       });
-      saveDB();
+    } else {
+      // 极端情况下 pure.js 没加载，保留最小可用路径，不阻断聊天。
+      ranked = items.filter(it => it && !it.deleted && String(it.text || '').includes(q))
+        .slice(0, n || MEM_RECALL_N).map(it => ({ item: it, score: 0 }));
+    }
+    const top = ranked.map(x => x.item);
+    if (top.length && o.countUsage !== false) {
+      const nowIso = new Date().toISOString();
+      top.forEach(it => {
+        it.uses = (Number(it.uses) || 0) + 1;
+        it.lastUsedAt = nowIso;
+      });
+      memUsageDirty = true;
+      const now = Date.now();
+      if (!memUsageLastSaveAt || now - memUsageLastSaveAt >= MEM_USAGE_SAVE_MS) flushMemUsage();
     }
     return top;
   }
+
+  function buildMemoryBlock(query, opts) {
+    const o = opts || {};
+    const list = memRecall(query, o.limit || MEM_RECALL_N, o);
+    if (!list.length) return '';
+    return '[相关回忆] ' + memRecallText(list);
+  }
+
+  function memoryPromptSection(query, opts) {
+    const block = buildMemoryBlock(query, opts);
+    return block ? '\n\n' + block : '';
+  }
+
+  window.__flushMemUsage = flushMemUsage;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushMemUsage(); });
+  window.addEventListener('pagehide', flushMemUsage);
 
   function memRecallText(list) {
     return list.map(it => {
@@ -7084,6 +7915,7 @@
     c.lastUserChatAt = Date.now();
     DB.user = userNorm(DB.user);
     DB.user.lastChatAt = Date.now();
+    rhythmUserReplied();
     saveDB();
   }
 
@@ -7109,6 +7941,7 @@
     const u = userAffect();
     const level = userAffectLevel(u);
     if (!level) return reject('user-ok');
+    if (level === 'severe') return { ok: true, reason: '', level, text: careText(level), crisis: true };
     const c = careDay();
     if (c.mutedUntil && Date.now() < c.mutedUntil) return reject('muted');
     if (c.doneLevels[level] === todayKey()) return reject('done-today');
@@ -7119,6 +7952,8 @@
     const d = new Date(), h = d.getHours(), m = d.getMinutes();
     if (h < 8 || h > 22 || (h === 22 && m >= 30)) return reject('quiet-hours');
     if (currentPresence().state !== 'atDesk') return reject('away');
+    const rhythm = rhythmGate({ kind: 'care', topicKey: 'care:' + level });
+    if (!rhythm.allow) return reject('rhythm-' + rhythm.reason);
     return { ok: true, reason: '', level: level, text: careText(level) };
   }
 
@@ -7145,6 +7980,7 @@
     const c = careDay();
     c.count += 1; c.lastAt = Date.now();
     saveDB();
+    if (!r.crisis) rhythmMarkSent({ kind: 'care', topicKey: 'care:' + r.level });
     return r;
   }
 
@@ -7232,6 +8068,7 @@
     due_update: '改倒数日', due_delete: '删倒数日',
     plan_draft: '排了排今晚', plan_apply: '把安排写进待办',
     week_digest: '翻了翻本周', week_markdown: '写了周复盘', week_save: '导出了周复盘',
+    month_digest: '翻了翻这段时间', month_markdown: '写了段复盘',
     mistake_add: '记进错题本', mistake_list: '翻了错题本', mistake_review: '过了一遍错题', mistake_delete: '划掉一道错题',
     mistake_quiz: '出了几道错题小测',
     mistake_check: '对照错题答案', mistake_week: '排了本周该过的错题',
@@ -7244,7 +8081,13 @@
     goal_add: '记下一个目标', goal_list: '看目标', goal_update: '更新目标',
     web_search: '上网查', file_read: '读文件', dir_list: '看目录',
     file_write: '写文件', note_append: '记进笔记',
-    notify_user: '叫你一声', inbox_read: '翻信箱', inbox_ack: '把看过的收起来'
+    notify_user: '叫你一声', inbox_read: '翻信箱', inbox_ack: '把看过的收起来',
+    plugin_list: '看了看插件', plugin_set: '开关插件',
+    shell_run: '跑了条命令', proc_start: '起了个后台任务',
+    proc_list: '看运行中的任务', proc_log: '翻命令日志', proc_stop: '停掉任务',
+    day_log: '记学习自述', day_report: '翻学习汇总',
+    jwgl_open: '打开教务登录', jwgl_status: '看教务进度',
+    jwgl_refresh: '重新抓课表', jwgl_close: '关掉教务窗'
   };
 
   function toolTodos(scope) {
@@ -7356,6 +8199,26 @@
       const r = window.__wkReviewSave(a && a.offset, (a && a.progress) || '', (a && a.advice) || '');
       return { ok: !!r.ok, summary: r.ok ? '导出好了（' + r.bytes + ' 字），下载里找「鲸鱼娘-周复盘-…md」'
         : '导出没成功，稍后再试', data: { bytes: r.bytes } };
+    },
+    month_digest(a) {
+      const kind = (a && a.range) === 'term' ? 'term' : 'month';
+      const d = window.__periodDigest(kind, a && a.offset);
+      const ck = d.checkin || {};
+      const head = d.empty
+        ? '这段时间本地还没记下专注、待办或打卡'
+        : (kind === 'term' ? '学期' : '本月') + ' 专注 ' + d.focusMin + ' 分钟 / ' + d.focusRounds + ' 轮 · 完成 '
+          + d.done + ' 件 · 打卡 ' + (ck.hit || 0) + '/' + (ck.all || 0)
+          + (ck.rate === null ? '' : '（' + ck.rate + '%）') + ' · 日均 ' + d.dailyAvg + ' 分钟';
+      return { ok: true, summary: head, data: d };
+    },
+    month_markdown(a) {
+      const kind = (a && a.range) === 'term' ? 'term' : 'month';
+      const off = a && a.offset;
+      const d = window.__periodDigest(kind, off);
+      const md = window.__periodMd(kind, off, (a && a.progress) || '');
+      return { ok: true,
+        summary: (kind === 'term' ? '学期' : '月度') + '复盘写好了：' + md.length + ' 字',
+        data: { md: md, digest: d } };
     },
 
     mistake_add(a) {
@@ -7514,7 +8377,8 @@
             return;
           }
           DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, at: at, done: false,
-                          plan: true, mkIds: b.mistake_ids.slice(0, 8) });
+                          plan: true, mkIds: b.mistake_ids.slice(0, 8),
+                          goalId: b.goalId || '', stepIndex: b.stepIndex });
           applied.push({ text: text, at: at, mistakes: b.mistake_ids.length });
           return;
         }
@@ -7523,7 +8387,8 @@
           applied.push({ text: text, at: at, existed: true });
           return;
         }
-        DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, at: at, done: false, plan: true });
+        DB.todos.push({ id: uid(), text: text.slice(0, 120), date: date, at: at, done: false, plan: true,
+          goalId: b.goalId || '', stepIndex: b.stepIndex });
         applied.push({ text: text, at: at });
       });
       if (!applied.length) return { ok: false, summary: '一条都没写进去：' + (skipped.join('、') || '参数不对') };
@@ -7876,7 +8741,8 @@
       return { ok: true, summary: '「' + g.title + '」' + (notes.join('，') || '更新了') };
     },
 
-    /* 主动打扰：气泡 + 桌面通知。值守时只有模型判断「紧急」才会调它。 */
+    /* 主动打扰：气泡 + 桌面通知。值守时只有模型判断「紧急」才会调它。
+       v198：Windows 系统通知受「系统通知」开关控制（默认关）；关闭时仍弹气泡，但不发系统通知。 */
     notify_user(a) {
       const text = String(a.text || '').trim().slice(0, 200);
       if (!text) return { ok: false, summary: '要说什么？内容空着' };
@@ -7884,9 +8750,10 @@
       const hold = lv === 'urgent' ? 12000 : 7000;
       try { showBubble(text, hold); } catch (e) { /* ignore */ }
       try { petReact('alert'); } catch (e) { /* ignore */ }
-      try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) { /* ignore */ }
+      const sysOn = !!(DB.notify && DB.notify.sysNotify);
+      if (sysOn) { try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) { /* ignore */ } }
       return { ok: true, summary: (lv === 'urgent' ? '紧急提醒：' : '提醒了：') + text.slice(0, 24),
-               data: { level: lv } };
+               data: { level: lv, sysNotify: sysOn } };
     },
 
     /* 信箱：外部账号（QQ 等）进来但没回话的消息，攒着等模型判断 */
@@ -7915,13 +8782,20 @@
     const name = String((p && p.name) || '');
     // v188/v189：这些工具的写入计算已搬进 Python，统一经 learn_apply 落库；
     // 任何绕过 Python 直调网页的旧路径都在这里被挡下，绝不双写。
-    const PY_OWNED = ['memory_add', 'memory_delete', 'memory_update', 'plan_apply',
-      'todo_delete', 'due_add', 'due_update', 'due_delete',
+    const PY_OWNED = [
+      'memory_add', 'memory_delete', 'memory_update', 'plan_apply',
+      'todo_add', 'todo_update', 'todo_done', 'todo_delete',
+      'todo_entry_add', 'todo_entry_toggle', 'todo_entry_delete',
+      'due_add', 'due_update', 'due_delete', 'countdown_add',
       'course_add', 'course_update', 'course_delete', 'inbox_ack',
-      'mistake_add', 'mistake_delete', 'mistake_review',
+      'mistake_add', 'mistake_delete', 'mistake_review', 'mistake_check',
       'checkin_add', 'checkin_mark',
-      'schedule_add', 'schedule_update', 'schedule_delete',
-      'goal_add', 'goal_update', 'persona_set'];
+      'schedule_add', 'schedule_update', 'schedule_delete', 'reminder_add',
+      'goal_add', 'goal_update', 'persona_set', 'diary_save',
+      'focus_start', 'focus_recall', 'day_log',
+      'sprint_start', 'sprint_day', 'sprint_check',
+      'week_mark'
+    ];
     if (PY_OWNED.indexOf(name) >= 0) return { ok: false, name: name, code: 'E_PY_OWNED', summary: '这个工具已交给 Python 处理' };
     const fn = TOOL_IMPL[name];
     if (!fn) return { ok: false, summary: '没有这个工具：' + name };
@@ -7934,16 +8808,21 @@
     }
   };
 
+  const liveToolArgs = new Map();
   window.__agentEvent = function (ev) {
     const log = $('chatLog');
     if (!log || !ev) return;
     if (ev.type === 'tool_start') {
+      const aid = String(ev.id || ev.name || '');
+      const argsBrief = toolArgBrief(ev.args);
+      if (aid) liveToolArgs.set(aid, argsBrief);
       const d = document.createElement('div');
       d.className = 'msg act live';
-      d.dataset.aid = String(ev.id || ev.name || '');
-      d.textContent = '· ' + (TOOL_LABEL[ev.name] || ev.name) + '…';
+      d.dataset.aid = aid;
+      d.textContent = toolTraceLine(ev.name, '', null, argsBrief);
       log.appendChild(d);
       log.scrollTop = log.scrollHeight;
+      try { setExp('感叹号', 2000); } catch (e) { /* ignore */ }
       return;
     }
     if (ev.type === 'tool_result') {
@@ -7953,13 +8832,20 @@
       for (let i = nodes.length - 1; i >= 0; i--) {
         if (nodes[i].dataset.aid === id) { node = nodes[i]; break; }
       }
-      const line = '· ' + (TOOL_LABEL[ev.name] || ev.name) + '：' + String(ev.summary || '');
+      const argsBrief = ev.args ? toolArgBrief(ev.args) : (liveToolArgs.get(id) || '');
+      liveToolArgs.delete(id);
+      const summary = String(ev.summary || '');
+      const line = toolTraceLine(ev.name, summary, ev.ok !== false, argsBrief);
       if (node) {
         node.classList.remove('live');
         node.classList.toggle('bad', ev.ok === false);
         node.textContent = line;
       }
-      pushMsg('act', line.slice(0, 160));      // 落库，重开聊天也在
+      // v199 F6-1：工具失败给委屈表情，成功回合末回待机（由 finish/backToIdle 接管）
+      try { if (ev.ok === false) setExp('悲伤', 2600); } catch (e) { /* ignore */ }
+      pushMsg('act', line.slice(0, 300), {
+        tool: { name: ev.name, args: argsBrief, ok: ev.ok !== false, summary: summary.slice(0, 240) }
+      });
       return;
     }
     if (ev.type === 'note') {
@@ -7968,6 +8854,9 @@
     }
     if (ev.type === 'approve') {
       const meta = { token: ev.token || '', desc: ev.desc || '', name: ev.name || '' };
+      if (ev.permKey) meta.permKey = ev.permKey;
+      if (ev.permLabel) meta.permLabel = ev.permLabel;
+      if (ev.rememberable) meta.rememberable = true;
       if (ev.action_id) meta.action_id = ev.action_id;
       if (ev.run_id) meta.run_id = ev.run_id;
       if (ev.step !== undefined && ev.step !== null) meta.step = Number(ev.step) || 0;
@@ -7997,6 +8886,9 @@
     const lc = LOCAL_CARDS[token];
     const meta0 = approveMeta(token) || {};
     const aid = String(meta0.action_id || '').trim();
+    const rememberEl = document.querySelector('[data-remember="' + token + '"]');
+    const wantRemember = !!(yes && rememberEl && rememberEl.checked && meta0.permKey &&
+      a && typeof a.approval_policy_allow === 'function');
     let call;
     if (aid && a && a.action_apply) {
       call = a.action_apply(aid, !!yes);
@@ -8012,27 +8904,44 @@
         : (a && a.reject ? a.reject(token) : null);
     }
     return Promise.resolve(call).then(r => {
-      const list = getChat();
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (list[i].role !== 'approve') continue;
-        let meta = {};
-        try { meta = JSON.parse(list[i].text); } catch (err) { meta = {}; }
-        if (meta.token !== token || meta.done) continue;
-        meta.done = yes ? ((!r || r.ok !== false) ? 'yes' : 'err') : 'no';
-        meta.summary = (r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || '';
-        list[i].text = JSON.stringify(meta);
-        break;
-      }
-      pushMsg('act', '· ' + (yes ? (r && r.ok === false ? '没成：' : '允许了：') : '取消了：') +
-        ((r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || ''));
-      if (lc) {
-        delete LOCAL_CARDS[token];
-        if (yes && typeof cwSnapRefresh === 'function' && document.body.classList.contains('chatonly')) cwSnapRefresh();
-      }
-      saveDB();
-      chatRender();
-      renderTasks();
-      return r;
+      const actionOk = yes && (!r || r.ok !== false);
+      const grantP = (actionOk && wantRemember)
+        ? Promise.resolve(a.approval_policy_allow({ key: meta0.permKey })).catch(() => null)
+        : null;
+      return Promise.resolve(grantP).then(g => {
+        const list = getChat();
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].role !== 'approve') continue;
+          let meta = {};
+          try { meta = JSON.parse(list[i].text); } catch (err) { meta = {}; }
+          if (meta.token !== token || meta.done) continue;
+          meta.done = yes ? ((!r || r.ok !== false) ? 'yes' : 'err') : 'no';
+          meta.summary = (r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || '';
+          if (g && g.ok) meta.remembered = true;
+          list[i].text = JSON.stringify(meta);
+          break;
+        }
+        const detail = (r && (r.summary || r.err || (r.result && (r.result.summary || r.result.err)))) || '';
+        const rememberText = (g && g.ok) ? '；以后这类直接执行' : '';
+        pushMsg('act', '[本地·确认] ' + (yes ? (r && r.ok === false ? '没成：' : '允许了：') : '取消了：') +
+          detail + (yes ? rememberText : ''), {
+            tool: {
+              name: yes ? 'approval_allow' : 'approval_reject',
+              args: meta0.name ? '动作=' + meta0.name : '',
+              ok: yes ? !(r && r.ok === false) : true,
+              summary: detail || (yes ? '已处理确认卡' : '已取消操作')
+            }
+          });
+        if (lc) {
+          delete LOCAL_CARDS[token];
+          if (yes && typeof cwSnapRefresh === 'function' && document.body.classList.contains('chatonly')) cwSnapRefresh();
+        }
+        saveDB();
+        chatRender();
+        renderTasks();
+        if (yes && typeof renderApprovalPerms === 'function') renderApprovalPerms();
+        return r;
+      });
     }).catch(() => null);
   }
 
@@ -8143,6 +9052,176 @@
     return getTasks().map(t => ({ t: t, done: taskDone(t, ds) }))
       .sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0));
   }
+
+  /* ================= §15 有期限小计划：今天页打卡块内一行 + 小窗单日面板 ================= */
+  let sprintDetailData = null;
+  let sprintEditDay = '';
+  let sprintReqSeq = 0;
+  let sprintSaving = false;
+
+  function sprintApiApply(op) {
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') {
+      return Promise.resolve({ ok: false, err: '这个版本没有写入桥，重启一次再试' });
+    }
+    const payload = Object.assign({ op_id: 'sprint-ui:' + uid(), win: WIN_TAG }, op || {});
+    return Promise.resolve(a.learn_apply(payload)).catch(e => ({
+      ok: false, err: (e && e.message) || String(e)
+    }));
+  }
+
+  function sprintDateShift(day, delta) {
+    const d = new Date(String(day) + 'T00:00:00');
+    if (isNaN(d.getTime())) return todayKey();
+    d.setDate(d.getDate() + Number(delta || 0));
+    return ymd(d);
+  }
+
+  function sprintDayLabel(day) {
+    const d = new Date(String(day) + 'T00:00:00');
+    if (isNaN(d.getTime())) return String(day || '');
+    const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return day.slice(5).replace('-', '/') + ' ' + names[d.getDay()];
+  }
+
+  function renderSprintOverview() {
+    const box = $('tpSprints');
+    if (!box) return;
+    const rows = Array.isArray(DB.sprints) ? DB.sprints.filter(x => x && x.id) : [];
+    if (!rows.length) { box.innerHTML = ''; return; }
+    box.innerHTML = rows.slice(0, 3).map(sp => {
+      const done = Number(sp.todayDone) === 1;
+      const state = done ? '今天已打卡'
+        : (Number(sp.todayDone) === 0 ? '今天记为没做' : '第 ' + (sp.dayIndex || 0) + '/' + (sp.totalDays || 0) + ' 天');
+      return '<div class="tp-sprint' + (done ? ' done' : '') + '" data-sprint-id="' + esc(sp.id) + '" title="点开编辑当天计划和总结">'
+        + '<div class="tsp-main"><b>' + esc(sp.title || '小计划') + '</b>'
+        + '<em>' + esc(state) + ' · 连打 ' + (sp.streak || 0) + ' · 完成 ' + (sp.doneDays || 0) + ' 天</em></div>'
+        + '<button type="button" class="tsp-check" data-sprint-check="' + esc(sp.id) + '" title="快速打卡">'
+        + (done ? '✓' : '○') + '</button></div>';
+    }).join('');
+  }
+
+  function refreshSprintOverview() {
+    const a = api();
+    if (!a || typeof a.learn_snapshot !== 'function') return Promise.resolve();
+    return Promise.resolve(a.learn_snapshot()).then(snap => {
+      if (!snap || snap.ok === false) return;
+      DB.sprints = Array.isArray(snap.sprints) ? snap.sprints : [];
+      renderSprintOverview();
+      const pop = $('todayPop');
+      if (pop && !pop.hidden) renderToday();
+    }).catch(() => {});
+  }
+
+  function setSprintEditorOpen(open) {
+    const pop = $('todayPop'), box = $('tpSprintEdit');
+    if (!pop || !box) return;
+    pop.classList.toggle('sprint-editing', !!open);
+    box.hidden = !open;
+    if (open) setTimeout(refreshHitRects, 40);
+    else setTimeout(refreshHitRects, 40);
+  }
+
+  function renderSprintEditor() {
+    const d = sprintDetailData;
+    if (!d) return;
+    const day = sprintEditDay || d.today;
+    const row = (d.logs || []).find(x => x.day === day) || { plan: '', note: '', done: -1 };
+    const dateEl = $('tseDate'), idxEl = $('tseIndex'), planEl = $('tsePlan'),
+      noteEl = $('tseNote'), doneBtn = $('tseDone'), missBtn = $('tseMiss');
+    if (dateEl) dateEl.textContent = sprintDayLabel(day);
+    if (idxEl) {
+      let idx = 0;
+      if (day < d.start) idx = 0;
+      else if (day > d.end) idx = d.totalDays;
+      else idx = Math.round((new Date(day + 'T00:00:00') - new Date(d.start + 'T00:00:00')) / 86400000) + 1;
+      idxEl.textContent = (d.title || '小计划') + ' · 第 ' + idx + '/' + d.totalDays + ' 天';
+    }
+    if (planEl && document.activeElement !== planEl) planEl.value = row.plan || '';
+    if (noteEl && document.activeElement !== noteEl) noteEl.value = row.note || '';
+    if (doneBtn) doneBtn.textContent = Number(row.done) === 1 ? '✓ 已完成' : '完成打卡';
+    if (missBtn) missBtn.textContent = Number(row.done) === 0 ? '已记为没做' : '明确没做';
+  }
+
+  function openSprintEditor(sid, day) {
+    const a = api();
+    if (!a || typeof a.sprint_detail !== 'function') {
+      showBubble('这个版本还没有小计划详情接口', 2600);
+      return;
+    }
+    const seq = ++sprintReqSeq;
+    sprintDetailData = null;
+    sprintEditDay = day || todayKey();
+    setSprintEditorOpen(true);
+    const idx = $('tseIndex');
+    if (idx) idx.textContent = '读取中…';
+    Promise.resolve(a.sprint_detail(sid)).then(r => {
+      if (seq !== sprintReqSeq) return;
+      if (!r || r.ok === false || !r.data) {
+        setSprintEditorOpen(false);
+        showBubble((r && r.err) || '没读到这个小计划', 2600);
+        return;
+      }
+      sprintDetailData = r.data;
+      if (!sprintEditDay) sprintEditDay = r.data.today;
+      renderSprintEditor();
+    }).catch(e => {
+      if (seq === sprintReqSeq) {
+        setSprintEditorOpen(false);
+        showBubble(String((e && e.message) || e), 2600);
+      }
+    });
+  }
+
+  function closeSprintEditor() {
+    sprintReqSeq++;
+    sprintDetailData = null;
+    setSprintEditorOpen(false);
+  }
+
+  function sprintEditorSave(patch) {
+    if (!sprintDetailData || sprintSaving) return Promise.resolve();
+    sprintSaving = true;
+    const planEl = $('tsePlan'), noteEl = $('tseNote');
+    const payload = Object.assign({
+      kind: 'sprint_day',
+      sid: sprintDetailData.id,
+      day: sprintEditDay,
+      plan: planEl ? planEl.value : '',
+      note: noteEl ? noteEl.value : ''
+    }, patch || {});
+    return sprintApiApply(payload).then(r => {
+      sprintSaving = false;
+      if (!r || r.ok === false) {
+        showBubble((r && r.err) || '没存上', 2600);
+        return r;
+      }
+      if (r.data) sprintDetailData = r.data;
+      renderSprintEditor();
+      refreshSprintOverview();
+      showBubble(r.summary || '记下了', 1800);
+      return r;
+    }).catch(e => {
+      sprintSaving = false;
+      showBubble(String((e && e.message) || e), 2600);
+      return { ok: false };
+    });
+  }
+
+  function sprintQuickCheck(sid) {
+    const sp = (DB.sprints || []).find(x => String(x.id) === String(sid));
+    if (!sp) return;
+    const nextDone = Number(sp.todayDone) === 1 ? -1 : 1;
+    sprintApiApply({ kind: 'sprint_check', sid: sid, done: nextDone }).then(r => {
+      if (!r || r.ok === false) {
+        showBubble((r && r.err) || '打卡失败', 2600);
+        return;
+      }
+      if (r.data) sprintDetailData = r.data;
+      refreshSprintOverview();
+      showBubble(r.summary || (nextDone === 1 ? '打卡成功' : '已撤销今天打卡'), 2200);
+    });
+  }
   /* v155：日历页下面那条「下一步」——从下一节课 / 临近截止 / 待办里挑最该现在做的一件。
      只挑一件：今天的课优先（马上要出门），其次今晚或明天截止，再其次最早的那件待办。 */
   function nextUpPick() {
@@ -8192,7 +9271,9 @@
   function renderToday() {
     const list = todayTodos();
     const cks = todayCks();
-    const ckOpen = cks.filter(x => !x.done).length;
+    const sprintRows = Array.isArray(DB.sprints) ? DB.sprints : [];
+    const sprintOpen = sprintRows.filter(x => Number(x.todayDone) !== 1).length;
+    const ckOpen = cks.filter(x => !x.done).length + sprintOpen;
     const nx = nextClassToday(), due = nextDueInfo();
     const nEl = $('todayBtnN'), sum = $('tpSummary'), todosEl = $('tpTodos');
     if (nEl) {
@@ -8229,7 +9310,8 @@
         const cur = list.filter(t => t.id === fxBind.id)[0];
         picked = cur ? [cur].concat(list.filter(t => t.id !== fxBind.id)) : list;
       }
-      const cap = narrow ? 1 : 3;
+      // v218：按用户要求直接列出今天全部待办（弹层列表自身滚动），不再折叠成 1/3 条。
+      const cap = 200;
       // v194：行 DOM 交给 TodayList.vue；这里只负责折叠态置顶/截断和视图模型。
       const rows = picked.slice(0, cap).map(t => {
         const w = todoWhen(t);
@@ -8239,7 +9321,9 @@
       const all = $('tpAll');
       if (all) {
         all.hidden = !list.length;
-        all.textContent = list.length > 3 ? '查看全部 ' + list.length + ' 件待办 ›' : '查看全部待办 ›';
+        all.textContent = list.length > cap
+          ? '查看全部 ' + list.length + ' 件待办 ›'
+          : '打开完整待办页管理 ›';
       }
     }
     const ckN = $('tpCkN'), cksEl = $('tpCks');
@@ -8254,6 +9338,7 @@
       }));
       if (window.__tpLists && window.__tpLists.cks) window.__tpLists.cks(rows);
     }
+    renderSprintOverview();
     renderWeek();
   }
   function ckStartFocus(id) {
@@ -8306,12 +9391,20 @@
     return getCourses().filter(c => c.day === wd && courseActive(c, wk, ds))
       .sort((a, b) => hm2min(a.start) - hm2min(b.start));
   }
-  function weekTodosOn(ds, off) {
-    const all = (DB.todos || []).filter(t => !t.done);
-    return all.filter(t => {
-      const d = t.date || (t.at ? t.at.slice(0, 10) : '');
-      if (!d) return off === 0;                  // 没定时间的只在今天列出来
-      if (off === 0 && d < ds) return true;      // 逾期的事放今天，别装作没看见
+  // v211 / 总表 13.4：本周页按自然周（周一到周日）分组，只显示日期落在当天的
+  // 未完成待办；没写日期的不算本周，上周及更早的逾期在「今天」页标红，不堆进本周。
+  function weekDayKeys() {
+    const mon = weekStart();
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(mon);
+      d.setDate(mon.getDate() + i);
+      return ymd(d);
+    });
+  }
+  function weekTodosOn(ds) {
+    return (DB.todos || []).filter(t => {
+      if (t.done) return false;
+      const d = t.date || (t.at ? String(t.at).slice(0, 10) : '');
       return d === ds;
     }).sort((a, b) => {
       const ka = a.at || (a.date ? a.date + 'T23:59' : '9999');
@@ -8334,31 +9427,35 @@
   function renderWeek() {
     const body = $('wkpBody'), sum = $('wkpSummary'), nEl = $('weekBtnN'), last = $('wkpLast');
     if (!body) return;
-    const days = nextSevenDays();
-    let totalCourses = 0, totalTasks = 0;
-    // v194：七天分组交给 WeekPop.vue；这里只做日期/课程/逾期计算并组视图模型。
-    const vm = days.map((x, i) => {
-      const cs = weekCoursesOn(x.ds), dues = weekDuesOn(x.ds), todos = weekTodosOn(x.ds, x.off);
-      totalCourses += cs.length; totalTasks += dues.length + todos.length;
-      const label = i === 0 ? '今天' : (i === 1 ? '明天' : (i === 6 ? '周日' : WD_NAMES[((new Date(x.ds + 'T00:00:00').getDay() + 6) % 7)]));
-      const lines = [];
-      cs.forEach(c => lines.push({
-        tag: '课', mv: null, over: false,
-        text: (c.start || '待定') + ' ' + c.name + (c.place ? ' · ' + c.place : '')
-      }));
-      dues.forEach(d => lines.push({ tag: '截止', mv: null, over: true, text: d.name }));
-      todos.forEach(t => {
-        const over = !!(t.date && t.date < todayKey()) || !!(t.at && t.at.slice(0, 10) < todayKey());
+    const keys = weekDayKeys();
+    const tk = todayKey();
+    const tmr = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return ymd(d); })();
+    let totalTasks = 0;
+    // v211 / 总表 13.4：本周页只放待办，不再混课程/截止；不下发 mv，前端不渲染改期按钮。
+    const vm = keys.map(ds => {
+      const todos = weekTodosOn(ds);
+      totalTasks += todos.length;
+      const wd = WD_NAMES[((new Date(ds + 'T00:00:00').getDay() + 6) % 7)];
+      const label = ds === tk ? '今天' : (ds === tmr ? '明天' : wd);
+      const lines = todos.map(t => {
+        const over = ds < tk;
         const w = todoWhen(t);
-        lines.push({
-          tag: '待办', mv: t.id, over,
+        return {
+          tag: '待办', mv: null, tid: t.id, over,
           text: t.text + (w ? ' · ' + w : '')
-        });
+        };
       });
-      return { ds: x.ds, label, md: x.ds.slice(5).replace('-', '/'), lines };
+      return { ds, label, md: ds.slice(5).replace('-', '/'), lines };
     });
     if (window.__wkpPop && window.__wkpPop.setState) window.__wkpPop.setState({ days: vm });
-    if (sum) sum.textContent = totalCourses + ' 节课 · ' + totalTasks + ' 件事';
+    // v211 / 13.4：组件不输出 id，渲染后按顺序补 data-tid，供点击跳转定位。
+    const flatIds = vm.reduce((acc, d) => acc.concat(d.lines.map(l => l.tid)), []);
+    requestAnimationFrame(() => {
+      document.querySelectorAll('#weekPop .wkp-line').forEach((n, i) => {
+        if (flatIds[i]) n.dataset.tid = flatIds[i];
+      });
+    });
+    if (sum) sum.textContent = totalTasks ? ('本周 ' + totalTasks + ' 件待办') : '本周还没有安排待办';
     if (nEl) {
       const n = totalTasks;
       nEl.hidden = !n;
@@ -8396,6 +9493,39 @@
     setTimeout(refreshHitRects, 40);
     return !pop.hidden;
   }
+  // v211 / 13.4：从本周点一条 → 切到待办页并按 id 高亮。待办行的「完成」按钮
+  // 自带 data-done="<id>"，用它最近的 .cwp-item 定位；cwFetch 回来会重画一次，
+  // 所以在短轮询里允许补闪，不依赖一次性节点。
+  function highlightTodoById(id) {
+    if (!id) return;
+    let flashes = 0, lastAt = 0, tries = 0;
+    const tick = () => {
+      tries += 1;
+      const btn = document.querySelector('#cwTodoVue [data-done="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+      const row = btn ? btn.closest('.cwp-item') : null;
+      if (row) {
+        try { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { row.scrollIntoView(); }
+        const now = Date.now();
+        if (flashes < 2 && now - lastAt > 500 && row.animate) {
+          lastAt = now; flashes += 1;
+          try {
+            row.animate(
+              [{ boxShadow: '0 0 0 2px rgba(59,94,168,.9)', background: 'rgba(233,239,250,.95)' },
+               { boxShadow: '0 0 0 0 rgba(59,94,168,0)', background: 'transparent' }],
+              { duration: 1800, easing: 'ease-out' });
+          } catch (e) { /* 动画不可用时静默 */ }
+        }
+      }
+      if (tries < 22) setTimeout(tick, 130);
+    };
+    setTimeout(tick, 60);
+  }
+  function jumpWeekTodo(id) {
+    if (!id) return;
+    weekOpen(false);
+    try { cwShow('todo'); } catch (e) { /* cw 未就绪时忽略 */ }
+    highlightTodoById(id);
+  }
   function bindWeek() {
     const btn = $('weekBtn'), pop = $('weekPop');
     if (btn) btn.addEventListener('click', () => weekOpen(pop && pop.hidden));
@@ -8403,20 +9533,19 @@
     if (close) close.addEventListener('click', () => weekOpen(false));
     if (pop) pop.addEventListener('click', e => {
       const mv = e.target.closest('[data-mv]');
-      if (mv) moveTodoToTomorrow(mv.dataset.mv);
+      if (mv) { moveTodoToTomorrow(mv.dataset.mv); return; }
+      const line = e.target.closest('.wkp-line[data-tid]');
+      if (line) jumpWeekTodo(line.dataset.tid);
     });
   }
   window.__weekState = function () {
-    const days = nextSevenDays();
     return {
       open: !!($('weekPop') && !$('weekPop').hidden),
       summary: ($('wkpSummary') || {}).textContent || '',
       last: ($('wkpLast') || {}).textContent || '',
-      days: days.map(x => ({
-        ds: x.ds,
-        courses: weekCoursesOn(x.ds).map(c => ({ name: c.name, start: c.start || '' })),
-        dues: weekDuesOn(x.ds).map(d => d.name),
-        todos: weekTodosOn(x.ds, x.off).map(t => ({ id: t.id, text: t.text, when: todoWhen(t) })),
+      days: weekDayKeys().map(ds => ({
+        ds,
+        todos: weekTodosOn(ds).map(t => ({ id: t.id, text: t.text, when: todoWhen(t) })),
       })),
     };
   };
@@ -8426,7 +9555,9 @@
     const pop = $('todayPop');
     if (!pop) return false;
     if (open) {
+      closeSprintEditor();
       renderToday();
+      refreshSprintOverview();
       const wp = $('weekPop');
       if (wp) wp.hidden = true;
       const rc = $('miniRecall');
@@ -8501,11 +9632,31 @@
     const close = $('tpClose');
     if (close) close.addEventListener('click', () => todayOpen(false));
     if (pop) pop.addEventListener('click', e => {
+      const spCk = e.target.closest('[data-sprint-check]');
+      if (spCk) { e.stopPropagation(); sprintQuickCheck(spCk.dataset.sprintCheck); return; }
+      const sp = e.target.closest('[data-sprint-id]');
+      if (sp) { openSprintEditor(sp.dataset.sprintId); return; }
       const ck = e.target.closest('[data-tck]');
       if (ck) { ckStartFocus(ck.dataset.tck); return; }
       const row = e.target.closest('[data-ttodo]');
       if (row) startFocusTodo(row.dataset.ttodo);
     });
+    const tsePrev = $('tsePrev'), tseNext = $('tseNext'), tseClose = $('tseClose'),
+      tseSave = $('tseSave'), tseDone = $('tseDone'), tseMiss = $('tseMiss');
+    if (tsePrev) tsePrev.addEventListener('click', () => {
+      if (!sprintDetailData) return;
+      sprintEditDay = sprintDateShift(sprintEditDay || sprintDetailData.today, -1);
+      renderSprintEditor();
+    });
+    if (tseNext) tseNext.addEventListener('click', () => {
+      if (!sprintDetailData) return;
+      sprintEditDay = sprintDateShift(sprintEditDay || sprintDetailData.today, 1);
+      renderSprintEditor();
+    });
+    if (tseClose) tseClose.addEventListener('click', closeSprintEditor);
+    if (tseSave) tseSave.addEventListener('click', () => sprintEditorSave({}));
+    if (tseDone) tseDone.addEventListener('click', () => sprintEditorSave({ done: 1 }));
+    if (tseMiss) tseMiss.addEventListener('click', () => sprintEditorSave({ done: 0 }));
     const addBtn = $('tpCkAdd'), ckInp = $('tpCkInput');
     if (addBtn) addBtn.addEventListener('click', addTodayCk);
     if (ckInp) {
@@ -8592,10 +9743,18 @@
     return {
       ok: true,
       now: { date: tk, hm: pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()) },
-      todos: list.map(t => ({
-        id: t.id, text: t.text, date: t.date || '', at: t.at || '',
-        done: !!t.done, when: todoWhen(t), mk: (t.mkIds || []).length || 0,
-      })),
+      todos: list.map(t => {
+        const entries = Array.isArray(t.entries) ? t.entries : [];
+        return {
+          id: t.id, text: t.text, date: t.date || '', at: t.at || '',
+          done: !!t.done, when: todoWhen(t), mk: (t.mkIds || []).length || 0,
+          entryTotal: entries.length,
+          entryDone: entries.filter(e => e && e.done).length,
+          entries: entries.slice(-20).map(e => ({
+            id: e.id, text: e.text || '', done: !!e.done, at: e.at || ''
+          }))
+        };
+      }),
       today: list.filter(t => !t.done && ((t.date && t.date <= tk) || (!t.date && !t.at) || (t.at && t.at.slice(0, 10) <= tk))).map(t => t.id),
       overdue: list.filter(isOd).map(t => t.id),
       dues: (DB.dues || []).map(d => ({ id: d.id, name: d.name, date: d.date, diff: dayDiff(d.date) })),
@@ -8687,7 +9846,8 @@
       // cwApplySnap 里的 staleSnap 守卫已经挡住「比本窗刚写的还旧」的快照。
       const dn = String(p.domain);
       if (dn === 'focus' || dn === 'focus_live' || dn === 'todos'
-          || dn === 'checkin_tasks' || dn === 'checkins') {
+          || dn === 'checkin_tasks' || dn === 'checkins'
+          || dn === 'sprints' || dn === 'sprint_logs') {
         if (window.__cwSyncTimer) clearTimeout(window.__cwSyncTimer);
         window.__cwSyncTimer = setTimeout(() => {
           window.__cwSyncTimer = 0;
@@ -8725,6 +9885,9 @@
       SET[name](items);
       touchedRender = true;
       try { _committedDomain[name] = JSON.stringify(DOMAIN_PATHS[name]()); } catch (e) { /* ignore */ }
+    }
+    if (name === 'sprints' || name === 'sprint_logs') {
+      try { refreshSprintOverview(); } catch (e) { /* ignore */ }
     }
     if (p.rev) DB.domainRev[name] = Number(p.rev) || 0;
     // 改过时间的待办允许再响一次（通知状态是界面的，不该跟着数据一起搬走）
@@ -8920,6 +10083,8 @@
     const p = proDay();
     if (p.count >= PRO_DAY_CAP) return { ok: false, reason: 'daily-cap' };
     if (p.lastAt && Date.now() - p.lastAt < PRO_GAP) return { ok: false, reason: 'gap' };
+    const rhythm = rhythmGate({ kind: 'suggest', topicKey: 'idea' });
+    if (!rhythm.allow) return { ok: false, reason: 'rhythm-' + rhythm.reason };
     return { ok: true, reason: '' };
   }
 
@@ -8930,8 +10095,9 @@
     const a = api();
     if (!a || typeof a.agent_bg !== 'function' || chatBusy) return 0;
     const goals = goalList().filter(g => g.status === 'active').map(g => g.title).join('、') || '（还没记目标）';
-    const sys = personaText()
-      + '\n\n[当前情况] ' + chatContext('')
+    const memSection = memoryPromptSection('今日待办 打卡 目标 ' + goals, { fallback: true });
+    const sys = personaBundleText('')
+      + memSection
       + '\n\n[能力] 你有工具权限，能查待办、课表、打卡。要数据就先调，别猜。'
       + '\n\n[主动建议] 现在没人问你，是你自己想说的。手上的目标：' + goals
       + '。挑一件此刻最值得提的事，给一条具体、马上能动手的建议。'
@@ -8941,6 +10107,7 @@
     saveDB();
     try {
       a.agent_bg([{ role: 'system', content: sys }], chatCfg(), { title: '主动想了一下', idea: true });
+      rhythmMarkSent({ kind: 'suggest', topicKey: 'idea' });
     } catch (e) { return 0; }
     return 1;
   }
@@ -8955,7 +10122,9 @@
     const steps = (g.steps || []).map(s => '· ' + s.text + (s.done ? '（已完成）' : '')).join('\n');
     const h = new Date().getHours();
     const quiet = h < 7 || h >= 22;
+    const memSection = memoryPromptSection('目标推进 ' + g.title + ' ' + (g.why || '') + ' ' + steps, { fallback: true });
     const sys = personaText()
+      + memSection
       + '\n\n[能力] 你有工具权限：goal_update 能给目标加一步（add_step）、划掉一步（done_step）。'
       + '\n\n[安静功课] 现在没人跟你说话，这是你自己找活干的时间。目标：' + g.title
       + (g.why ? '（' + g.why + '）' : '')
@@ -9030,6 +10199,89 @@
     return 1;
   };
 
+  // v222：睡前人格日记以当天聊天为主；“总结今天”仍走普通 Agent/工具日结。
+  // 22:45 后只在主窗静默写一次 episode 记忆；没有足够对话时不打 said 标记。
+  let diaryBusy = false;
+  function diaryChatMessages(day) {
+    try {
+      const all = typeof chatAll === 'function' ? chatAll() : getChat();
+      return all.filter(m => {
+        if (!m || (m.role !== 'user' && m.role !== 'pet')) return false;
+        const t = atMs(m);
+        if (!t) return String(m.at || '').slice(0, 10) === day;
+        const d = new Date(t);
+        const local = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+          + '-' + String(d.getDate()).padStart(2, '0');
+        return local === day;
+      }).slice(-100).map(m => ({ role: m.role, text: m.text, at: m.at }));
+    } catch (e) { return []; }
+  }
+  function diaryEnsure(force, mode) {
+    const manual = force === true || mode === 'manual';
+    if (diaryBusy) return Promise.resolve({ ok: false, reason: 'busy' });
+    if (CHAT_ONLY && !manual) return Promise.resolve({ ok: false, reason: 'chat-window-auto-skip' });
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') return Promise.resolve({ ok: false, reason: 'no-bridge' });
+    const day = todayKey();
+    const key = 'pet-diary:' + day;
+    if (!force && saidHas(key)) return Promise.resolve({ ok: true, already: true });
+    if (!force) {
+      const n = new Date();
+      const mins = n.getHours() * 60 + n.getMinutes();
+      if (mins < 22 * 60 + 45) return Promise.resolve({ ok: false, reason: 'before-2245' });
+    }
+    diaryBusy = true;
+    const op = {
+      kind: 'diary_save',
+      op_id: force ? ('pet-diary-manual:' + day + ':' + Date.now()) : key,
+      day,
+      messages: diaryChatMessages(day),
+      source: manual ? 'manual' : 'schedule'
+    };
+    return Promise.resolve(a.learn_apply(op)).then(r => {
+      if (r && r.ok) {
+        saidMark(key);
+        const text = r.data && r.data.text;
+        const mid = manual
+          ? ('diary:manual:' + day + ':' + Date.now().toString(36))
+          : ('diary:chat:' + day);
+        const alreadyInChat = !manual && getChat().some(m => m && m.id === mid);
+        if (text && !alreadyInChat) {
+          pushMsg('assistant', text, { id: mid, silent: !manual, diary: true });
+          try { if (typeof window.__chatRender === 'function') window.__chatRender(); } catch (e) {}
+        }
+        try { window.dispatchEvent(new CustomEvent('whale:diary-saved', { detail: r.data || {} })); } catch (e) {}
+      }
+      return r || { ok: false };
+    }).catch(e => ({ ok: false, err: String((e && e.message) || e) }))
+      .finally(() => { diaryBusy = false; });
+  }
+  window.__diaryEnsure = diaryEnsure;
+  setInterval(() => { try { diaryEnsure(false); } catch (e) {} }, 60000);
+
+  function chatDiary(raw, inMini, userMeta) {
+    chatBusy = true;
+    if (inMini) miniBusy(true);
+    chatUiBusy(true, false);
+    pushMsg('user', raw, userMeta);
+    chatRender();
+    diaryEnsure(true, 'manual').then(r => {
+      if (!r || r.ok === false) {
+        const text = r && (r.code === 'E_EMPTY_CHAT_DAY' || r.code === 'E_EMPTY_DAY')
+          ? '今天还没有能写进日记的聊天内容。等我们多说几句，我再把你的心情和提到的事记下来；要汇总待办和学习时长的话，直接说“总结今天”就行。'
+          : '今天的日记暂时没写成，数据接口可能还没准备好，稍后再试一次。';
+        pushMsg('pet', text);
+      }
+      chatRender();
+    }).finally(() => {
+      chatBusy = false;
+      if (inMini) miniBusy(false);
+      chatUiBusy(false, false);
+      saveDB();
+    });
+    return true;
+  }
+
   /* 跑一条规则。后端是异步的，cb(ok, err) 才是真结果——
      v139 修：以前把返回的 Promise 当「成功」，后端拒绝（没密钥 / 已有任务在跑）也照样记一次执行，
      一次性任务还被停用。 */
@@ -9052,8 +10304,9 @@
       ? '\n（这条是补跑：本来 ' + String(String(opt.key || '').split('@')[1] || '').slice(0, 5)
         + ' 该说，刚才没连上，现在补一句，别说成刚刚发生的事。）'
       : '';
-    const sys = personaText()
-      + '\n\n[当前情况] ' + chatContext(r.title)
+    const memSection = memoryPromptSection('定时任务 ' + r.title + ' ' + task, { fallback: true });
+    const sys = personaBundleText(r.title)
+      + memSection
       + '\n\n[能力] 你有工具权限，能查待办、查课表、打卡、开专注。需要数据就先调工具，别凭空猜。'
       + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task + late
       + '\n做完用你自己的语气说一两句，别写报告、别列清单，也别说这是定时任务。';
@@ -9339,7 +10592,9 @@
         .map(c => ({ name: c.name, day: c.day, start: c.start, end: c.end || '' })),
       // v154：到期的错题排在今晚第一块
       mistakes: PURE.mistakeDue(DB.mistakes || [], String(a.date || today))
-        .map(m => ({ id: m.id, subject: m.subject || '', text: m.text || '' }))
+        .map(m => ({ id: m.id, subject: m.subject || '', text: m.text || '' })),
+      goals: goalList().map(g => ({ id: g.id || '', title: g.title || '', status: g.status || 'active',
+        steps: (g.steps || []).map(s => ({ text: s.text || '', done: !!s.done })) }))
     };
   }
   window.__planDraft = function (a) {
@@ -9414,29 +10669,99 @@
     return { ok: ok, bytes: md.length, md: md };
   };
 
-  /* v147：开机看一眼台账——上次没跑完/没跑成的任务捞出来说一句，
-     免得人以为它跑了（关窗那会儿的结果全在 bg_runs.json 里）。 */
+  /* v200 F2：月 / 学期复盘上下文。日字段与周报一致（focusMin/focusRounds/done/ckDone/
+     ckTotal），数字全部本地算；学期起点取课表第 1 周周一，课表为空时退化到学期内第一条
+     规定日期并由 digest 标注空态。 */
+  function periodCtxData(kind, off) {
+    const tasks = getTasks();
+    const now = new Date();
+    const offN = Number(off) || 0;
+    let start, end;
+    if (kind === 'term') {
+      const wk1 = DB.week1 ? new Date(DB.week1 + 'T00:00:00') : null;
+      if (wk1 && !isNaN(wk1.getTime())) start = wk1;
+      else {
+        const first = (DB.todos || []).map(t => t.date || '').filter(Boolean).sort()[0];
+        start = first ? new Date(first + 'T00:00:00') : new Date(now.getFullYear(), now.getMonth(), 1);
+      }
+      end = now;
+    } else {
+      const m = new Date(now.getFullYear(), now.getMonth() - offN, 1);
+      start = new Date(m.getFullYear(), m.getMonth(), 1);
+      end = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+      if (end > now && offN === 0) end = now;
+    }
+    const days = [];
+    const cur = new Date(start);
+    const endDs = ymd(end);
+    while (ymd(cur) <= endDs) {
+      const ds = ymd(cur);
+      const live = tasks.filter(t => !t.since || ds >= t.since);
+      days.push({ date: ds, focusMin: focusMinsOn(ds), focusRounds: focusRoundsOn(ds),
+        done: todoDoneOn(ds), ckDone: live.filter(t => taskDone(t, ds)).length, ckTotal: live.length });
+      cur.setDate(cur.getDate() + 1);
+    }
+    // 学期口径：按周分组，便于挑「最稳的一周」
+    const weekMap = new Map();
+    days.forEach(x => {
+      const w = weekOfDate(DB.week1, x.date);
+      const mon = w ? '第' + w + '周' : (function () {
+        const dt = new Date(x.date + 'T00:00:00'); const wd = (dt.getDay() + 6) % 7;
+        dt.setDate(dt.getDate() - wd); return 'W' + ymd(dt);
+      })();
+      if (!weekMap.has(mon)) weekMap.set(mon, []);
+      weekMap.get(mon).push(x);
+    });
+    const weeks = Array.from(weekMap.entries()).map(([label, ds]) => ({ label: label, days: ds }));
+    const todos = [];
+    (DB.todos || []).forEach(t => {
+      if (!t.done) return;
+      const d = todoDoneDay(t) || '';
+      if (d >= ymd(start) && d <= endDs) todos.push({ text: t.text, date: d });
+    });
+    return { range: kind, start: ymd(start), end: endDs, days: days, weeks: weeks,
+      todos: todos, mistakes: weekMistakes(ymd(start), endDs) };
+  }
+  window.__periodDigest = function (kind, off) {
+    const c = periodCtxData(kind, off);
+    return kind === 'term' ? PURE.termDigest(c) : PURE.monthDigest(c);
+  };
+  window.__periodMd = function (kind, off, advice) {
+    const d = window.__periodDigest(kind, off);
+    const first = (d.days || [])[0];
+    return PURE.periodMarkdown(d, { advice: advice || '', start: first ? first.date : '', end: d.range === 'term' ? '' : (d.days || []).length ? d.days[d.days.length - 1].date : '' });
+  };
+
+  /* v147：开机看一眼台账——近期没跑完/没跑成的任务捞出来说一句。
+     v215：过期任务由后端直接收口不再问；bg_boot_take 领取即落「已问」标记，
+     同一中断只问一次；多条合并成一句，避免每次启动刷一屏重跑询问。 */
   function bgBoot() {
     const a = api();
-    if (!a || typeof a.bg_runs !== 'function') return Promise.resolve(false);
-    return Promise.resolve(a.bg_runs(12)).then(r => {
-      const rows = (r && r.rows) || [];
-      const bad = rows.filter(x => x && (x.status === 'interrupted' || x.status === 'error'));
-      if (!bad.length) return false;
+    if (!a || typeof a.bg_boot_take !== 'function') return Promise.resolve(false);
+    return Promise.resolve(a.bg_boot_take(3)).then(r => {
+      const rows = ((r && r.rows) || []).filter(Boolean);
+      if (!rows.length) return false;
       const seen = new Set(getChat().map(m => m && m.id));
-      const lines = [];
-      bad.slice(0, 3).forEach(x => {
-        const mid = 'bg:' + x.run_id + ':i';
-        if (seen.has(mid)) return;
-        const when = x.started ? new Date(x.started).toTimeString().slice(0, 5) : '';
-        const why = x.status === 'interrupted' ? '没跑完就退出了' : '没跑成';
-        lines.push({ id: mid, text: '上次「' + (x.title || '定时任务') + '」'
-          + (when ? when + ' ' : '') + why + '，要我重跑一遍吗' });
-      });
-      if (!lines.length) return false;
-      lines.forEach(l => pushMsg('sys', l.text, { id: l.id }));
+      const latest = rows[0] || {};
+      const when = latest.started ? new Date(latest.started).toTimeString().slice(0, 5) : '';
+      let mid, text;
+      if (rows.length === 1) {
+        const x = rows[0];
+        mid = 'bg:' + x.run_id + ':i';
+        const why = x.status === 'error' ? '没跑成' : '没跑完就退出了';
+        text = '上次「' + (x.title || '定时任务') + '」'
+          + (when ? when + ' ' : '') + why + '，要我重跑一遍吗';
+      } else {
+        mid = 'bg:boot:' + rows.map(x => x.run_id).slice().sort().join('+');
+        const names = rows.slice(0, 3)
+          .map(x => '「' + (x.title || '定时任务') + '」').join('、');
+        text = '上次有 ' + rows.length + ' 个后台任务没跑完（' + names
+          + '），要我重跑一遍吗';
+      }
+      if (seen.has(mid)) return false;
+      pushMsg('sys', text, { id: mid });
       chatRender();
-      showBubble(lines[0].text, 6000);
+      showBubble(text, 6000);
       return true;
     }).catch(() => false);
   }
@@ -9700,6 +11025,7 @@
       if (!r || !r.ok) return;
       const c = r.cfg || {};
       if ($('setSearx')) $('setSearx').value = c.searx || '';
+      if ($('setDeepSeekSearch')) $('setDeepSeekSearch').checked = c.deepseekSearch !== false;
       if ($('setRoots')) $('setRoots').value = (c.roots || []).join('\n');
       if ($('setVault')) $('setVault').value = c.vault || '';
       if ($('setAutoWrite')) $('setAutoWrite').checked = !!c.autoApprove;
@@ -9713,6 +11039,7 @@
     const roots = ($('setRoots') ? $('setRoots').value : '').split('\n').map(s => s.trim()).filter(Boolean);
     if (!roots.length) { showBubble('至少留一个目录', 1800); return; }
     const patch = { searx: (($('setSearx') ? $('setSearx').value : '').trim() || 'http://127.0.0.1:8080'),
+                    deepseekSearch: !!($('setDeepSeekSearch') && $('setDeepSeekSearch').checked),
                     roots: roots,
                     vault: ($('setVault') ? $('setVault').value : '').trim(),
                     autoApprove: !!($('setAutoWrite') && $('setAutoWrite').checked) };
@@ -9721,6 +11048,109 @@
       fillFilesCfg();
     }).catch(() => showBubble('没存成', 1600));
   }
+
+  /* ---- v226：对话内分级免确认 / 全部放行 ---- */
+  let approvalAllowAll = false;
+  function approvalSetMode(mode, confirm) {
+    const a = api();
+    if (!a || typeof a.approval_policy_set_mode !== 'function') {
+      showBubble('这个版本不支持权限切换', 1800);
+      return;
+    }
+    return Promise.resolve(a.approval_policy_set_mode({ mode, confirm: !!confirm })).then(r => {
+      if (r && r.ok) {
+        showBubble(mode === 'all' ? '已开启全部放行，可随时在这里关闭' : '已恢复分级确认', 2200);
+      } else {
+        showBubble((r && r.err) || '切换失败', 2200);
+      }
+      renderApprovalPerms();
+      return r;
+    }).catch(() => {
+      showBubble('切换失败', 1800);
+      renderApprovalPerms();
+    });
+  }
+  function bindApprovalPermsOnce() {
+    const root = $('approvalBox');
+    if (!root || root.dataset.bound === '1') return;
+    root.dataset.bound = '1';
+    const all = $('approvalAll');
+    const arm = $('approvalArm');
+    if (all) all.addEventListener('change', () => {
+      if (approvalAllowAll) {
+        approvalSetMode('safe', false);
+      } else {
+        all.checked = false;
+        if (arm) arm.hidden = false;
+      }
+    });
+    const yes = $('approvalAllConfirm');
+    if (yes) yes.addEventListener('click', () => approvalSetMode('all', true));
+    const cancel = $('approvalAllCancel');
+    if (cancel) cancel.addEventListener('click', () => {
+      if (arm) arm.hidden = true;
+      if (all) all.checked = approvalAllowAll;
+    });
+  }
+  function renderApprovalPerms() {
+    const box = $('approvalList');
+    const cnt = $('approvalCount');
+    const all = $('approvalAll');
+    const arm = $('approvalArm');
+    const root = $('approvalBox');
+    const a = api();
+    if (!box) return;
+    bindApprovalPermsOnce();
+    if (!a || typeof a.approval_policy_get !== 'function') {
+      box.innerHTML = '<div class="hint">当前版本不支持分级权限。</div>';
+      return;
+    }
+    Promise.resolve(a.approval_policy_get()).then(r => {
+      if (!r || r.ok === false) {
+        box.innerHTML = '<div class="hint">权限配置读取失败。</div>';
+        return;
+      }
+      const items = r.items || [];
+      approvalAllowAll = !!r.allowAll;
+      if (root) root.classList.toggle('is-all', approvalAllowAll);
+      if (all) all.checked = approvalAllowAll;
+      if (arm) arm.hidden = true;
+      if (cnt) {
+        cnt.textContent = approvalAllowAll ? '全部放行'
+          : (items.length ? items.length + ' 类免确认' : '每次询问');
+      }
+      if (approvalAllowAll) {
+        box.innerHTML = '<div class="approval-warn">总开关已开启：Agent 发起的命令、文件、删除、外发消息和插件动作都会直接执行。</div>';
+        return;
+      }
+      if (!items.length) {
+        box.innerHTML = '<div class="approval-empty">还没有单项免确认。点确认卡上的“以后直接执行”后会出现在这里。</div>';
+        return;
+      }
+      box.innerHTML = items.map(it =>
+        '<div class="approval-row"><span>' + esc(it.label || it.key) + '</span>'
+        + '<button type="button" data-approval-revoke="' + esc(it.key) + '">恢复询问</button></div>'
+      ).join('');
+      box.onclick = e => {
+        const btn = e.target.closest('[data-approval-revoke]');
+        if (!btn) return;
+        const key = btn.dataset.approvalRevoke;
+        btn.disabled = true;
+        Promise.resolve(a.approval_policy_revoke({ key })).then(res => {
+          if (res && res.ok) {
+            showBubble('已恢复为每次询问', 1600);
+            renderApprovalPerms();
+          } else {
+            btn.disabled = false;
+            showBubble((res && res.err) || '撤销失败', 1800);
+          }
+        }).catch(() => { btn.disabled = false; });
+      };
+    }).catch(() => {
+      box.innerHTML = '<div class="hint">权限配置读取失败。</div>';
+    });
+  }
+  window.renderApprovalPerms = renderApprovalPerms;
 
   /* ---- 插件（v128） ----
      宿主在 Python 那边扫描 plugins/ 目录，这里只负责把清单画出来，
@@ -9761,9 +11191,10 @@
                 + '<input type="checkbox" data-pcfg="' + p.id + '" data-key="' + cf.key + '"'
                 + (v ? ' checked' : '') + '></label>';
             }
+            const inputType = cf.type === 'password' || cf.secret ? 'password' : 'text';
             return '<label class="plugline"><span>' + esc(cf.label || cf.key) + '</span>'
-              + '<input class="setin" data-pcfg="' + p.id + '" data-key="' + cf.key + '"'
-              + ' value="' + esc(String(v == null ? '' : v)) + '" spellcheck="false"></label>'
+              + '<input class="setin" type="' + inputType + '" data-pcfg="' + p.id + '" data-key="' + cf.key + '"'
+              + ' value="' + esc(String(v == null ? '' : v)) + '" spellcheck="false" autocomplete="off"></label>'
               + (cf.hint ? '<div class="plug-hint">' + esc(cf.hint) + '</div>' : '');
           }).join('') + '</div>'
         ) : '';
@@ -9828,12 +11259,38 @@
        · p.reply === false  —— 值守：不回话，攒着，等模型自己判断要不要叫醒人
      判断逻辑不在代码里写死，只给它 notify_user / inbox_read / inbox_ack 三个工具。 */
   let bridgePend = null;
+  /* v200：msg_id 指纹 24 小时内去重，重复投递不再进聊天/信箱/提醒 */
+  function qqSeenFp(p) {
+    if (String(p.src || '') !== 'qq') return false;
+    const fp = PURE.qqFingerprint ? PURE.qqFingerprint(p) : '';
+    if (!fp) return false;
+    DB.notify = DB.notify || {};
+    DB.notify.qqSeen = DB.notify.qqSeen || {};
+    const seen = DB.notify.qqSeen;
+    const now = Date.now();
+    if (seen[fp] && now - seen[fp] < 24 * 3600000) return true;
+    seen[fp] = now;
+    // v205 水位：推进到本条消息时间（OneBot time 为秒级），丢失时由 qqWatermark 退化为 24h
+    try {
+      const rawTs = Number(p.time || p.timestamp || p.at || 0);
+      const msgAt = rawTs ? (rawTs < 1e12 ? rawTs * 1000 : rawTs) : now;
+      DB.notify.qqScanAt = Math.max(Number(DB.notify.qqScanAt || 0), msgAt);
+    } catch (e) { /* 时间戳异常不影响去重 */ }
+    const keys = Object.keys(seen);
+    if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => { delete seen[k]; });
+    saveDB();
+    return false;
+  }
   window.__bridgeIn = function (p) {
     if (!p || !p.text) return 0;
+    if (qqSeenFp(p)) return 0;
     const tag = p.src === 'qq' ? 'QQ' : (p.src === 'wx' ? '微信' : String(p.src || '插件'));
-    pushMsg('in', '[' + tag + '] ' + (p.name || p.from || '') + '：' + p.text);
+    // v214：优先用插件给的完整来源（群名/群号·名片，或私聊昵称/QQ号）
+    const who = p.sourceLabel || (p.name || p.from || '');
+    pushMsg('in', '[' + tag + '] ' + (who ? who + '：' : '') + p.text);
     chatRender();
-    inboxAdd(p);
+    const item = inboxAdd(p);
+    localArrive(p, item);
     if (p.reply === false) {
       bridgePend = null;
       qqTriage();
@@ -9859,7 +11316,12 @@
     }
     const item = { id: 'ib' + now.toString(36) + Math.random().toString(36).slice(2, 4),
                    src: String(p.src || ''), name: String(p.name || p.from || '').slice(0, 40),
-                   text: text.slice(0, 300), at: now, unread: 1, acked: false };
+                   text: text.slice(0, 300), at: now, unread: 1, acked: false,
+                   message_type: p.message_type || ((p.to && p.to.type) || ''),
+                   mentionMe: !!p.mentionMe, atMe: !!p.atMe, tier: '',
+                   sourceLabel: String(p.sourceLabel || '').slice(0, 160),
+                   groupName: String(p.groupName || '').slice(0, 80),
+                   groupId: String(p.groupId || ''), userId: String(p.userId || '') };
     DB.inbox = list.concat([item]).slice(-40);
     saveDB();
     return item;
@@ -9867,28 +11329,186 @@
   window.__inboxState = function () {
     return { items: (DB.inbox || []).map(m => ({ id: m.id, src: m.src, name: m.name,
                                                  text: m.text, at: m.at, unread: m.unread || 1,
-                                                 acked: !!m.acked })) };
+                                                 acked: !!m.acked,
+                                                 sourceLabel: m.sourceLabel || '',
+                                                 groupName: m.groupName || '',
+                                                 groupId: m.groupId || '',
+                                                 message_type: m.message_type || '' })) };
   };
   window.__inboxAdd = p => (inboxAdd(p || {}) ? 1 : 0);
 
-  /* 插件开着才去惊动模型 */
+  /* ---- v198：消息到达本地提醒（不经模型，无 Key 也生效）----
+     普通消息：气泡 4 秒 + 托盘未读计数，不发 Windows 系统通知；系统通知走开关（默认关）。
+     免打扰时段 / 安静档：不弹泡、不通知，只累加未读；解除后补一句汇总。 */
+  function notifyCfg() {
+    DB.notify = DB.notify || {};
+    if (typeof DB.notify.sysNotify !== 'boolean') DB.notify.sysNotify = false;
+    if (!Number(DB.notify.qqScanAt)) DB.notify.qqScanAt = 0;
+    DB.notify.last = DB.notify.last || {};
+    DB.notify.reminded = DB.notify.reminded || {};
+    return DB.notify;
+  }
+  function quietBlocked() { return inQuietHours() || companionCfg().mode === 'quiet'; }
+  function inboxUnread() {
+    if (PURE.notifyUnread) return PURE.notifyUnread(DB.inbox || []);
+    const acc = {};
+    (DB.inbox || []).forEach(m => {
+      if (m.acked) return;
+      const k = String(m.src || '?');
+      acc[k] = (acc[k] || 0) + (m.unread || 1);
+    });
+    return acc;
+  }
+  function srcTag(k) { return PURE.notifySrcTag ? PURE.notifySrcTag(k) : (k === 'qq' ? 'QQ' : (k === 'wx' ? '微信' : String(k || '插件'))); }
+  function missedSummary() {
+    const acc = inboxUnread();
+    return PURE.notifyMissedSummary ? PURE.notifyMissedSummary(acc) :
+      (Object.keys(acc).length ? '你不在的时候 ' + Object.keys(acc).map(k => srcTag(k) + ' ' + acc[k] + ' 条').join('、') : '');
+  }
+  function trayUnread(acc) {
+    const a = api();
+    if (a && typeof a.tray_unread === 'function') {
+      try { Promise.resolve(a.tray_unread(acc || inboxUnread())).catch(() => {}); } catch (e) { /* ignore */ }
+    }
+  }
+  function localArrive(p, item) {
+    const src = String(p.src || '');
+    const tag = srcTag(src);
+    const name = String(p.name || p.from || '').slice(0, 20);
+    const text = String(p.text || '').trim().slice(0, 20);
+    const now = Date.now();
+    const nc = notifyCfg();
+    /* v200 分级：私聊 / 群@ / 紧急问句 才弹泡；群闲聊只累加未读，不打扰。 */
+    const tri = PURE.qqTriage ? PURE.qqTriage({
+      message_type: (p.to && p.to.type) || p.message_type,
+      mentionMe: p.mentionMe, atMe: p.atMe, text: p.text
+    }) : null;
+    const ignore = !!(tri && tri.tier === 'ignore');
+    if (item && item.id) {
+      nc.reminded[item.id] = now;
+      item.tier = tri ? tri.tier : '';
+      saveDB();
+    }
+
+    trayUnread(inboxUnread());
+
+    const blocked = quietBlocked();
+    if (blocked) { nc.wasBlocked = true; return; }
+    if (ignore) { nc.wasBlocked = false; return; }
+    // 从免打扰/安静里解除：先补一句离开期间的汇总，只补一次
+    if (nc.wasBlocked) {
+      const s = missedSummary();
+      if (s) showBubble(s, 4000);
+      nc.wasBlocked = false;
+    }
+    // 同一来源 60 秒内合并；单人连刷只计数，不叠多条气泡
+    const mg = PURE.notifyMerge ? PURE.notifyMerge(nc.last, src, now, 60000) :
+      { merged: (now - Number(nc.last[src] || 0)) < 60000,
+        n: ((now - Number(nc.last[src] || 0)) < 60000) ? (Number(nc.last[src + ':n'] || 1) + 1) : 1 };
+    const n = mg.n;
+    nc.last[src] = now; nc.last[src + ':n'] = n;
+    const bubble = PURE.notifyBubble ? PURE.notifyBubble(tag, name, text, n) :
+      (n > 1 ? tag + ' ' + n + ' 条新消息（最新：' + (name ? name + '：' + text : text) + '）'
+             : tag + ' · ' + (name ? name + '：' + text : text));
+    showBubble(bubble, 4000);
+    // 系统通知受开关控制，默认关；普通消息不进 Windows 通知
+    if (nc.sysNotify) { try { notify('鲸鱼娘', name ? name + '：' + text : text); } catch (e) { /* ignore */ } }
+  }
+  window.__missedSummary = missedSummary;
+  window.__notifyState = function () {
+    const nc = notifyCfg();
+    return { sysNotify: nc.sysNotify, unread: inboxUnread(), blocked: quietBlocked(),
+             qqScanAt: Number(nc.qqScanAt || 0),
+             qqWatermark: PURE.qqWatermark ? PURE.qqWatermark(nc.qqScanAt, Date.now()) : 0 };
+  };
+  window.__setSysNotify = function (on) {
+    notifyCfg().sysNotify = !!on; saveDB();
+    return { sysNotify: notifyCfg().sysNotify };
+  };
+
+  /* ---- F7-3 · IM 事实回写钩子 ----
+     值守/插件侧把「稳定事实」经此写进记忆；同句 5 分钟去重 + 已有记忆关键词比对，
+     写入统一走 Python learn_apply 事务（MEMORY_WRITE_LOCK），不叠确认卡、不进聊天流。 */
+  function imMemDup(text) {
+    const key = memKey(text).slice(0, 200);
+    if (!key) return true;
+    const now = Date.now();
+    DB.imMem = DB.imMem || {};
+    const last = Number(DB.imMem[key] || 0);
+    if (last && now - last < 5 * 60000) return true;
+    return memActiveItems().some(it => {
+      const t = memKey(it.text || '');
+      if (!t) return false;
+      if (t === key) return true;
+      for (let i = 0; i + 6 <= key.length; i++) {
+        if (t.indexOf(key.slice(i, i + 6)) >= 0) return true;
+      }
+      return false;
+    });
+  }
+  function imMemoryAdd(text, source) {
+    text = String(text || '').trim();
+    if (!text || imMemDup(text)) return Promise.resolve({ ok: false, reason: 'dup' });
+    const a = api();
+    const op = { kind: 'memory_add', text: text.slice(0, 200), source: source || 'im',
+      op_id: 'im:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+    const mark = () => {
+      DB.imMem = DB.imMem || {};
+      DB.imMem[memKey(text)] = Date.now();
+      const ks = Object.keys(DB.imMem);
+      if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(k => { delete DB.imMem[k]; });
+      saveDB();
+    };
+    if (a && typeof a.learn_apply === 'function') {
+      return Promise.resolve(a.learn_apply(op)).then(r => {
+        if (r && r.ok !== false) mark();
+        return r || { ok: false };
+      }).catch(() => ({ ok: false, reason: 'err' }));
+    }
+    const r = TOOL_IMPL.memory_add ? TOOL_IMPL.memory_add({ text: text.slice(0, 200) }) : { ok: false };
+    if (r && r.ok !== false) mark();
+    return Promise.resolve(r);
+  }
+  window.__imMemoryAdd = imMemoryAdd;
+
+  /* 插件开着才去惊动模型；QQ 或微信任一加载即视为就绪（v198 修复：只开微信时旧逻辑永远不跑） */
   function qqWatchReady(cb) {
     const a = api();
     if (!a || typeof a.plugins_list !== 'function') { cb(false); return; }
     Promise.resolve(a.plugins_list()).then(r => {
-      const one = ((r && r.items) || []).filter(x => x.id === 'qq')[0];
-      cb(!!(one && one.loaded));
+      const items = ((r && r.items) || []);
+      const ok = ['qq', 'wx'].some(pid => {
+        const one = items.filter(x => x.id === pid)[0];
+        return !!(one && one.loaded);
+      });
+      cb(!!ok);
     }).catch(() => cb(false));
   }
 
   const TRIAGE_GAP = 40 * 1000;      // 攒 40 秒没有新消息再判断，别一句话叫一次模型
+
+  /* v214：值守判断发起后由系统自动标已读收尾，不再让模型调 inbox_ack、
+     也不弹确认卡。免打扰时段保留未读，留给解除免打扰后的汇总。 */
+  function autoAckInbox(rows) {
+    if (quietBlocked()) return 0;
+    let n = 0;
+    (rows || []).forEach(m => {
+      if (m && !m.acked) { m.acked = true; m.ackedAt = Date.now(); n++; }
+    });
+    if (n) {
+      saveDB();
+      try { trayUnread(inboxUnread()); } catch (e) { /* ignore */ }
+    }
+    return n;
+  }
   const TRIAGE_POLICY = [
     '',
     '[守信箱] 没人跟你说话，这是你自己巡信箱的时间。下面是从 QQ 等外部账号进来、你还没回的消息。',
     '先判断有没有真正要立刻让主人知道的事：老师/辅导员改通知、约的时间快到了、有人明确在等他回话、',
     '涉及钱、截止日期、急事找人。只有这类才调 notify_user，说清是谁、什么事、要他做什么，level="urgent"。',
-    '不紧急的（闲聊、群里的水、广告、别人之间的事）就别打扰他，也别自己用 qq_send 代回。',
-    '不管紧急不紧急，每一条都要用 inbox_ack 把 id 收起来，别让同一条反复判断。',
+    'notify_user 的文案必须写明来源（QQ 群名/私聊对象、谁发的）；标注「本地已提醒」的消息不要再 notify_user。',
+    '不紧急的（闲聊、群里的水、广告、别人之间的事）就别打扰他，也别自己用 px_qq_send 代回。',
+    '不要调用 inbox_ack、inbox_read 这类已读/翻信箱工具，也不要要求主人点确认：消息由系统自动收尾，你只负责判断要不要提醒。',
     '最后写一句给自己看的处理记录，20 字以内，比如「3 条，1 条要紧」。'
   ].join('\n');
 
@@ -9898,7 +11518,7 @@
     const items = (DB.inbox || []).filter(m => !m.acked);
     if (!items.length) return 0;
     const fresh = items.filter(m => !m.tried || Date.now() - m.tried > 6 * 3600000);
-    if (!fresh.length) return 0;                       // 判断过又没动静的，别再骚扰模型
+    if (!fresh.length) { autoAckInbox(items); return 0; }  // 都判断过：自动收尾，别再挂未读
     if (chatBusy) {                                    // 前台正聊着：等会儿
       if (triageTimer) clearTimeout(triageTimer);
       triageTimer = setTimeout(() => { triageTimer = null; triageRun(); }, 90 * 1000);
@@ -9906,18 +11526,34 @@
     }
     fresh.forEach(m => { m.tried = Date.now(); });
     saveDB();
-    const lines = fresh.slice(-8).map((m, i) =>
-      (i + 1) + '. [' + String(m.src || '').toUpperCase() + '] ' + (m.name || '?') + '：' + m.text
-      + (m.unread > 1 ? '（连发 ' + m.unread + ' 条）' : '') + (m.at ? '（' + new Date(m.at).toTimeString().slice(0, 5) + '）' : '')
-      + '  id=' + m.id).join('\n');
-    const sys = personaText()
-      + '\n\n[当前情况] ' + chatContext('守信箱')
-      + '\n\n[能力] 你有工具权限：notify_user 弹泡+发通知，inbox_read 再看一遍信箱，inbox_ack 把看过的收起来。'
+    const nc = notifyCfg();
+    const tierTag = m => {
+      const t = PURE.qqTriage ? PURE.qqTriage({
+        message_type: (m.to && m.to.type) || m.message_type,
+        mentionMe: m.mentionMe, atMe: m.atMe, text: m.text
+      }) : null;
+      m.tier = t ? t.tier : 'ignore';
+      return m.tier === 'reply' ? '要回' : m.tier === 'group-mention' ? '群@' : '不用管';
+    };
+    const lines = fresh.slice(-8).map((m, i) => {
+      const locally = nc.reminded[m.id] && (Date.now() - nc.reminded[m.id] < 60000);
+      return (i + 1) + '. [' + String(m.src || '').toUpperCase() + '] [' + tierTag(m) + '] ' + (m.sourceLabel || m.name || '?') + '：' + m.text
+        + (m.unread > 1 ? '（连发 ' + m.unread + ' 条）' : '') + (m.at ? '（' + new Date(m.at).toTimeString().slice(0, 5) + '）' : '')
+        + (locally ? '（本地已提醒，别再 notify_user）' : '')
+        + '  id=' + m.id;
+    }).join('\n');
+    const memSection = memoryPromptSection('QQ 值守 群消息 好友消息 摘要 ' + lines.slice(0, 1200), { fallback: true });
+    const sys = personaBundleText('守信箱')
+      + memSection
+      + '\n\n[能力] 你只有一个主动工具 notify_user（弹泡+通知）。不要调用 inbox_read/inbox_ack，'
+      + '消息由系统自动收尾，也不要在回复里要求主人点确认。'
       + TRIAGE_POLICY + '\n\n信箱现在有 ' + fresh.length + ' 条：\n' + lines;
     try {
       a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
                  { title: 'QQ 值守', quiet: true, triage: true });
     } catch (e) { return 0; }
+    // 已把本批交给模型判断：自动标已读并清托盘未读（免打扰时保留，等解除汇总）
+    autoAckInbox(items);
     return 1;
   }
   let triageTimer = null;
@@ -9951,8 +11587,9 @@
       if (!ok) return;
       const a = api();
       if (!a || typeof a.agent_bg !== 'function' || !chatReady() || chatBusy) return;
-      const sys = personaText()
-        + '\n\n[当前情况] ' + chatContext('巡空间')
+      const memSection = memoryPromptSection('QQ 空间 好友动态 熟人近况', { fallback: true });
+      const sys = personaBundleText('巡空间')
+        + memSection
         + '\n\n[能力] 你有工具权限，qq_qzone 能读空间动态；notify_user 能喊他。'
         + ZONE_POLICY;
       try { a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
@@ -10225,6 +11862,13 @@
     streamClear();
     if (!c) return;
     const text = String(full || streamText || '');
+    if (c.mode === 'stream' && typeof c.shouldEscalate === 'function'
+        && c.shouldEscalate(text) && typeof c.escalate === 'function') {
+      // 不落这条“我发不了”的流式回复，直接转 Agent 带工具重试；忙碌态由 agent 接管。
+      chatRender();
+      c.escalate(text);
+      return;
+    }
     pushMsg('pet', text, think ? { think: think, secs: secs } : null);
     c.finish(text);
     chatRender();
@@ -10237,8 +11881,8 @@
     streamCtx = null;
     streamClear();
     if (!c) return;
-    pushMsg('err', '没连上：' + String(msg || '未知错误'));
-    setExp('流汗', 2200);
+    pushMsg('err', '没连上：' + friendlyNetError(msg || '未知错误'));
+    setExp('哭', 3200);
     chatRender();
     c.done();
   };
@@ -10806,6 +12450,16 @@
     return true;
   }
 
+  /* v199 F5：读类问句先跑本地读工具，把权威摘要塞进上下文（不依赖模型猜）。 */
+  function localReadBlock(tag) {
+    const fn = TOOL_IMPL[tag];
+    if (typeof fn !== 'function') return '';
+    let r = null;
+    try { r = fn.call(TOOL_IMPL, {}); } catch (e) { return ''; }
+    if (!r || r.ok === false || !r.summary) return '';
+    return '[本地读取·权威数据] ' + String(r.summary);
+  }
+
   function chatSend(text, mini, userMeta, startCbArg, attach) {
     const pick = Array.isArray(attach) ? attach.filter(f => f && f.path).slice(0, 6) : [];
     const rawIn = String(text || '').trim();
@@ -10813,6 +12467,7 @@
     const inMini = !!mini;
     if (!raw) return false;
     // 对方开口了：重置关心计时，顺手抽一次情绪关键词
+    markInteract();
     careTouch();
     careUserChat();
     userAffectKeyword(raw);
@@ -10834,6 +12489,9 @@
         return true;
       }
       memPendingDelete = null;
+    }
+    if (/(?:写|来篇|生成|补一篇).{0,4}(?:睡前)?日记|睡前日记|今日日记|今天的日记/.test(raw)) {
+      return chatDiary(raw, inMini, userMeta);
     }
     /* v178：明确记忆请求在模型配置检查之前走本地，没 Key 也能记住 */
     const memIntent = PURE.memoryIntentOf ? PURE.memoryIntentOf(raw) : null;
@@ -10890,16 +12548,37 @@
 
     const aNow = api();
     const canAct = !!(aNow && typeof aNow.agent_chat === 'function');
-    const useAgent = canAct && wantsTools(raw);
+    const tg = toolTag(raw);
+    // v216：QQ/微信代发、空间/群记录等插件动作必须进 Agent 循环；
+    // “帮我发个消息”这种省略对象的说法结合最近 QQ 上下文也认。
+    const recentPluginText = getChat().slice(-8)
+      .map(m => (m && m.text) || '').join(' ');
+    const pIntent = pluginIntent(raw, { recent: recentPluginText });
+    // v218：学习/娱乐时长、学了什么、课表与学习汇总同样必须进带工具的 Agent，
+    // 否则纯流式轮看不到 day_log/day_report/day_brief，会误回“没工具、先存着”。
+    const sIntent = studyIntent(raw, { recent: recentPluginText });
+    const aIntent = actionFollowIntent(raw, { recent: recentPluginText });
+    const useAgent = canAct && (wantsTools(raw) || !!tg || !!pIntent || !!sIntent || !!aIntent);
+    const rq = readTag(raw);
+    const readBlock = rq ? localReadBlock(rq) : '';
     const sumText = ctxState().text;
-    const sys = personaText() + '\n\n[当前情况] ' + chatContext(raw)
-      + (sumText ? '\n\n[前情摘要] ' + sumText : '')
-      + (useAgent
-        ? '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页。'
-          + '要动数据就直接调工具，别只嘴上答应；做完用你自己的语气说结果，不要复述参数。'
-          + '拿不准指的是哪一条时先查再问，不要自己编。'
-        : '\n\n[这一轮只是聊天] 手上没有工具，改不了数据。'
-          + '如果对方要你记事 / 定提醒，就说一句「说个『提醒我…』我就记下」，别假装已经记了。');
+    const authorityBlock = authorityContextBlock();
+    const agentCap = '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页、通过插件发 QQ/微信。'
+      + '要动数据或代发消息就直接发起对应工具调用，别只嘴上答应；工具返回 need_approve 后，才告诉用户确认卡已出现并等待授权。'
+      + '没有真实工具调用和返回，不得声称“已递出、已发送、确认卡已弹出”；参数不足时先调用查询工具或明确询问缺的信息。'
+      + '承接上一轮的“发你好、再试试、确认允许”等短句时，结合对话历史补全对象与内容，不要要求用户必须说固定关键词。'
+      + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。';
+    const chatCap = '\n\n[本轮为快速闲聊] 这一路不直接执行写入；当对方要记事、报学习时长、查课表或明确要求 QQ/微信代发时，'
+      + '系统会自动切到带工具和确认卡的执行模式。你可以自然回应或说明即将处理，'
+      + '但不要输出 <tool name="..."> 这类文本伪工具调用，不要假装已经调用工具、已经发送或确认卡已经弹出；'
+      + '也不要说自己没有工具、加不进去，或让用户稍后手动补。';
+    const toolBlock = recentToolBlock(3);
+    const baseSys = personaBundleText(raw)
+      + (sumText ? '\n\n[前情摘要·可能过期] ' + sumText : '')
+      + (authorityBlock ? '\n\n' + authorityBlock : '')
+      + (readBlock ? '\n\n' + readBlock + '（以上数字来自本地记录，直接采用，不要自己另算）' : '')
+      + toolBlock;
+    const sys = baseSys + (useAgent ? agentCap : chatCap);
     const msgs = [{ role: 'system', content: sys }];
     ctxTail()
       .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant',
@@ -10997,22 +12676,35 @@
       return true;
     }
     // 思考模式跟着这次请求走，不改动已保存的接口配置（v138）
-    const callCfg = Object.assign({}, chatCfg(), { think: ctxCfg().think ? 1 : 0 });
+    const callCfg = Object.assign({}, chatCfg(), { think: ctxCfg().think ? 1 : 0, tool_tag: tg });
 
     // 要动手就走 Agent 循环；只是闲聊就走纯流式，首字快、省一轮 token
-    if (useAgent) {
+    let escalated = false;
+    const agentRun = () => {
       streamCtx = { finish: finish, done: done, raw: raw, req: reqId, mode: 'agent' };
       streamBegin();
       let started = null;
       try { started = a.agent_chat(msgs, callCfg, WIN_TAG, reqId); }
       catch (e) { started = { ok: false, err: (e && e.message) || String(e) }; }
       return startCall(started);
-    }
+    };
+    if (useAgent) return agentRun();
 
     // 其次流式：字一个个出来；原生侧没这个方法就退回一次性请求
     if (typeof a.chat_stream === 'function') {
       // 先铺好承载块再发请求，否则头几个 chunk 会因为没地方写被丢掉
-      streamCtx = { finish: finish, done: done, raw: raw, req: reqId, mode: 'stream' };
+      streamCtx = {
+        finish: finish, done: done, raw: raw, req: reqId, mode: 'stream',
+        // v216：流式轮没有插件工具，若模型用“发不了/只能看”把代发推回去，
+        // 在落库前截下这一轮，带 Agent 工具循环重跑一次（全程只升一次）。
+        shouldEscalate: text => !escalated && canAct &&
+          (escalatedReply(text) || unsupportedActionClaim(text) || !!leakedToolName(text)),
+        escalate: () => {
+          escalated = true;
+          msgs[0].content = baseSys + agentCap;
+          agentRun();
+        }
+      };
       streamBegin();
       let started = null;
       try { started = a.chat_stream(msgs, callCfg, WIN_TAG, reqId); }
@@ -11030,16 +12722,27 @@
 
     Promise.resolve(req).then(res => {
       if (!res || !res.ok) {
-        pushMsg('err', '没连上：' + ((res && res.err) || '未知错误'));
+        pushMsg('err', '没连上：' + friendlyNetError((res && res.err) || '未知错误'));
         setExp('流汗', 2200);
         return;
       }
       const text = String(res.text || '');
+      // v199 F5：纯聊天被「手上没工具」堵回去时，带工具重试一轮（替换原回复，不追加第二条，一轮只升一次）
+      if (!escalated && canAct && (escalatedReply(text) || unsupportedActionClaim(text) || !!leakedToolName(text))) {
+        escalated = true;
+        const arr = getChat();
+        const at = arr.findIndex(x => x && x.role === 'pet' && String(x.text) === text);
+        if (at >= 0) arr.splice(at, 1);
+        msgs[0].content = baseSys + agentCap;
+        agentRun();
+        return;
+      }
       pushMsg('pet', text);
       finish(text);
     }).catch(err => {
       pushMsg('err', '出错了：' + ((err && err.message) || err));
     }).then(() => {
+      if (escalated) return;   // 已转 agent，忙碌态由 agent 收尾接管
       done();
       chatRender();
     });
@@ -11185,6 +12888,16 @@
     /* 旧消息 HTML、编辑表单和发送监听已撤掉；Vue 聊天接管，下面只留计划卡和审批卡的业务分发。 */
     const chatLogEl = $('chatLog');
     if (chatLogEl) chatLogEl.addEventListener('click', e => {
+      const jw = e.target.closest('[data-jwgl-act]');
+      if (jw) {
+        const act = jw.dataset.jwglAct;
+        if (act === 'open') jwglCardOpen();
+        else if (act === 'retry') jwglCardRetry();
+        else if (act === 'merge') jwglCardMerge();
+        else if (act === 'replace') jwglCardReplace();
+        else if (act === 'cancel') jwglCardCancel();
+        return;
+      }
       const pb = e.target.closest('[data-pl-act]');
       if (pb) {
         const id = pb.dataset.pl, act = pb.dataset.plAct;
@@ -11268,7 +12981,10 @@
       panel.querySelectorAll('.cfg-g').forEach(s => s.classList.toggle('on', s.dataset.g === g));
       const body = panel.querySelector('.cfg-body');
       if (body) body.scrollTop = 0;
-      if (g === 'tool') renderChatHist();
+      if (g === 'tool') {
+        renderChatHist();
+        renderApprovalPerms();
+      }
     }
     if (panel) {
       const nav = panel.querySelector('.cfg-nav');
@@ -11549,7 +13265,65 @@
     const tdc = $('tdClearDone');
     if (tdc) tdc.addEventListener('click', () => clearDone());
 
+    $('todoList').addEventListener('submit', e => {
+      const form = e.target.closest('[data-entry-form]');
+      if (!form) return;
+      e.preventDefault();
+      const input = form.querySelector('[data-entry-input]');
+      const text = String((input && input.value) || '').trim().slice(0, 120);
+      const t = DB.todos.find(x => x.id === form.dataset.entryForm);
+      if (!text || !t) return;
+      if (!Array.isArray(t.entries)) t.entries = [];
+      const d = new Date();
+      const at = pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' '
+        + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      snapshot();
+      t.entries.push({ id: 'te-' + uid(), text, done: false, at,
+                       createdAt: Date.now() });
+      t.rev = Number(t.rev || 0) + 1;
+      expandedTodoIds.add(t.id);
+      saveDB();
+      renderTodo();
+    });
+
     $('todoList').addEventListener('click', e => {
+      const expand = e.target.closest('[data-expand]');
+      if (expand) {
+        const id = expand.dataset.expand;
+        if (expandedTodoIds.has(id)) expandedTodoIds.delete(id);
+        else expandedTodoIds.add(id);
+        renderTodo();
+        return;
+      }
+      const entryDel = e.target.closest('[data-entry-del]');
+      if (entryDel) {
+        const panel = entryDel.closest('[data-entry-panel]');
+        const t = panel && DB.todos.find(x => x.id === panel.dataset.entryPanel);
+        if (t && Array.isArray(t.entries)) {
+          snapshot();
+          t.entries = t.entries.filter(x => x.id !== entryDel.dataset.entryDel);
+          t.rev = Number(t.rev || 0) + 1;
+          saveDB();
+          renderTodo();
+        }
+        return;
+      }
+      const entryToggle = e.target.closest('[data-entry-toggle]');
+      if (entryToggle) {
+        const panel = entryToggle.closest('[data-entry-panel]');
+        const t = panel && DB.todos.find(x => x.id === panel.dataset.entryPanel);
+        const entry = t && Array.isArray(t.entries)
+          && t.entries.find(x => x.id === entryToggle.dataset.entryToggle);
+        if (entry) {
+          snapshot();
+          entry.done = !entry.done;
+          entry.doneAt = entry.done ? Date.now() : 0;
+          t.rev = Number(t.rev || 0) + 1;
+          saveDB();
+          renderTodo();
+        }
+        return;
+      }
       const schedule = e.target.closest('[data-todo-schedule]');
       if (schedule) {
         editTodoSchedule($('mainTodoForm'), DB.todos.find(t => t.id === schedule.dataset.todoSchedule));
@@ -11793,12 +13567,17 @@
     if (kind === 'today') {
       const ids = s.today || [];
       const list = (s.todos || []).filter(t => ids.indexOf(t.id) >= 0);
+      // v211 / 总表 13.3：今天页只放今天待办与打卡；下一节课/截止由聊天气泡与
+      // 专门的课表卡承载，不再作为今天列表头部数据下发。
       return {
-        next: s.next ? { name: s.next.name || '', meta: s.next.meta || '' } : null,
-        due: s.due ? { name: s.due.name || '', diff: Number(s.due.diff) || 0 } : null,
         items: list.map(t => ({ id: t.id, text: t.text, when: t.when || '',
           od: (s.overdue || []).indexOf(t.id) >= 0 })),
-        cks: (s.cks || []).map(x => ({ name: x.name, done: !!x.done }))
+        cks: (s.cks || []).map(x => ({ name: x.name, done: !!x.done })),
+        sprints: (s.sprints || []).map(x => ({
+          id: x.id, title: x.title, dayIndex: Number(x.dayIndex) || 0,
+          totalDays: Number(x.totalDays) || 0, doneDays: Number(x.doneDays) || 0,
+          streak: Number(x.streak) || 0, remainingDays: Number(x.remainingDays) || 0
+        }))
       };
     }
     const all = (s.todos || []).filter(t => !t.done);
@@ -11807,7 +13586,10 @@
       const group = d && d < ds ? 'od' : (!d || d === ds ? 'td' : 'later');
       const when = [todoScheduleLabel(t.date || ''), t.at ? ('提醒 · ' + todoScheduleLabel(String(t.at).slice(0, 10))
         + ' ' + String(t.at).slice(11, 16)) : ''].filter(Boolean).join(' · ');
-      return { id: t.id, text: t.text, when: when, od: group === 'od', group: group };
+      return { id: t.id, text: t.text, when: when, od: group === 'od', group: group,
+        entryTotal: Number(t.entryTotal) || (Array.isArray(t.entries) ? t.entries.length : 0),
+        entryDone: Number(t.entryDone) || 0,
+        entries: Array.isArray(t.entries) ? t.entries : [] };
     });
     return { items: items };
   }
@@ -12094,6 +13876,40 @@
     cwBadges();
     setTimeout(refreshHitRects, 30);
   }
+
+  // v211 / 总表 13.8：居中放大窗。URL 带 page 时打开即落到对应 cw 页；
+  // 已开的窗口由后端 evaluate __bigGoto 切页。⤢ 按钮统一事件委托。
+  window.__bigGoto = function (p) {
+    try {
+      if (p && p !== 'chat') cwShow(p);
+      else cwShow('chat');
+    } catch (e) { /* cw 尚未初始化时忽略 */ }
+  };
+  (function bootBigPage() {
+    let p = null;
+    try { p = new URLSearchParams(location.search).get('page'); } catch (e) { p = null; }
+    if (!CHAT_ONLY || !p || p === 'chat') return;
+    let tries = 0;
+    const iv = setInterval(() => {
+      tries += 1;
+      if (typeof cwShow === 'function' && window.__cwPages) {
+        clearInterval(iv);
+        try { cwShow(p); } catch (e) { /* ignore */ }
+      } else if (tries > 40) {
+        clearInterval(iv);
+      }
+    }, 150);
+  })();
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-open-big]') : null;
+    if (!b) return;
+    try {
+      const p = (typeof cwAt !== 'undefined' && cwAt && cwAt !== 'chat') ? cwAt : null;
+      const api = window.pywebview && window.pywebview.api;
+      if (api && api.open_big) api.open_big(p);
+    } catch (err) { /* 原生桥未就绪时静默 */ }
+  });
+
   function cwCloseDrawer() {
     const was = document.body.classList.contains('cw-navopen');
     document.body.classList.remove('cw-navopen');
@@ -12148,6 +13964,26 @@
           .then(() => { wend.disabled = false; });
         return;
       }
+      const entryDel = e.target.closest('#cwPages [data-entry-del]');
+      if (entryDel) {
+        const panel = entryDel.closest('.cwp-sub');
+        const form = panel && panel.querySelector('[data-entry-form]');
+        if (form) {
+          cwApply({ kind: 'todo_entry_delete', id: form.dataset.entryForm,
+                     entry_id: entryDel.dataset.entryDel });
+        }
+        return;
+      }
+      const entryToggle = e.target.closest('#cwPages [data-entry-toggle]');
+      if (entryToggle) {
+        const panel = entryToggle.closest('.cwp-sub');
+        const form = panel && panel.querySelector('[data-entry-form]');
+        if (form) {
+          cwApply({ kind: 'todo_entry_toggle', id: form.dataset.entryForm,
+                     entry_id: entryToggle.dataset.entryToggle });
+        }
+        return;
+      }
       const done = e.target.closest('#cwPages [data-done]');
       if (done) {
         done.disabled = true;
@@ -12197,6 +14033,17 @@
     });
     const back = $('cwpBack');
     if (back) back.addEventListener('click', () => cwShow('chat'));
+    document.addEventListener('submit', e => {
+      const form = e.target.closest && e.target.closest('#cwPages [data-entry-form]');
+      if (!form) return;
+      e.preventDefault();
+      const input = form.querySelector('[data-entry-input]');
+      const text = String((input && input.value) || '').trim();
+      if (!text) return;
+      cwApply({ kind: 'todo_entry_add', id: form.dataset.entryForm, text }).then(r => {
+        if (r && r.ok) form.reset();
+      });
+    });
     bindTodoForms();
     const rc = $('cwFxRecall');
     if (rc) {
@@ -12265,6 +14112,7 @@
     bindCwNav();
     bindWeekly();
     bindCompanion();
+    bindUsage();
     bindPersona();
     chatRender();
     chipsRefresh(); stRefresh();
@@ -12329,9 +14177,12 @@
     bindWeek();
     bindWeekly();
     bindCompanion();
+    bindUsage();
     renderToday();
     chipsRefresh(); stRefresh();
     setInterval(chipsRefresh, 60000);
+    startReminderWatch();
+    document.addEventListener('click', markInteract, { once: false });
     // 独立窗口里聊的话要能看见：它写盘后 localStorage 变了，这里跟着刷聊天记录
     window.addEventListener('storage', e => {
       if (!e || e.key !== KEY || !e.newValue || streamCtx) return;

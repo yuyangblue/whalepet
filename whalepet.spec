@@ -69,6 +69,8 @@ a = Analysis(
     excludes=[
         "tkinter", "unittest", "pydoc_data", "test",
         "numpy", "scipy", "pandas", "matplotlib",
+        # v207：字体子集化只在构建期使用，运行时读静态 woff2，无需这些库
+        "fontTools", "brotli", "lxml",
         # PIL 只用来读托盘图标（PNG/ICO），这些图像插件用不上：
         # _avif 一个就 7.7MB。Pillow 导入插件失败会自动跳过，不影响功能。
         "PIL._avif", "PIL._webp", "PIL._imagingcms", "PIL._imagingtk",

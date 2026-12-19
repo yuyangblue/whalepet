@@ -26,13 +26,16 @@ from datetime import date, datetime, timedelta
 PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply',
             'focus_start', 'focus_pause', 'focus_resume', 'focus_end', 'focus_cancel', 'focus_decide',
             'memory_add', 'memory_delete', 'memory_update',
-            'todo_delete', 'due_add', 'due_update', 'due_delete',
+            'todo_delete', 'todo_entry_add', 'todo_entry_toggle', 'todo_entry_delete',
+            'due_add', 'due_update', 'due_delete',
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
             'mistake_add', 'mistake_delete', 'mistake_review',
             'checkin_add', 'checkin_mark',
             'schedule_add', 'schedule_update', 'schedule_delete',
             'goal_add', 'goal_update',
-            'persona_set')
+            'persona_set', 'persona_undo', 'aff_sync',
+            'day_log', 'diary_save',
+            'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report')
 
 _AT_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
 _SHORT_AT_RE = re.compile(r'^(\d{1,2}):([0-5]\d)$')
@@ -302,9 +305,72 @@ PERSONA_TONES = ('warm', 'calm', 'cool')
 PERSONA_TONE_LABEL = {'warm': '黏人', 'calm': '平和', 'cool': '干脆'}
 PERSONA_CLING_LABEL = ('从不', '偶尔', '常常')
 
+# v201 内核层：写死在代码里，不可改、设置页只读展示。
+# 定「她是谁」——认你、不装、不谄媚、说话有分寸；表达层（口癖/称呼/撒娇频率/偏好）
+# 才是她自己能改的部分。
+PERSONA_CORE = ['认你', '不装', '不谄媚', '说话有分寸']
+PERSONA_LOG_KEEP = 20
+AFFINITY_MIN, AFFINITY_MAX = 0, 100
+
+
+def _norm_log(value):
+    if not isinstance(value, list):
+        return []
+    out = []
+    for e in value:
+        if isinstance(e, dict) and e.get('what'):
+            out.append({'at': str(e.get('at') or '')[:20],
+                        'what': str(e.get('what'))[:120],
+                        'why': str(e.get('why') or '')[:120],
+                        'snapshot': e.get('snapshot') if isinstance(e.get('snapshot'), dict) else None})
+    return out[-PERSONA_LOG_KEEP:]
+
+
+def _norm_affinity(value):
+    try:
+        a = int(value)
+    except (TypeError, ValueError):
+        a = 0
+    return max(AFFINITY_MIN, min(AFFINITY_MAX, a))
+
+
+AFF_DAY_CAP = 14
+_AFF_DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def aff_norm(value):
+    """关系值的每日上限台账（对应前端 DB.aff）。
+
+    v 0..100；gain 为当天已涨；day 为 gain 所属日期；lastDay 为最后互动日（用于跨天衰减）。
+    兼容旧版裸数字 affinity。
+    """
+    if isinstance(value, bool):
+        value = 0
+    if isinstance(value, (int, float)):
+        return {'v': _norm_affinity(value), 'gain': 0, 'day': '', 'lastDay': ''}
+    if not isinstance(value, dict):
+        return {'v': 0, 'gain': 0, 'day': '', 'lastDay': ''}
+
+    def _int(key, lo, hi):
+        try:
+            n = int(value.get(key) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        return max(lo, min(hi, n))
+
+    day = str(value.get('day') or '')[:10]
+    last_day = str(value.get('lastDay') or '')[:10]
+    if not _AFF_DAY_RE.match(day):
+        day = ''
+    if not _AFF_DAY_RE.match(last_day):
+        last_day = ''
+    return {'v': _int('v', AFFINITY_MIN, AFFINITY_MAX),
+            'gain': _int('gain', 0, AFF_DAY_CAP),
+            'day': day, 'lastDay': last_day}
+
 
 def persona_norm(value):
-    """把库里或老档里的性格设定收敛成四件套；坏值退回默认，不回抛。"""
+    """把库里或老档里的性格设定收敛成四件套 + 留痕 + 关系值；坏值退回默认，不回抛。"""
     p = value if isinstance(value, dict) else {}
     nick = p.get('nick')
     nick = nick.strip()[:12] if isinstance(nick, str) else PERSONA_DEF['nick']
@@ -319,13 +385,30 @@ def persona_norm(value):
         cling = PERSONA_DEF['cling']
     extra = p.get('extra')
     extra = extra.strip()[:200] if isinstance(extra, str) else PERSONA_DEF['extra']
-    return {'nick': nick, 'tone': tone, 'cling': cling, 'extra': extra}
+    raw_aff = p.get('aff')
+    aff = aff_norm(raw_aff)
+    # aff 对象缺 v（或根本是旧档）时，用旧标量 affinity 兜底，保持一致
+    if not isinstance(raw_aff, dict) or raw_aff.get('v') is None:
+        aff['v'] = _norm_affinity(p.get('affinity'))
+    return {'nick': nick, 'tone': tone, 'cling': cling, 'extra': extra,
+            'log': _norm_log(p.get('log')),
+            'aff': aff, 'affinity': aff['v']}
+
+
+def persona_snapshot(p):
+    """改动前的表达层快照，撤回时整份还原（不含 log/affinity）。"""
+    p = persona_norm(p)
+    return {'nick': p['nick'], 'tone': p['tone'], 'cling': p['cling'], 'extra': p['extra']}
 
 
 def persona_apply(cur, args):
-    """面板四件套：只改传来的字段，空串表示清掉；返回 (新配置, 改动说明)。"""
+    """面板四件套：只改传来的字段，空串表示清掉；返回 (新配置, 改动说明)。
+
+    每次改动留一条痕：改了什么、什么时候、因为你哪句话；带改动前快照，可一键撤回。
+    """
     p = persona_norm(cur)
     a = args if isinstance(args, dict) else {}
+    snapshot = persona_snapshot(p)
     changed = []
     if a.get('nick') is not None:
         v = str(a.get('nick') or '').strip()[:12]
@@ -349,7 +432,26 @@ def persona_apply(cur, args):
         if v != p['extra']:
             p['extra'] = v
             changed.append('设定已更新' if v else '设定已清空')
+    if changed:
+        p['log'].append({'at': time.strftime('%Y-%m-%d %H:%M'),
+                         'what': '、'.join(changed),
+                         'why': str(a.get('why') or '').strip()[:120],
+                         'snapshot': snapshot})
+        p['log'] = p['log'][-PERSONA_LOG_KEEP:]
     return p, changed
+
+
+def persona_undo(cur):
+    """撤回上一条表达层改动；返回 (新配置, 是否成功, 说明)。"""
+    p = persona_norm(cur)
+    if not p['log']:
+        return p, False, '还没有可以撤回的改动'
+    last = p['log'].pop()
+    snap = last.get('snapshot') or {}
+    for k in ('nick', 'tone', 'cling', 'extra'):
+        if k in snap:
+            p[k] = snap[k]
+    return p, True, '已撤回：' + (last.get('what') or '上一条改动')
 
 
 # ---------------------------------------------------------------- 记忆文本（port 自 app.js v120 记忆文件模型）
@@ -406,20 +508,49 @@ def mem_active(items):
     return [x for x in items if isinstance(x, dict) and not x.get('deleted')]
 
 
-def mem_add_item(items, text, source):
+def mem_add_item(items, text, source, attrs=None):
     line = mem_key(str('' if text is None else text)[:200])
     if not line:
         return None
+    extra = attrs if isinstance(attrs, dict) else {}
     for it in items:
         if isinstance(it, dict) and it.get('deleted') and mem_key(it.get('text')) == line:
             it['deleted'] = False
     for it in mem_active(items):
         if mem_key(it.get('text')) == line:
+            # 同一事实被不同来源再次确认时，保留最高权重/置信并合并标签，不新建重复行。
+            try:
+                it['weight'] = max(int(it.get('weight') or 3), int(extra.get('weight') or 3))
+                it['confidence'] = max(float(it.get('confidence') or 0.6),
+                                       float(extra.get('confidence') or 0.6))
+            except (TypeError, ValueError):
+                pass
+            for key in ('tags', 'aliases'):
+                old = it.get(key) if isinstance(it.get(key), list) else []
+                new = extra.get(key) if isinstance(extra.get(key), list) else []
+                merged = list(dict.fromkeys([str(x) for x in old + new if str(x or '').strip()]))
+                it[key] = merged
+            for key in ('diaryKey', 'diaryDay', 'facts'):
+                if extra.get(key) not in (None, '', [], {}):
+                    it[key] = extra.get(key)
+            if source and not it.get('source'):
+                it['source'] = source
             return it
+    try:
+        weight = int(extra.get('weight') or 3)
+        confidence = float(extra.get('confidence') if extra.get('confidence') is not None else 0.6)
+    except (TypeError, ValueError):
+        weight, confidence = 3, 0.6
     it = {'id': 'm' + format(int(time.time() * 1000), 'x') + secrets.token_hex(1),
-          'text': line, 'kind': 'fact', 'tags': [], 'aliases': [], 'confidence': 0.6,
-          'weight': 3, 'createdAt': datetime.now().isoformat(), 'lastUsedAt': None,
-          'uses': 0, 'source': source or 'chat', 'expiresAt': None,
+          'text': line, 'kind': str(extra.get('kind') or 'fact'),
+          'tags': [str(x) for x in extra.get('tags', []) if str(x or '').strip()] if isinstance(extra.get('tags', []), list) else [],
+          'aliases': [str(x) for x in extra.get('aliases', []) if str(x or '').strip()] if isinstance(extra.get('aliases', []), list) else [],
+          'confidence': max(0.0, min(1.0, confidence)), 'weight': max(1, min(5, weight)),
+          'createdAt': datetime.now().isoformat(), 'lastUsedAt': None,
+          'uses': 0, 'source': source or 'chat', 'expiresAt': extra.get('expiresAt'),
+          'diaryKey': str(extra.get('diaryKey') or ''),
+          'diaryDay': str(extra.get('diaryDay') or ''),
+          'facts': extra.get('facts') if isinstance(extra.get('facts'), dict) else {},
           'deleted': False, 'deletedAt': None}
     items.append(it)
     return it
@@ -554,6 +685,17 @@ def plan_evening(ctx):
             continue
         cands.append({'id': t.get('id') or '', 'text': trim_text(t.get('text'), 24),
                       'w': 0 if overdue else (1 if t.get('at') else 2), 'date': d})
+    # v200 F1：目标未完成步骤排在「过期待办之后、今日待办之前」，块带 goalId/stepIndex，
+    # 勾掉对应待办时联动标步骤完成。
+    for g in (c.get('goals') or []):
+        if not isinstance(g, dict) or g.get('status') == 'done':
+            continue
+        for si, s in enumerate(g.get('steps') or []):
+            if not isinstance(s, dict) or s.get('done'):
+                continue
+            glabel = trim_text('「%s」·%s' % (g.get('title') or '', s.get('text') or ''), 24)
+            cands.append({'id': '', 'text': glabel, 'w': 1, 'date': today,
+                           'goalId': g.get('id') or '', 'stepIndex': si})
     cands.sort(key=lambda x: (x['w'], x['date']))
 
     blocks, used, cur = [], set(), from_
@@ -573,10 +715,12 @@ def plan_evening(ctx):
         if not pick:
             break
         used.add(pick['text'])
+        src = 'mistake' if pick['w'] == -1 else ('overdue' if pick['w'] == 0 else ('goal' if pick['w'] == 1 else 'today'))
         blocks.append({'start': to_hm(cur), 'end': to_hm(cur + BLOCK), 'text': pick['text'],
                        'todo_id': pick['id'] or '',
                        'mistake_ids': pick.get('mkIds') or None,
-                       'source': 'mistake' if pick['w'] == -1 else ('overdue' if pick['w'] == 0 else 'today')})
+                       'goalId': pick.get('goalId') or '', 'stepIndex': pick.get('stepIndex'),
+                       'source': src})
         cur += BLOCK + GAP
     conflicts = [{'name': b['name'], 'start': to_hm(b['a']), 'end': to_hm(b['b'])}
                  for b in busy if b['b'] > from_ and b['a'] < to_]
@@ -647,10 +791,16 @@ class DomainService:
         todos = self._list('todos')
         rows = []
         for t in todos:
+            entries = self._todo_entries(t)
             rows.append({'id': t.get('id'), 'text': t.get('text') or '',
                          'date': t.get('date') or '', 'at': t.get('at') or '',
                          'done': bool(t.get('done')), 'when': todo_when(t),
-                         'mk': len(t.get('mkIds') or []), 'rev': int(t.get('rev') or 0)})
+                         'mk': len(t.get('mkIds') or []), 'rev': int(t.get('rev') or 0),
+                         'entryTotal': len(entries),
+                         'entryDone': sum(1 for e in entries if e.get('done')),
+                         'entries': [{'id': e.get('id'), 'text': e.get('text') or '',
+                                      'done': bool(e.get('done')), 'at': e.get('at') or ''}
+                                     for e in entries[-20:]]})
 
         def is_overdue(t):
             if t.get('done'):
@@ -745,6 +895,7 @@ class DomainService:
                             for r in reversed(today_rounds)],
             'ended': ended_view,
             'cks': cks,
+            'sprints': self.sprint_overview(tk),
             'coursesToday': courses_today,
             'revs': self.revs(),
             'source': 'python',
@@ -846,6 +997,21 @@ class DomainService:
         if sch.get('err'):
             return {'ok': False, 'err': sch['err']}
         items = self._todos()
+        # v211 / 总表 12.4：同文本 + 同一天（无日期视为同一无日期桶）且尚未完成，
+        # 视为同一条，不再追加。op_id 幂等只挡同一次调用的重试，挡不住模型换 id 再说一遍。
+        new_day = str(sch.get('date') or '')
+        if not new_day and sch.get('at'):
+            new_day = str(sch.get('at'))[:10]
+        for ex in items:
+            if ex.get('done') or str(ex.get('text') or '') != text:
+                continue
+            ex_day = str(ex.get('date') or '')
+            if not ex_day and ex.get('at'):
+                ex_day = str(ex.get('at'))[:10]
+            if ex_day == new_day:
+                return {'ok': True, 'already': True, 'id': ex.get('id'), 'text': text,
+                        'date': ex_day,
+                        'summary': '已经有一条没完成的「%s」了，不重复记' % text}
         t = {'id': new_id('t'), 'text': text, 'done': False, 'rev': 1}
         if sch.get('date'):
             t['date'] = sch['date']
@@ -872,8 +1038,24 @@ class DomainService:
         t['rev'] = int(t.get('rev') or 0) + 1
         if op.get('at'):
             t['focusAt'] = op.get('at')
+        # v200 F1：待办挂在目标步骤上时，联动把该步标完成；全部步骤走完只在摘要里提示归档，
+        # 不自动改目标状态（归档由人确认）。
+        goal_hint = ''
+        gid = t.get('goalId')
+        if gid:
+            gl = self._list('goals')
+            g = next((x for x in gl if x.get('id') == gid), None)
+            if g:
+                steps = g.get('steps') or []
+                si = t.get('stepIndex')
+                if isinstance(si, int) and 0 <= si < len(steps) and not steps[si].get('done'):
+                    steps[si]['done'] = True
+                    self._save_goals(gl, 'todo_done', op.get('op_id'))
+                    if steps and all(s.get('done') for s in steps):
+                        goal_hint = '；目标「%s」的步骤都走完了，可以在记忆与目标里归档' % (g.get('title') or '')
         rev = self._save_todos(items, 'todo_done', op.get('op_id'))
-        return {'ok': True, 'id': t.get('id'), 'summary': '已完成「%s」' % (t.get('text') or ''),
+        return {'ok': True, 'id': t.get('id'), 'summary': '已完成「%s」%s' % (t.get('text') or '', goal_hint),
+                'data': {'goalHint': goal_hint},
                 'sync': {'domain': 'todos', 'items': items, 'rev': rev,
                          'touched': [t.get('id')], 'kind': 'todo_done'}}
 
@@ -906,6 +1088,86 @@ class DomainService:
                 'summary': '已保存「%s」%s' % (t.get('text'), ' · 不提醒' if sch.get('at') == '' else ''),
                 'sync': {'domain': 'todos', 'items': items, 'rev': rev,
                          'touched': [t.get('id')], 'kind': 'todo_update'}}
+
+    @staticmethod
+    def _todo_entries(t):
+        entries = t.get('entries')
+        return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+    def _entry_row(self, text):
+        now = datetime.now()
+        return {'id': new_id('te'), 'text': text[:120], 'done': False,
+                'createdAt': int(time.time() * 1000),
+                'at': now.strftime('%m-%d %H:%M')}
+
+    def _find_entry(self, t, entry_id):
+        eid = str(entry_id or '').strip()
+        entries = self._todo_entries(t)
+        if eid:
+            return next((e for e in entries if str(e.get('id') or '') == eid), None)
+        return entries[-1] if entries else None
+
+    def _save_todo_entries(self, items, t, action, op_id):
+        t['entries'] = self._todo_entries(t)
+        t['rev'] = int(t.get('rev') or 0) + 1
+        rev = self._save_todos(items, action, op_id)
+        done_n = sum(1 for e in t['entries'] if e.get('done'))
+        return rev, done_n, len(t['entries'])
+
+    def _op_todo_entry_add(self, op):
+        text = str(op.get('text') or op.get('content') or '').strip()
+        if not text:
+            return {'ok': False, 'err': '这条子项/进展写的是什么？'}
+        items = self._todos()
+        t, fuzzy = self._pick(items, op)
+        if t is None:
+            return self._miss(op, fuzzy)
+        entry = self._entry_row(text)
+        entries = self._todo_entries(t)
+        entries.append(entry)
+        t['entries'] = entries
+        rev, done_n, total = self._save_todo_entries(
+            items, t, 'todo_entry_add', op.get('op_id'))
+        summary = '给「%s」补了一条进展（%d/%d）' % (t.get('text'), done_n, total)
+        return {'ok': True, 'id': t.get('id'), 'entry': entry, 'summary': summary,
+                'sync': {'domain': 'todos', 'items': items, 'rev': rev,
+                         'touched': [t.get('id')], 'kind': 'todo_entry_add'}}
+
+    def _op_todo_entry_toggle(self, op):
+        items = self._todos()
+        t, fuzzy = self._pick(items, op)
+        if t is None:
+            return self._miss(op, fuzzy)
+        entry = self._find_entry(t, op.get('entry_id'))
+        if entry is None:
+            return {'ok': False, 'err': '这条子项不在了'}
+        entry['done'] = not bool(entry.get('done'))
+        entry['doneAt'] = int(time.time() * 1000) if entry['done'] else 0
+        rev, done_n, total = self._save_todo_entries(
+            items, t, 'todo_entry_toggle', op.get('op_id'))
+        verb = '完成' if entry['done'] else '重新打开'
+        summary = '「%s」的子项已%s（%d/%d）' % (t.get('text'), verb, done_n, total)
+        return {'ok': True, 'id': t.get('id'), 'entry_id': entry.get('id'),
+                'done': entry['done'], 'summary': summary,
+                'sync': {'domain': 'todos', 'items': items, 'rev': rev,
+                         'touched': [t.get('id')], 'kind': 'todo_entry_toggle'}}
+
+    def _op_todo_entry_delete(self, op):
+        items = self._todos()
+        t, fuzzy = self._pick(items, op)
+        if t is None:
+            return self._miss(op, fuzzy)
+        entry = self._find_entry(t, op.get('entry_id'))
+        if entry is None:
+            return {'ok': False, 'err': '这条子项不在了'}
+        eid = entry.get('id')
+        t['entries'] = [e for e in self._todo_entries(t) if e.get('id') != eid]
+        rev, done_n, total = self._save_todo_entries(
+            items, t, 'todo_entry_delete', op.get('op_id'))
+        summary = '删掉「%s」的一条子项（剩 %d 条）' % (t.get('text'), total)
+        return {'ok': True, 'id': t.get('id'), 'entry_id': eid, 'summary': summary,
+                'sync': {'domain': 'todos', 'items': items, 'rev': rev,
+                         'touched': [t.get('id')], 'kind': 'todo_entry_delete'}}
 
     def _op_focus_recall(self, op):
         """port 自 app.js learnApplyLocal 的 focus_recall：改某轮回顾，带 base_rev 守卫。"""
@@ -1157,6 +1419,52 @@ class DomainService:
                         'end': c.get('end') or ''})
         return out
 
+    def _class_minutes_on_date(self, ds):
+        """当天实际上课分钟：把命中课程的 [start,end] 时段做并集合并。
+
+        同一时段可能因调课/合班/多周次边界存在多条记录，直接相加会重复计；
+        合并重叠区间后再求和。用户口径是“上课 + 自述自习 + 专注直接相加”，
+        这里只负责课表内部不被重复行双算。
+        """
+        spans = []
+        for c in self._courses_on_date(ds):
+            a, z = hm2min(c.get('start')), hm2min(c.get('end'))
+            if a < 0 or z <= a:
+                continue
+            spans.append((a, z))
+        if not spans:
+            return 0
+        spans.sort()
+        total = 0
+        ca, cz = spans[0]
+        for a, z in spans[1:]:
+            if a <= cz:
+                if z > cz:
+                    cz = z
+            else:
+                total += cz - ca
+                ca, cz = a, z
+        total += cz - ca
+        return total
+
+    def _focus_rows_between(self, k0, k1):
+        out = []
+        for r in self._list('focus'):
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get('d') or r.get('day') or '')[:10]
+            if k0 <= d <= k1:
+                out.append(r)
+        return out
+
+    @staticmethod
+    def _focus_min(r):
+        try:
+            return max(0, int(round(float(r.get('min') if r.get('min') is not None
+                                         else r.get('minutes')) or 0)))
+        except (TypeError, ValueError):
+            return 0
+
     def _plan_validate(self, ds, rows):
         """port 自 app.js planValidate（snap=null 分支）：日期/时段/重叠/课程冲突。"""
         if not rows:
@@ -1262,14 +1570,18 @@ class DomainService:
                     applied.append({'text': text, 'at': at, 'existed': True})
                     continue
                 items.append({'id': new_id('t'), 'text': text[:120], 'date': ds, 'at': at,
-                              'done': False, 'plan': True, 'mkIds': mids[:8], 'rev': 1})
+                              'done': False, 'plan': True, 'mkIds': mids[:8],
+                              'goalId': b.get('goalId') or '', 'stepIndex': b.get('stepIndex'),
+                              'rev': 1})
                 applied.append({'text': text, 'at': at, 'mistakes': len(mids)})
                 continue
             if any(t.get('text') == text and t.get('at') == at and not t.get('done') for t in items):
                 applied.append({'text': text, 'at': at, 'existed': True})
                 continue
             items.append({'id': new_id('t'), 'text': text[:120], 'date': ds, 'at': at,
-                          'done': False, 'plan': True, 'rev': 1})
+                          'done': False, 'plan': True,
+                          'goalId': b.get('goalId') or '', 'stepIndex': b.get('stepIndex'),
+                          'rev': 1})
             applied.append({'text': text, 'at': at})
         if not applied:
             return {'ok': False, 'err': '一条都没写进去：' + ('、'.join(skipped) or '参数不对')}
@@ -1311,7 +1623,7 @@ class DomainService:
         if not text:
             return {'ok': False, 'err': '要记什么？内容空着'}
         items = self._list('memory')
-        it = mem_add_item(items, text, 'chat')
+        it = mem_add_item(items, text, str(op.get('source') or 'chat'))
         if it is None:
             return {'ok': False, 'err': '没写进去'}
         mem_file = self._mem_file()
@@ -1369,8 +1681,13 @@ class DomainService:
                 'data': {'id': item.get('id'), 'text': new_text}, 'sync': sync}
 
     # ---------- Agent UI 工具（v189 第一批：纯 CRUD） ----------
-    def _tool_find(self, items, kw, field='text'):
-        """移植 app.js toolFind：先全等唯一命中，再包含唯一命中，否则报多条候选。"""
+    def _tool_find(self, items, kw, field='text', target_id=None):
+        """移植 app.js toolFind：ID 精确命中优先，再全等/包含唯一命中，否则报多条候选。"""
+        tid = str(target_id or '').strip()
+        if tid:
+            by_id = next((x for x in items if isinstance(x, dict) and str(x.get('id') or '') == tid), None)
+            if by_id is not None:
+                return {'hit': by_id, 'many': 1, 'cands': []}
         k = str(kw or '').strip()
         if not k:
             return {'hit': None, 'many': 0, 'cands': []}
@@ -1408,7 +1725,7 @@ class DomainService:
 
     def _op_todo_delete(self, op):
         items = self._todos()
-        r = self._tool_find(items, op.get('keyword'), 'text')
+        r = self._tool_find(items, op.get('keyword'), 'text', op.get('id'))
         if r['hit'] is None:
             msg = ('有好几条都对得上：' + '、'.join(r['cands'])) if r['many'] else '没找到这条待办'
             return {'ok': False, 'err': msg, 'summary': msg}
@@ -1645,7 +1962,7 @@ class DomainService:
 
     def _op_checkin_mark(self, op):
         items = self._list('checkin_tasks')
-        r = self._tool_find(items, op.get('keyword'), 'name')
+        r = self._tool_find(items, op.get('keyword'), 'name', op.get('id'))
         if r['hit'] is None:
             msg = ('有好几个打卡任务像：' + '、'.join(r['cands'])) if r['many'] else '没这个打卡任务'
             return {'ok': False, 'err': msg, 'summary': msg}
@@ -1675,6 +1992,749 @@ class DomainService:
         return {'ok': True, 'summary': summary, 'data': {'id': t.get('id'), 'day': tk},
                 'sync': [{'domain': 'checkin_tasks', 'items': items, 'rev': rev1, 'kind': 'checkin_mark'},
                          {'domain': 'checkins', 'items': merged, 'rev': rev2, 'kind': 'checkin_mark'}]}
+
+    # ---------- v211：每日学习自述（总表第 14 节） ----------
+    @staticmethod
+    def _daylog_row(day, raw=None):
+        row = raw if isinstance(raw, dict) else {}
+        topics = row.get('topics')
+        return {
+            'id': str(row.get('id') or new_id('d')),
+            'day': day,
+            'study_min': max(0, int(row.get('study_min') or 0)),
+            'play_min': max(0, int(row.get('play_min') or 0)),
+            'topics': [str(t) for t in topics if str(t or '').strip()]
+                      if isinstance(topics, list) else [],
+            'note': str(row.get('note') or ''),
+            'at': str(row.get('at') or ''),
+        }
+
+    def _op_day_log(self, op):
+        if all(op.get(k) in (None, '', []) for k in
+               ('study_min', 'play_min', 'topics', 'note')):
+            return {'ok': False, 'err': '要记点什么？学习/娱乐分钟、学了什么或一句话都行'}
+        day = str(op.get('day') or '')[:10]
+        if parse_day(day) is None:
+            day = today_key()
+        mode = 'set' if str(op.get('mode') or 'add') == 'set' else 'add'
+
+        def _mins(key):
+            if op.get(key) in (None, ''):
+                return None
+            try:
+                v = int(round(float(op.get(key))))
+            except (TypeError, ValueError):
+                return None
+            return max(0, min(v, 24 * 60))
+
+        study = _mins('study_min')
+        play = _mins('play_min')
+        topics_in = op.get('topics') if isinstance(op.get('topics'), list) else None
+        note_in = op.get('note')
+        if study is None and play is None and topics_in is None and not (
+                note_in is not None and str(note_in).strip()):
+            return {'ok': False, 'err': '分钟数没认出来，记得用分钟（3 小时=180）'}
+
+        days = self._map('daylog')
+        if not isinstance(days, dict):
+            days = {}
+        row = self._daylog_row(day, days.get(day))
+
+        if study is not None:
+            row['study_min'] = study if mode == 'set' else row['study_min'] + study
+        if play is not None:
+            row['play_min'] = play if mode == 'set' else row['play_min'] + play
+        if topics_in is not None:
+            clean = []
+            for t in topics_in:
+                s = str(t or '').strip()[:12]
+                if s and s not in clean:
+                    clean.append(s)
+            if mode == 'set':
+                row['topics'] = clean[:8]
+            else:
+                merged = list(row['topics'])
+                for s in clean:
+                    if s not in merged:
+                        merged.append(s)
+                row['topics'] = merged[:8]
+        if note_in is not None and str(note_in).strip():
+            row['note'] = str(note_in).strip()[:60]
+        row['at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+
+        days[day] = row
+        rev = self._save_domain('daylog', days, 'day_log', op.get('op_id'))
+        verb = '改成' if mode == 'set' else '记下了'
+        summary = '%s %s：学习 %d 分钟、娱乐 %d 分钟' % (
+            verb, day[5:], row['study_min'], row['play_min'])
+        if row['topics']:
+            summary += '（%s）' % '、'.join(row['topics'][:5])
+        return {'ok': True, 'summary': summary, 'data': dict(row),
+                'sync': {'domain': 'daylog', 'items': days, 'rev': rev, 'kind': 'day_log'}}
+
+    # ---------- 总表 §15：有期限的小计划与每日打卡 ----------
+    @staticmethod
+    def _sprint_day_parse(value, default=None):
+        d = parse_day(str(value or '')[:10])
+        if d is not None:
+            return ymd(d)
+        return default
+
+    def _sprints(self):
+        rows = self._list('sprints')
+        return [dict(x) for x in rows if isinstance(x, dict)]
+
+    def _sprint_logs(self):
+        rows = self._list('sprint_logs')
+        return [dict(x) for x in rows if isinstance(x, dict)]
+
+    def _refresh_sprints(self, today=None):
+        """过了 end 的进行中计划自动转 done；返回 (sprints, changed)。"""
+        tk = today or today_key()
+        sprints = self._sprints()
+        changed = False
+        for s in sprints:
+            end = self._sprint_day_parse(s.get('end'))
+            if s.get('status') == 'on' and end and end < tk:
+                s['status'] = 'done'
+                s['closedAt'] = tk
+                changed = True
+        return sprints, changed
+
+    def _active_sprint(self, sprints, today, sid=None):
+        sid = str(sid or '').strip()
+        if sid:
+            hit = next((s for s in sprints if str(s.get('id') or '') == sid), None)
+            if hit is not None:
+                return hit
+            return None
+        running = [s for s in sprints if s.get('status') == 'on'
+                   and str(s.get('start') or '') <= today <= str(s.get('end') or '')]
+        if running:
+            return sorted(running, key=lambda x: (str(x.get('end') or ''), str(x.get('start') or '')))[0]
+        on = [s for s in sprints if s.get('status') == 'on']
+        if on:
+            return sorted(on, key=lambda x: str(x.get('end') or ''), reverse=True)[0]
+        return sorted(sprints, key=lambda x: str(x.get('end') or ''), reverse=True)[0] if sprints else None
+
+    def _sprint_report_obj(self, sprint, logs, today=None):
+        tk = today or today_key()
+        start_s = self._sprint_day_parse(sprint.get('start'), tk)
+        end_s = self._sprint_day_parse(sprint.get('end'), start_s)
+        start_d = datetime.strptime(start_s, '%Y-%m-%d').date()
+        end_d = datetime.strptime(end_s, '%Y-%m-%d').date()
+        today_d = datetime.strptime(tk, '%Y-%m-%d').date()
+        total_days = max(1, (end_d - start_d).days + 1)
+        elapsed = max(0, min(total_days, (today_d - start_d).days + 1))
+        by_day = {str(x.get('day') or ''): x for x in logs
+                  if str(x.get('sid') or '') == str(sprint.get('id') or '')}
+        done_days = 0
+        missed_days = 0
+        for i in range(elapsed):
+            day = ymd(start_d + timedelta(days=i))
+            row = by_day.get(day) or {}
+            flag = int(row.get('done') if row.get('done') is not None else -1)
+            if flag == 1:
+                done_days += 1
+            elif flag == 0:
+                missed_days += 1
+        blank_days = max(0, elapsed - done_days - missed_days)
+        streak = 0
+        cursor = min(today_d, end_d)
+        while cursor >= start_d:
+            row = by_day.get(ymd(cursor)) or {}
+            if int(row.get('done') if row.get('done') is not None else -1) != 1:
+                break
+            streak += 1
+            cursor -= timedelta(days=1)
+        remaining = max(0, (end_d - today_d).days)
+        day_index = max(0, min(total_days, (today_d - start_d).days + 1)) if today_d >= start_d else 0
+        day_rows = []
+        for day in sorted(by_day):
+            row = by_day[day]
+            day_rows.append({'day': day, 'plan': str(row.get('plan') or ''),
+                             'note': str(row.get('note') or ''),
+                             'done': int(row.get('done') if row.get('done') is not None else -1),
+                             'at': str(row.get('at') or '')})
+        today_row = by_day.get(tk) or {}
+        today_done = int(today_row.get('done') if today_row.get('done') is not None else -1)
+        return {
+            'id': sprint.get('id'), 'title': sprint.get('title') or '',
+            'start': start_s, 'end': end_s, 'daily': sprint.get('daily') or '',
+            'why': sprint.get('why') or '', 'status': sprint.get('status') or 'on',
+            'today': tk, 'totalDays': total_days, 'dayIndex': day_index,
+            'elapsedDays': elapsed, 'doneDays': done_days, 'missedDays': missed_days,
+            'blankDays': blank_days, 'streak': streak, 'remainingDays': remaining,
+            'todayDone': today_done, 'logs': day_rows,
+        }
+
+    def sprint_overview(self, today=None):
+        """今天页打卡块使用的轻量列表；没有计划时返回空列表，不新增页面区块。"""
+        tk = today or today_key()
+        sprints, changed = self._refresh_sprints(tk)
+        if changed:
+            self._save_domain('sprints', sprints, 'sprint_auto_close', 'snapshot')
+        out = []
+        for s in sprints:
+            if s.get('status') not in ('on', 'done'):
+                continue
+            logs = [x for x in self._sprint_logs() if str(x.get('sid') or '') == str(s.get('id') or '')]
+            rep = self._sprint_report_obj(s, logs, tk)
+            if s.get('status') == 'on' or rep['end'] >= tk:
+                out.append({k: rep[k] for k in (
+                    'id', 'title', 'start', 'end', 'daily', 'status', 'dayIndex',
+                    'totalDays', 'doneDays', 'streak', 'remainingDays', 'todayDone')})
+        # 总表 §15：同一时间只突出一个当前小计划，避免多计划抢位。
+        return out[:1]
+
+    def _sprint_weekly(self, mon, sun, tk):
+        """周报区间内每个仍在执行/已结束计划的本周打卡、断档与总进度。"""
+        sprints, changed = self._refresh_sprints(tk)
+        if changed:
+            self._save_domain('sprints', sprints, 'sprint_auto_close', 'weekly_report')
+        logs = self._sprint_logs()
+        today = parse_day(tk) or date.today()
+        out = []
+        for s in sprints:
+            if s.get('status') == 'dropped':
+                continue
+            try:
+                ss = date.fromisoformat(str(s.get('start') or ''))
+                se = date.fromisoformat(str(s.get('end') or ''))
+            except ValueError:
+                continue
+            if se < mon or ss > sun:
+                continue
+            sid = str(s.get('id') or '')
+            by_day = {}
+            for row in logs:
+                if str(row.get('sid') or '') == sid:
+                    by_day[str(row.get('day') or '')] = row
+            lo = max(mon, ss)
+            hi = min(sun, se, today)
+            done_week = missed_week = blank_week = 0
+            cur = lo
+            while cur <= hi:
+                row = by_day.get(ymd(cur)) or {}
+                done = int(row.get('done') if row.get('done') is not None else -1)
+                if done == 1:
+                    done_week += 1
+                elif done == 0:
+                    missed_week += 1
+                else:
+                    blank_week += 1
+                cur += timedelta(days=1)
+            rep = self._sprint_report_obj(s, [x for x in logs if str(x.get('sid') or '') == sid], tk)
+            out.append({
+                'id': sid,
+                'title': str(s.get('title') or '小计划'),
+                'status': str(s.get('status') or 'on'),
+                'start': s.get('start'), 'end': s.get('end'),
+                'week_done': done_week,
+                'week_missed': missed_week,
+                'week_blank': blank_week,
+                'streak': rep.get('streak', 0),
+                'done_days': rep.get('doneDays', 0),
+                'total_days': rep.get('totalDays', 0),
+                'remaining_days': rep.get('remainingDays', 0),
+            })
+        out.sort(key=lambda x: (x['status'] == 'done', str(x.get('end') or '')), reverse=False)
+        return out
+
+    def _op_sprint_start(self, op):
+        title = str(op.get('title') or op.get('name') or '').strip()[:60]
+        if not title:
+            return {'ok': False, 'err': '小计划叫什么？例如“三周把离散过一遍”'}
+        tk = today_key()
+        start = self._sprint_day_parse(op.get('start'), tk)
+        end = self._sprint_day_parse(op.get('end'))
+        if end is None:
+            return {'ok': False, 'err': '要有结束日期（YYYY-MM-DD），例如三周后是哪天'}
+        if end < start:
+            return {'ok': False, 'err': '结束日期不能早于开始日期'}
+        daily = str(op.get('daily') or '').strip()[:120]
+        why = str(op.get('why') or '').strip()[:200]
+        sprints = self._sprints()
+        sprint = {'id': 's' + secrets.token_hex(7), 'title': title,
+                  'start': start, 'end': end, 'daily': daily, 'why': why,
+                  'status': 'on', 'createdAt': time.strftime('%Y-%m-%d %H:%M:%S')}
+        sprints.append(sprint)
+        rev = self._save_domain('sprints', sprints, 'sprint_start', op.get('op_id'))
+        days = (datetime.strptime(end, '%Y-%m-%d').date()
+                - datetime.strptime(start, '%Y-%m-%d').date()).days + 1
+        summary = '小计划立好了：%s，%s 到 %s 共 %d 天%s' % (
+            title, start[5:], end[5:], days, ('，每天' + daily) if daily else '')
+        return {'ok': True, 'summary': summary, 'data': dict(sprint),
+                'sync': {'domain': 'sprints', 'items': sprints, 'rev': rev,
+                          'kind': 'sprint_start'}}
+
+    def _sprint_upsert_day(self, op, default_today=None):
+        tk = default_today or today_key()
+        sprints, changed = self._refresh_sprints(tk)
+        sid = str(op.get('sid') or op.get('id') or '').strip()
+        sprint = self._active_sprint(sprints, tk, sid)
+        if sprint is None:
+            if sid:
+                return {'ok': False, 'err': '没找到这个小计划'}
+            return {'ok': False, 'err': '还没有进行中的小计划，先立一个起止日期吧'}
+        day = self._sprint_day_parse(op.get('day'), tk)
+        logs = self._sprint_logs()
+        row = next((x for x in logs
+                    if str(x.get('sid') or '') == str(sprint.get('id') or '')
+                    and str(x.get('day') or '') == day), None)
+        if row is None:
+            row = {'id': 'l' + secrets.token_hex(7), 'sid': sprint['id'], 'day': day,
+                   'plan': '', 'note': '', 'done': -1,
+                   'at': time.strftime('%Y-%m-%d %H:%M:%S')}
+            logs.append(row)
+        if 'plan' in op and op.get('plan') is not None:
+            row['plan'] = str(op.get('plan') or '').strip()[:300]
+        if 'note' in op and op.get('note') is not None:
+            row['note'] = str(op.get('note') or '').strip()[:60]
+        if op.get('done') is not None and str(op.get('done')) != '':
+            raw = op.get('done')
+            if isinstance(raw, bool):
+                flag = 1 if raw else 0
+            else:
+                try:
+                    flag = int(raw)
+                except (TypeError, ValueError):
+                    return {'ok': False, 'err': 'done 只接受 1（完成）、0（没做）或 -1（无记录）'}
+            if flag not in (-1, 0, 1):
+                return {'ok': False, 'err': 'done 只接受 -1/0/1'}
+            row['done'] = flag
+        row['at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        rev_logs = self._save_domain('sprint_logs', logs, 'sprint_day', op.get('op_id'))
+        rev_sprints = self._save_domain('sprints', sprints, 'sprint_auto_close',
+                                        op.get('op_id')) if changed else 0
+        rep = self._sprint_report_obj(sprint, logs, tk)
+        verb = {'1': '打卡', '0': '记下没完成', '-1': '更新'}[str(row['done'])]
+        summary = '%s %s已%s%s' % (
+            day[5:], str(sprint.get('title') or '小计划'), verb,
+            ('：' + row['note']) if row.get('note') else '')
+        syncs = [{'domain': 'sprint_logs', 'items': logs, 'rev': rev_logs,
+                  'kind': 'sprint_day'}]
+        if changed:
+            syncs.append({'domain': 'sprints', 'items': sprints, 'rev': rev_sprints,
+                          'kind': 'sprint_auto_close'})
+        return {'ok': True, 'summary': summary, 'data': rep, 'sync': syncs}
+
+    def _op_sprint_day(self, op):
+        return self._sprint_upsert_day(op)
+
+    def _op_sprint_check(self, op):
+        payload = dict(op or {})
+        payload['day'] = today_key()
+        # 高频打卡语法糖：没有显式传 done 时就是完成；只想改备注请走 sprint_day。
+        if payload.get('done') in (None, ''):
+            payload['done'] = 1
+        return self._sprint_upsert_day(payload)
+
+    def sprint_report(self, sid=None, active=False):
+        return self._op_sprint_report({'sid': sid, 'active': active})
+
+    def _op_sprint_report(self, op):
+        tk = today_key()
+        sprints, changed = self._refresh_sprints(tk)
+        if changed:
+            self._save_domain('sprints', sprints, 'sprint_auto_close', op.get('op_id'))
+        sid = str(op.get('sid') or '').strip()
+        active_only = bool(op.get('active')) and not sid
+        if sid:
+            sprint = self._active_sprint(sprints, tk, sid)
+        elif active_only:
+            sprint = self._active_sprint([s for s in sprints if s.get('status') == 'on'], tk)
+        else:
+            sprint = self._active_sprint(sprints, tk)
+        if sprint is None:
+            return {'ok': True, 'summary': '还没有小计划', 'data': None}
+        logs = [x for x in self._sprint_logs()
+                if str(x.get('sid') or '') == str(sprint.get('id') or '')]
+        rep = self._sprint_report_obj(sprint, logs, tk)
+        summary = '%s：第 %d/%d 天，已打 %d 天，连打 %d 天，断/空白 %d/%d 天，剩 %d 天' % (
+            rep['title'], rep['dayIndex'], rep['totalDays'], rep['doneDays'],
+            rep['streak'], rep['missedDays'], rep['blankDays'], rep['remainingDays'])
+        return {'ok': True, 'summary': summary, 'data': rep}
+
+    def day_report(self, scope='week', day=None, start=None):
+        """只读汇总：scope=day 看某一天，否则看所在周（周一起）。
+
+        v218 口径（用户拍板“直接相加”）：学习总时长 total_min =
+        上课 class_min + 自述自习 study_min + 专注计时 focus_min。
+        三者可能描述同一批学习时间（例如开着专注自习），相加会重复计，
+        这是用户明确选择的口径；返回里同时保留三个分项，便于界面标注。
+        课表内部重叠时段已在 _class_minutes_on_date 做并集去重。
+        start 可直接传区间起始日（周一口径），供周报翻周按任意周查询。
+        """
+        days = self._map('daylog')
+        if not isinstance(days, dict):
+            days = {}
+
+        def _sum(keys):
+            rows = [days[k] for k in keys if isinstance(days.get(k), dict)]
+            study = sum(int(r.get('study_min') or 0) for r in rows)
+            play = sum(int(r.get('play_min') or 0) for r in rows)
+            freq = {}
+            for r in rows:
+                for t in (r.get('topics') or []):
+                    t = str(t or '').strip()
+                    if t:
+                        freq[t] = freq.get(t, 0) + 1
+            top = sorted(freq.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+            return rows, study, play, top
+
+        def _calendar(keys):
+            """7 天（或单日）的上课/专注/自述对照，即使没有自述也返回。"""
+            frows = self._focus_rows_between(keys[0], keys[-1])
+            cal = []
+            for k in keys:
+                fr = [r for r in frows
+                      if str(r.get('d') or r.get('day') or '')[:10] == k]
+                focus_min = sum(self._focus_min(r) for r in fr)
+                class_min = self._class_minutes_on_date(k)
+                raw = days.get(k)
+                lr = self._daylog_row(k, raw) if isinstance(raw, dict) else None
+                study_min = lr['study_min'] if lr else 0
+                play_min = lr['play_min'] if lr else 0
+                cal.append({
+                    'day': k,
+                    'class_min': class_min,
+                    'focus_min': focus_min,
+                    'study_min': study_min,
+                    'play_min': play_min,
+                    'total_min': class_min + focus_min + study_min,
+                    'topics': lr['topics'] if lr else [],
+                    'note': lr['note'] if lr else '',
+                    'has_log': lr is not None,
+                })
+            return cal, frows
+
+        if str(scope or 'week') == 'day':
+            d = parse_day(str(day or start or '')) or date.today()
+            key = ymd(d)
+            cal, frows = _calendar([key])
+            c0 = cal[0]
+            r = self._daylog_row(key, days[key]) if isinstance(days.get(key), dict) else None
+            empty = r is None and not c0['focus_min'] and not c0['class_min']
+            return {'ok': True, 'scope': 'day', 'day': key, 'start': key, 'end': key,
+                    'empty': empty,
+                    'days': [r] if r else [],
+                    'calendar': cal,
+                    'focus_rounds': self._focus_round_view(frows),
+                    'study_min': c0['study_min'], 'play_min': c0['play_min'],
+                    'class_min': c0['class_min'], 'focus_min': c0['focus_min'],
+                    'total_min': c0['total_min'],
+                    'active_days': 1 if r else 0, 'avg_min': c0['total_min'],
+                    'top_topics': [(t, 1) for t in (r['topics'] if r else [])[:3]],
+                    'summary': ('这一天还没有学习记录' if empty else
+                                '上课 %d、自述 %d、专注 %d，合计 %d 分钟'
+                                % (c0['class_min'], c0['study_min'],
+                                   c0['focus_min'], c0['total_min']))}
+
+        base = parse_day(str(start or day or '')) or date.today()
+        mon, sun = week_bounds(base)
+        keys = [ymd(mon + timedelta(days=i)) for i in range(7)]
+        rows, study, play, top = _sum(keys)
+        cal, frows = _calendar(keys)
+        class_min = sum(x['class_min'] for x in cal)
+        focus_min = sum(x['focus_min'] for x in cal)
+        total_min = class_min + study + focus_min
+        pmon, _ = week_bounds(mon - timedelta(days=1))
+        pkeys = [ymd(pmon + timedelta(days=i)) for i in range(7)]
+        _, prev_study, _, _ = _sum(pkeys)
+        sprint_week = self._sprint_weekly(mon, sun, today_key())
+        return {
+            'ok': True, 'scope': 'week',
+            'start': keys[0], 'end': keys[-1], 'keys': keys,
+            'sprints': sprint_week,
+            'empty': not rows and not focus_min and not class_min,
+            'days': [self._daylog_row(k, days[k]) for k in keys
+                     if isinstance(days.get(k), dict)],
+            'calendar': cal,
+            'focus_rounds': self._focus_round_view(frows),
+            'study_min': study, 'play_min': play,
+            'class_min': class_min, 'focus_min': focus_min,
+            'total_min': total_min,
+            'active_days': len(rows), 'avg_min': round(total_min / 7),
+            'active_avg_min': round(study / len(rows)) if rows else 0,
+            'top_topics': top,
+            'prev_study_min': prev_study, 'delta_min': study - prev_study,
+            'summary': ('这周还没有学习记录' if (not rows and not focus_min and not class_min) else
+                        '本周上课 %d、自述自习 %d、专注 %d，合计学习 %d 分钟；娱乐 %d 分钟，自述记录 %d 天'
+                        % (class_min, study, focus_min, total_min, play, len(rows))),
+        }
+
+    @staticmethod
+    def _diary_clean_text(text):
+        s = re.sub(r'【[^】]{0,12}】', '', str(text or ''))
+        s = re.sub(r'https?://\S+', '', s)
+        s = re.sub(r'\s+', ' ', s).strip()
+        return s[:220]
+
+    @staticmethod
+    def _diary_is_command(text):
+        t = re.sub(r'[\s，。！？、~～!?.]+', '', str(text or ''))
+        if not t:
+            return True
+        if len(t) <= 4 and re.fullmatch(r'(你好|您好|在吗|在么|嗯+|哦+|好的?|行|可以|收到|谢谢|拜拜|晚安)', t):
+            return True
+        return bool(re.match(
+            r'^(?:请|帮我|麻烦)?(?:用QQ|在QQ|给.{0,12}(?:发|发送)|发(?:个|条)?|发送|再试|你再试试|'
+            r'总结今天|今日总结|今天总结|写日记|写个日记|睡前日记|今日日记|今天的日记|'
+            r'添加待办|加个待办|完成待办|打卡|记一下|记住|删掉|删除)', t))
+
+    @classmethod
+    def diary_chat_lines(cls, messages, day=None):
+        """只保留当天真实对话；工具回执/错误/纯指令不作为人格日记素材。"""
+        out = []
+        for m in messages or []:
+            if not isinstance(m, dict):
+                continue
+            role = str(m.get('role') or m.get('from') or '').lower()
+            if role in ('assistant', 'pet', 'whale'):
+                role = 'pet'
+            elif role in ('user', 'me', 'human'):
+                role = 'user'
+            else:
+                continue
+            at = m.get('at') or m.get('time') or m.get('created_at') or ''
+            if day and isinstance(at, str) and len(at) >= 10 and at[:10].count('-') == 2:
+                # JS toISOString 是 UTC；前端通常已按本地日过滤。这里只挡明显别的日期。
+                if at[:10] < day:
+                    continue
+            text = cls._diary_clean_text(m.get('text') or m.get('content') or '')
+            if not text or text.startswith('·') or text.startswith('{'):
+                continue
+            if cls._diary_is_command(text):
+                # 指令可计入互动轮数，但不适合作为“他说过的心事”引用。
+                out.append({'role': role, 'text': '', 'command': True})
+                continue
+            out.append({'role': role, 'text': text, 'command': False})
+        return out[-100:]
+
+    @staticmethod
+    def _diary_moods(user_texts):
+        joined = ' '.join(user_texts)
+        pairs = [
+            (r'累|疲惫|困|撑不住|没力气', '说过累或困'),
+            (r'焦虑|烦|压力|崩|慌|担心|害怕', '流露过焦虑或压力'),
+            (r'难过|伤心|委屈|哭|低落|emo', '有难过的时刻'),
+            (r'开心|高兴|不错|爽|顺利|喜欢|太好了', '提到开心或顺利的事'),
+            (r'生气|气死|讨厌|烦', '有点情绪'),
+        ]
+        out = []
+        for pat, label in pairs:
+            if re.search(pat, joined) and label not in out:
+                out.append(label)
+        return out[:2]
+
+    def diary_facts(self, day=None, extra=None, messages=None):
+        """汇总真实活动与对话线索；活动数据只作背景，人格日记以聊天为主。"""
+        key = str(day or today_key())[:10]
+        if parse_day(key) is None:
+            key = today_key()
+        report = self.day_report('day', key)
+        completed, open_todos = [], []
+        for t in self._todos():
+            if not isinstance(t, dict):
+                continue
+            text = str(t.get('text') or '').strip()
+            if not text:
+                continue
+            done_day = str(t.get('date') or '')[:10]
+            done_at = t.get('doneAt') or t.get('done_at')
+            if t.get('done') and done_at:
+                try:
+                    done_day = ymd(datetime.fromtimestamp(int(done_at) / 1000).date())
+                except (TypeError, ValueError, OSError):
+                    pass
+            if t.get('done'):
+                if done_day == key:
+                    completed.append(text[:18])
+            elif str(t.get('date') or '')[:10] <= key:
+                open_todos.append(text[:18])
+
+        checkins = []
+        for task in self._list('checkin_tasks'):
+            name = str(task.get('name') or '').strip()
+            if name:
+                checkins.append({'name': name[:18], 'done': bool((task.get('days') or {}).get(key))})
+        ck_done = sum(1 for x in checkins if x['done'])
+        row = report.get('days')[0] if report.get('days') else {}
+        extra = extra if isinstance(extra, dict) else {}
+        try:
+            chat_count = max(0, int(extra.get('chat_count') or 0))
+        except (TypeError, ValueError):
+            chat_count = 0
+        care_note = str(extra.get('care_note') or '').strip()[:60]
+        chat_messages = messages if messages is not None else extra.get('messages')
+        lines = self.diary_chat_lines(chat_messages, key)
+        quoted = []
+        user_texts = []
+        for ln in lines:
+            if ln.get('role') != 'user' or not ln.get('text'):
+                continue
+            txt = ln['text']
+            user_texts.append(txt)
+            if len(txt) >= 7 and re.search(r'我|今天|感觉|觉得|学|做|课|题|饭|睡|累|开心|难过|烦', txt):
+                q = txt[:42]
+                if q not in quoted:
+                    quoted.append(q)
+        moods = self._diary_moods(user_texts)
+        substantive_user = [x for x in user_texts if len(x) >= 4]
+        pet_count = sum(1 for x in lines if x.get('role') == 'pet')
+        chat_count = max(chat_count, len([x for x in lines if x.get('text') or x.get('command')]))
+        has_activity = bool(
+            completed or open_todos or ck_done or checkins or
+            report.get('focus_min') or report.get('class_min') or
+            report.get('study_min') or report.get('play_min') or
+            row.get('topics') or row.get('note')
+        )
+        has_chat = bool(substantive_user and (pet_count or len(substantive_user) >= 2)) or bool(care_note)
+        return {
+            'day': key,
+            'user_name': str(extra.get('user_name') or extra.get('nickname') or '鱼汤')[:16],
+            'completed': completed[:5],
+            'completed_count': len(completed),
+            'open_todos': open_todos[:5],
+            'open_count': len(open_todos),
+            'checkins': checkins[:8],
+            'checkin_done': ck_done,
+            'checkin_total': len(checkins),
+            'class_min': int(report.get('class_min') or 0),
+            'focus_min': int(report.get('focus_min') or 0),
+            'study_min': int(report.get('study_min') or 0),
+            'play_min': int(report.get('play_min') or 0),
+            'total_min': int(report.get('total_min') or 0),
+            'topics': list(row.get('topics') or [])[:5],
+            'note': str(row.get('note') or ''),
+            'chat_count': chat_count,
+            'user_count': len(user_texts),
+            'pet_count': pet_count,
+            'quotes': quoted[:2],
+            'moods': moods,
+            'care_note': care_note,
+            'has_activity': has_activity,
+            'has_chat': has_chat,
+            # 兼容旧测试/调用方：has_data 表示存在任意真实域数据。
+            'has_data': has_activity or chat_count or care_note,
+            'can_compose': has_chat,
+        }
+
+    @staticmethod
+    def diary_compose(facts):
+        """人格日记兜底：围绕真实对话和情绪线索，不把它写成任务完成报告。"""
+        f = facts if isinstance(facts, dict) else {}
+        if not f.get('can_compose'):
+            return ''
+        day = str(f.get('day') or today_key())[5:].replace('-', '月') + '日'
+        name = str(f.get('user_name') or '鱼汤')
+        n = int(f.get('chat_count') or 0)
+        if n > 0:
+            text = '%s夜里，我和%s说了约%d句话。' % (day, name, n)
+        else:
+            text = '%s夜里，我记着%s今天留下的一点心情。' % (day, name)
+
+        quotes = [str(x) for x in (f.get('quotes') or []) if str(x).strip()]
+        moods = [str(x) for x in (f.get('moods') or []) if str(x).strip()]
+        if quotes:
+            text += '他提到“%s”。' % quotes[0][:38]
+        elif moods:
+            text += '他%s。' % moods[0]
+        elif str(f.get('care_note') or '').strip():
+            text += str(f['care_note'])[:38] + '。'
+        else:
+            topics = [str(x) for x in (f.get('topics') or []) if str(x).strip()]
+            if topics:
+                text += '他今天还在忙%s。' % '、'.join(topics[:1])
+            else:
+                text += '这些对话里有他真实的一天。'
+
+        if len(quotes) > 1 and len(text) < 82:
+            text += '也说到“%s”。' % quotes[1][:28]
+        if moods and quotes and len(text) < 92:
+            text += '我留意到他%s。' % moods[0]
+        if len(text) < 40:
+            text += '我想好好记住这些细节，之后再主动问问他后来怎么样。'
+        if len(text) > 120:
+            text = text[:119].rstrip('；，、“') + '。'
+        return text
+
+    def _op_diary_save(self, op):
+        day = str(op.get('day') or '')[:10]
+        if parse_day(day) is None:
+            day = today_key()
+        # v222：人格日记与“总结今天”分离；使用独立 key，避免覆盖旧的事务性日结。
+        diary_key = 'pet-diary:' + day
+        items = self._list('memory')
+        for it in mem_active(items):
+            if str(it.get('diaryKey') or '') == diary_key:
+                return {'ok': True, 'already': True, 'id': it.get('id'),
+                        'summary': '今天的睡前日记已经留过了',
+                        'data': {'id': it.get('id'), 'diaryKey': diary_key, 'text': it.get('text')}}
+
+        facts_in = op.get('facts') if isinstance(op.get('facts'), dict) else {}
+        messages = op.get('messages') if isinstance(op.get('messages'), list) else op.get('chat')
+        facts = self.diary_facts(day, facts_in, messages)
+        text = str(op.get('text') or '').strip()
+        # 模型稿必须落在约定长度；不合格时用真实聊天线索兜底，避免空泛长文或截断半句。
+        if not (40 <= len(text) <= 120):
+            text = self.diary_compose(facts)
+        if not text or not facts.get('can_compose'):
+            return {'ok': False, 'code': 'E_EMPTY_CHAT_DAY',
+                    'err': '今天还没有足够的真实对话可写人格日记；事务总结请用“总结今天”'}
+
+        attrs = {
+            'kind': 'episode', 'weight': 2, 'confidence': 0.72,
+            'category': 'pet_diary',
+            'tags': ['pet-diary', 'companion', day], 'diaryKey': diary_key,
+            'diaryKind': 'companion', 'diaryDay': day, 'facts': facts,
+        }
+        it = mem_add_item(items, text, 'pet_diary', attrs)
+        if it is None:
+            return {'ok': False, 'err': '日记没写进去'}
+        # 同名旧文本若已作为普通记忆存在，mem_add_item 会合并；这里强制保留 episode 语义。
+        it['kind'] = 'episode'
+        it['weight'] = 2
+        it['confidence'] = 0.72
+        it['category'] = 'pet_diary'
+        tags = it.get('tags') if isinstance(it.get('tags'), list) else []
+        it['tags'] = list(dict.fromkeys([str(x) for x in tags + ['pet-diary', 'companion', day]]))
+        it['diaryKey'] = diary_key
+        it['diaryKind'] = 'companion'
+        it['diaryDay'] = day
+        it['facts'] = facts
+
+        mem_file = self._mem_file()
+        line = mem_key(it.get('text'))
+        if line not in mem_lines(mem_file):
+            mem_file = re.sub(r'\s+$', '', mem_norm_text(mem_file)) + '\n- ' + line + '\n'
+        sync = self._save_memory(items, mem_file, 'diary_save', op.get('op_id'))
+        return {'ok': True, 'id': it.get('id'), 'diaryKey': diary_key,
+                'summary': text, 'data': {'id': it.get('id'), 'text': text, 'facts': facts},
+                'sync': sync}
+
+    @staticmethod
+    def _focus_round_view(rows):
+        def _m(r):
+            try:
+                v = r.get('min') if r.get('min') is not None else r.get('minutes')
+                return max(0, int(round(float(v or 0))))
+            except (TypeError, ValueError):
+                return 0
+        out = []
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            out.append({
+                'day': str(r.get('d') or r.get('day') or '')[:10],
+                'min': _m(r),
+                'todo': str(r.get('todo') or ''),
+                'recall': str(r.get('recall') or ''),
+                'at': r.get('at') or 0,
+            })
+        out.sort(key=lambda x: str(x.get('at') or 0), reverse=True)
+        return out
 
     def _op_schedule_add(self, op):
         title = str(op.get('title') or '').strip()
@@ -1839,15 +2899,50 @@ class DomainService:
 
     # ---------- 性格 ----------
     def _persona(self):
-        """读性格域；还没迁过就读老档 data.json 里那份，读不出就用默认。"""
-        value = None
+        """读性格域；还没迁过就读老档 data.json 里那份，读不出就用默认。
+
+        v205：关系值台账 DB.aff 下沉到 persona 域的 aff 字段；域里还没有时，
+        一次性从老 data.json 顶层 aff（或旧标量 persona.affinity）导入。
+        """
+        data = {}
         try:
-            value = self.store.read_domain('persona', None)
+            data = self._data_obj() or {}
+        except Exception:
+            data = {}
+        value = None
+        domain_raw = None
+        try:
+            domain_raw = self.store.read_domain('persona', None)
+            value = domain_raw
         except Exception:
             value = None
         if not isinstance(value, dict) or not value:
-            value = self._data_obj().get('persona')
-        return persona_norm(value)
+            value = data.get('persona')
+        p = persona_norm(value)
+        domain_has_aff = isinstance(domain_raw, dict) and isinstance(domain_raw.get('aff'), dict)
+        if not domain_has_aff:
+            legacy_aff = data.get('aff')
+            if isinstance(legacy_aff, dict) or isinstance(legacy_aff, (int, float)):
+                p['aff'] = aff_norm(legacy_aff)
+                p['affinity'] = p['aff']['v']
+        return p
+
+    def _op_aff_sync(self, op):
+        """前端关系值台账的事务化镜像写入（每日上限/衰减仍由前端游戏规则计算，
+        这里负责校验、版本化落 persona 域并推同步）。"""
+        cur = self._persona()
+        aff = aff_norm(op.get('aff'))
+        cur['aff'] = aff
+        cur['affinity'] = aff['v']
+        saved = self.store.replace_domain('persona', cur, source='learn_apply',
+                                          action='aff_sync',
+                                          note=str(op.get('op_id') or '')[:40], bump=True)
+        if not saved.get('ok'):
+            return {'ok': False, 'err': str(saved.get('err') or '关系值没写进去')[:120]}
+        rev = int(saved.get('version') or 0)
+        return {'ok': True, 'summary': '关系值已同步', 'data': dict(aff),
+                'sync': {'domain': 'persona', 'items': dict(cur), 'rev': rev,
+                         'kind': 'aff_sync'}}
 
     def _op_persona_set(self, op):
         cur = self._persona()
@@ -1862,6 +2957,21 @@ class DomainService:
         return {'ok': True, 'summary': summary, 'data': dict(cfg),
                 'sync': {'domain': 'persona', 'items': dict(cfg), 'rev': rev,
                          'kind': 'persona_set'}}
+
+    def _op_persona_undo(self, op):
+        cur = self._persona()
+        cfg, ok, label = persona_undo(cur)
+        if not ok:
+            return {'ok': False, 'summary': label}
+        saved = self.store.replace_domain('persona', cfg, source='learn_apply',
+                                          action='persona_undo',
+                                          note=str(op.get('op_id') or '')[:40], bump=True)
+        if not saved.get('ok'):
+            return {'ok': False, 'err': str(saved.get('err') or '撤回没写进去')[:120]}
+        rev = int(saved.get('version') or 0)
+        return {'ok': True, 'summary': label, 'data': dict(cfg),
+                'sync': {'domain': 'persona', 'items': dict(cfg), 'rev': rev,
+                         'kind': 'persona_undo'}}
 
     # ---------- 今晚草案 ----------
     def plan_draft(self, args=None):
@@ -1890,6 +3000,11 @@ class DomainService:
             'mistakes': [{'id': m.get('id'), 'subject': m.get('subject') or '',
                           'text': m.get('text') or ''}
                          for m in mistake_due(self._list('mistakes'), raw or today)],
+            'goals': [{'id': g.get('id') or '', 'title': g.get('title') or '',
+                       'status': g.get('status') or 'active',
+                       'steps': [{'text': s.get('text') or '', 'done': bool(s.get('done'))}
+                                 for s in (g.get('steps') or [])]}
+                      for g in self._list('goals')],
         }
         out = plan_evening(ctx)
         out['source'] = 'python'

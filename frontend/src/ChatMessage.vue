@@ -35,10 +35,15 @@
     <div v-if="!item.approve.done" class="ap-b">
       <button class="ap-yes" :data-ap="item.approve.token">允许</button>
       <button class="ap-no" :data-ap="item.approve.token">不了</button>
+      <label v-if="item.approve.rememberable && item.approve.permKey" class="ap-keep">
+        <input type="checkbox" :data-remember="item.approve.token">
+        <span>以后「{{ item.approve.permLabel || '这类记录' }}」直接执行</span>
+      </label>
     </div>
   </div>
 
   <PlanCard v-else-if="item.kind === 'plan' && item.plan" :card="item.plan" />
+  <JwglCard v-else-if="item.kind === 'jwgl' && item.jwgl" :card="item.jwgl" />
 </template>
 
 <script setup lang="ts">
@@ -47,6 +52,7 @@ import type { ChatActions, ChatViewItem } from './types'
 import MessageEditor from './MessageEditor.vue'
 import MessageActions from './MessageActions.vue'
 import PlanCard from './PlanCard.vue'
+import JwglCard from './JwglCard.vue'
 
 defineProps<{
   item: ChatViewItem

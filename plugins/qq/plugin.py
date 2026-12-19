@@ -10,16 +10,41 @@
 """
 import hashlib
 import json
+import os
 import re
+import secrets
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 DEFAULTS = {"port": 8720, "api": "http://127.0.0.1:3000", "token": "", "allow": "",
-            "autoReply": False, "qzoneApi": ""}
+            "autoReply": False, "readOnly": True, "hideSend": True, "qzoneApi": "",
+            "qzoneCookie": "",
+            # v216 群免打扰：QQ 自身的「消息免打扰」名单不经过 OneBot 暴露，
+            # 这里用桌宠侧规则实现。命中群的普通消息不实时推送，但历史仍可主动拉；
+            # 被直接 @ 本人一定穿透，@全体默认不穿透（可单独开）。
+            "muteAllGroups": False, "muteGroups": "", "muteAtAllBypass": False}
+
+# v200 只读巡检：白名单内的接口才允许调；下面 mark_* 是「吞消息」唯一成因，
+# 任何模式都永不注册、永不调用（一调，红点就没了）。
+ALLOWED_ACTIONS = {
+    "get_login_info", "get_status", "get_friend_list", "get_group_list",
+    "get_friend_msg_history", "get_group_msg_history", "get_msg",
+    # v213：get_cookies 只取本机登录态凭据用于算 g_tk 读空间，不发消息、不清未读，
+    # 属于只读动作；v200 收紧白名单时漏掉会导致只读模式下 qq_qzone 永远被本地拦下。
+    "get_cookies",
+}
+BLACKLIST_ACTIONS = {
+    "mark_msg_as_read", "mark_private_msg_as_read", "mark_group_msg_as_read",
+    "_mark_all_as_read", "mark_all_as_read", "api/mark_message_as_read",
+}
 
 QZONE_URL = ("https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/"
-             "emotion_cgi_msglist_v6?uin=%s&ftype=0&sort=0&pos=0&num=%d&replynum=0"
-             "&g_tk=%d&callback=_preloadCallback&code=1&format=jsonp&need_private_comment=1")
+             "emotion_cgi_msglist_v6?uin=%s&ftype=0&sort=0&pos=0&num=%s&replynum=0"
+             "&g_tk=%s&callback=_preloadCallback&code=1&format=jsonp&need_private_comment=1")
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 "
        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0")
 
@@ -30,19 +55,59 @@ def _cfg(ctx):
     return c
 
 
-def _text_of(ev):
+# v214：非文字消息段也要留下可读占位。旧实现把 CQ 码整段删光，
+# 导致纯图片、纯 @ 的消息文本为空，在入口被当成 no-text 丢弃（群@提醒因此失效）。
+_SEG_PLACE = {
+    "image": "[图片]", "face": "[表情]", "record": "[语音]", "video": "[视频]",
+    "file": "[文件]", "reply": "[回复]", "json": "[卡片]", "forward": "[合并转发]",
+    "poke": "[戳一戳]", "redbag": "[红包]", "gift": "[礼物]", "voice": "[语音]",
+    "video_file": "[视频]",
+}
+
+
+def _at_text(data, self_id=""):
+    qq = str((data or {}).get("qq") or "")
+    if qq in ("all", "@all"):
+        return "@全体成员"
+    if self_id and qq == str(self_id):
+        return "@我"
+    return ("@" + qq) if qq else ""
+
+
+def _seg_text(seg, self_id=""):
+    if not isinstance(seg, dict):
+        return ""
+    typ = seg.get("type")
+    data = seg.get("data") or {}
+    if typ == "text":
+        return str(data.get("text") or "")
+    if typ == "at":
+        return _at_text(data, self_id)
+    return _SEG_PLACE.get(typ, "")
+
+
+def _cq_text(match, self_id=""):
+    """字符串形态的 CQ 码（raw_message）转同样的占位。"""
+    typ = match.group(1)
+    body = match.group(0)
+    if typ == "at":
+        qm = re.search(r"qq=([^,\]\s]+)", body)
+        return _at_text({"qq": qm.group(1) if qm else ""}, self_id)
+    return _SEG_PLACE.get(typ, "")
+
+
+def _text_of(ev, self_id=""):
     raw = ev.get("raw_message") or ""
     msg = ev.get("message")
     if isinstance(msg, list):
-        parts = []
-        for seg in msg:
-            if isinstance(seg, dict) and seg.get("type") == "text":
-                parts.append(str((seg.get("data") or {}).get("text") or ""))
-        raw = "".join(parts) or raw
+        parts = [_seg_text(seg, self_id) for seg in msg]
+        joined = "".join(parts).strip()
+        raw = joined or raw
     elif isinstance(msg, str) and msg:
         raw = msg
-    raw = re.sub(r"\[CQ:[^\]]+\]", "", str(raw)).strip()
-    return raw[:400]
+    raw = re.sub(r"\[CQ:([A-Za-z0-9_]+)(?:,[^\]]*)?\]",
+                 lambda m: _cq_text(m, self_id), str(raw))
+    return raw.strip()[:400]
 
 
 def _allowed(cfg, ev):
@@ -52,12 +117,345 @@ def _allowed(cfg, ev):
     return str(ev.get("user_id")) in allow or str(ev.get("group_id")) in allow
 
 
+def _id_set(raw):
+    """逗号/空白/中文逗号分隔的 QQ 号、群号集合。"""
+    return {x for x in re.split(r"[,，\s]+", str(raw or "")) if x}
+
+
+def _at_flags(ev, self_id=""):
+    """返回 (是否直接@我, 是否@全体)。数组消息段和 CQ 码字符串两种形态都认。"""
+    at_me = at_all = False
+    segs = ev.get("message")
+    if isinstance(segs, list):
+        for seg in segs:
+            if isinstance(seg, dict) and seg.get("type") == "at":
+                qq = str((seg.get("data") or {}).get("qq") or "")
+                if qq in ("all", "@all"):
+                    at_all = True
+                elif self_id and qq == str(self_id):
+                    at_me = True
+    else:
+        raw = str(ev.get("raw_message") or "")
+        if re.search(r"\[CQ:at,qq=(?:all|@all)\b", raw):
+            at_all = True
+        if self_id and re.search(r"\[CQ:at,qq=%s\b" % re.escape(str(self_id)), raw):
+            at_me = True
+    return at_me, at_all
+
+
+def _mute_reason(cfg, gid, at_me, at_all):
+    """命中群免打扰返回原因串（"all"/"list"），否则返回 ""。
+
+    @我永远穿透；@全体仅在 muteAtAllBypass 打开时穿透，避免大群 @全体 把免打扰冲垮。
+    """
+    if at_me:
+        return ""
+    if at_all and bool(cfg.get("muteAtAllBypass", False)):
+        return ""
+    if bool(cfg.get("muteAllGroups", False)):
+        return "all"
+    if str(gid or "") and str(gid) in _id_set(cfg.get("muteGroups")):
+        return "list"
+    return ""
+
+
+SUMMARY_LIMIT = 50
+SUMMARY_PENDING_TTL = 1800
+
+
+def qq_msg_time(msg):
+    """OneBot v11 通常是秒级时间戳；兼容个别实现给毫秒。"""
+    if not isinstance(msg, dict):
+        return 0.0
+    raw = msg.get("time")
+    if raw is None:
+        raw = msg.get("timestamp")
+    try:
+        t = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if t > 1e12:
+        t /= 1000.0
+    return t
+
+
+def qq_msg_id(msg):
+    if not isinstance(msg, dict):
+        return ""
+    mid = msg.get("id")
+    if mid is None:
+        mid = msg.get("message_id")
+    if mid is None:
+        mid = msg.get("msg_id")
+    mid = str(mid or "").strip()
+    if mid:
+        return mid
+    # 极少数历史实现不回 message_id；用时间/发送者/正文生成稳定指纹，仅用于水位比较。
+    basis = "|".join([
+        str(qq_msg_time(msg)),
+        str((msg.get("sender") or {}).get("user_id") or msg.get("user_id") or ""),
+        str(msg.get("text") or ""),
+    ])
+    return "fp:" + hashlib.sha1(basis.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def normalize_qq_messages(data, self_id=""):
+    """把 OneBot 历史返回统一成按时间升序、去重的轻量结构。"""
+    if isinstance(data, dict):
+        raw = data.get("messages")
+        if raw is None:
+            raw = data.get("data")
+    else:
+        raw = data
+    if not isinstance(raw, list):
+        return []
+    by_id = {}
+    for m in raw:
+        if not isinstance(m, dict):
+            continue
+        text = _text_of({"message": m.get("message"), "raw_message": m.get("raw_message")}, self_id)
+        if not text:
+            continue
+        sender = m.get("sender") if isinstance(m.get("sender"), dict) else {}
+        mid = qq_msg_id(m)
+        item = {
+            "id": mid,
+            "time": qq_msg_time(m),
+            "userId": str(m.get("user_id") or sender.get("user_id") or ""),
+            "name": str(sender.get("card") or sender.get("nickname") or m.get("user_id") or "?"),
+            "text": text,
+        }
+        # 同一消息重复出现时保留信息更完整的后一条。
+        by_id[mid] = item
+    return sorted(by_id.values(), key=lambda x: (x["time"], x["id"]))
+
+
+def select_summary_window(messages, cursor=None, limit=SUMMARY_LIMIT):
+    """选择“上次成功总结之后”的消息。
+
+    返回 gap=True 表示旧水位不在最近一批里，中间可能有未拉全的消息；此时不能
+    静默把水位跳到最新。首次无水位时只覆盖最近 limit 条，这是用户已确认的默认。
+    """
+    try:
+        limit = max(1, min(int(limit or SUMMARY_LIMIT), SUMMARY_LIMIT))
+    except (TypeError, ValueError):
+        limit = SUMMARY_LIMIT
+    msgs = list(messages or [])
+    total = len(msgs)
+    cur = cursor if isinstance(cursor, dict) else None
+    last_id = str((cur or {}).get("lastMessageId") or "").strip()
+    last_time = float((cur or {}).get("lastTime") or 0)
+
+    if not cur or not last_id:
+        items = msgs[-limit:]
+        return {
+            "items": items, "initial": True, "gap": total > limit,
+            "truncated": total > limit, "cursorFound": False,
+            "committable": bool(items), "timeFallback": False,
+            "reason": "initial",
+        }
+
+    idx = None
+    for i, m in enumerate(msgs):
+        if str(qq_msg_id(m) or "") == last_id:
+            idx = i
+            break
+
+    if idx is not None:
+        items = msgs[idx + 1:]
+        return {
+            "items": items[-limit:], "initial": False, "gap": False,
+            "truncated": len(items) > limit, "cursorFound": True,
+            "committable": len(items) <= limit, "timeFallback": False,
+            "reason": "after_id",
+        }
+
+    # 接口只返回最近 limit 条；若最旧一条仍明显新于水位时间，说明水位之前可能
+    # 还有大量消息把旧游标挤出窗口。
+    if len(msgs) >= limit and msgs and qq_msg_time(msgs[0]) > last_time + 1:
+        return {
+            "items": msgs[-limit:], "initial": False, "gap": True,
+            "truncated": True, "cursorFound": False,
+            "committable": False, "timeFallback": False,
+            "reason": "cursor_before_window",
+        }
+
+    # 消息被撤回/ID 缺失但时间仍在窗口内：按时间过滤。同一秒的边界消息可能重复，
+    # 重复总结比漏掉更安全，因此保留 time >= lastTime 的消息。
+    items = [m for m in msgs if qq_msg_time(m) >= last_time] if last_time else msgs
+    return {
+        "items": items[-limit:], "initial": False, "gap": False,
+        "truncated": len(items) > limit, "cursorFound": False,
+        "committable": len(items) <= limit, "timeFallback": True,
+        "reason": "time_fallback",
+    }
+
+
+def format_qq_time(t):
+    try:
+        return time.strftime("%m-%d %H:%M", time.localtime(float(t))) if t else "时间未知"
+    except Exception:  # noqa: BLE001
+        return "时间未知"
+
+
+class QQSummaryCursorStore:
+    """每个群/私聊一个总结水位；只存消息定位，不存聊天正文。"""
+
+    VERSION = 1
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.RLock()
+        self.data = {"version": self.VERSION, "cursors": {}}
+        self.pending = {}
+        self.load()
+
+    @staticmethod
+    def key(kind, peer_id):
+        kind = "group" if str(kind or "").lower() == "group" else "private"
+        return "%s:%s" % (kind, str(peer_id or "").strip())
+
+    def load(self):
+        with self.lock:
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                cursors = raw.get("cursors") if isinstance(raw, dict) else None
+                if isinstance(cursors, dict):
+                    clean = {}
+                    for k, v in cursors.items():
+                        if not isinstance(v, dict):
+                            continue
+                        mid = str(v.get("lastMessageId") or "").strip()
+                        if not mid:
+                            continue
+                        clean[str(k)] = {
+                            "lastMessageId": mid,
+                            "lastTime": float(v.get("lastTime") or 0),
+                            "updatedAt": int(v.get("updatedAt") or 0),
+                            "lastSummaryAt": int(v.get("lastSummaryAt") or 0),
+                            "count": int(v.get("count") or 0),
+                        }
+                    self.data = {"version": self.VERSION, "cursors": clean}
+            except FileNotFoundError:
+                pass
+            except Exception:  # noqa: BLE001
+                # 损坏文件不阻断 QQ 读取；保留现场为 .corrupt 后重建。
+                try:
+                    if self.path.exists():
+                        self.path.replace(self.path.with_suffix(".corrupt.json"))
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def save_locked(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def get(self, key):
+        with self.lock:
+            v = self.data.get("cursors", {}).get(key)
+            return dict(v) if isinstance(v, dict) else None
+
+    def issue(self, key, selection):
+        with self.lock:
+            self._cleanup_pending_locked()
+            items = (selection or {}).get("items") or []
+            if not items:
+                return ""
+            last = items[-1]
+            token = secrets.token_hex(10)
+            now = int(time.time() * 1000)
+            self.pending[token] = {
+                "key": key,
+                "lastMessageId": str(qq_msg_id(last) or ""),
+                "lastTime": float(qq_msg_time(last) or 0),
+                "count": len(items),
+                "gap": bool((selection or {}).get("gap")),
+                "initial": bool((selection or {}).get("initial")),
+                "createdAt": now,
+            }
+            return token
+
+    def _cleanup_pending_locked(self):
+        now = int(time.time() * 1000)
+        expired = [t for t, v in self.pending.items()
+                   if now - int(v.get("createdAt") or 0) > SUMMARY_PENDING_TTL * 1000]
+        for t in expired:
+            self.pending.pop(t, None)
+
+    def commit(self, token, allow_gap=False):
+        with self.lock:
+            rec = self.pending.get(str(token or ""))
+            if not rec:
+                raise ValueError("提交令牌不存在或已过期，请重新拉取增量消息")
+            if rec.get("gap") and not bool(allow_gap):
+                raise ValueError("这段消息存在未覆盖缺口；需用户明确同意只按最近内容重置水位")
+            now = int(time.time() * 1000)
+            key = str(rec.get("key") or "")
+            self.data.setdefault("cursors", {})[key] = {
+                "lastMessageId": rec["lastMessageId"],
+                "lastTime": float(rec.get("lastTime") or 0),
+                "updatedAt": now,
+                "lastSummaryAt": now,
+                "count": int(rec.get("count") or 0),
+            }
+            self.save_locked()
+            # 保留令牌一小段时间，模型/网络重试同一提交时幂等成功。
+            rec["committedAt"] = now
+            return dict(self.data["cursors"][key])
+
+
+def cursor_path_for_ctx(ctx):
+    settings_path = getattr(getattr(ctx, "host", None), "settings_path", None)
+    if settings_path:
+        return Path(settings_path).parent / "qq_summary_cursors.json"
+    appdata = os.environ.get("APPDATA") or str(Path.home())
+    return Path(appdata) / "WhalePet" / "qq_summary_cursors.json"
+
+
 def gtk(skey):
-    """QQ 空间接口要的 g_tk：skey 的经典 hash。"""
+    """QQ 空间接口要的 g_tk：skey/p_skey 的经典 hash。"""
     h = 5381
     for ch in str(skey or ""):
         h += (h << 5) + ord(ch)
     return h & 0x7FFFFFFF
+
+
+def cookie_value(cookie, key):
+    m = re.search(r"(?:^|;)\s*%s=([^;]+)" % re.escape(key), str(cookie or ""))
+    return m.group(1).strip() if m else ""
+
+
+def normalize_cookies(raw):
+    """OneBot 实现可能返回 Cookie 字符串、dict 或 Chromium 风格 cookie 列表。"""
+    if not raw:
+        return ""
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, dict):
+        # 有些实现把 cookie 放在 {"cookies": "..."}，有些直接把键值摊在 data 里。
+        if "cookies" in raw and not any(k in raw for k in ("p_skey", "skey", "p_uin")):
+            return normalize_cookies(raw.get("cookies"))
+        return "; ".join("%s=%s" % (k, v) for k, v in raw.items()
+                         if k not in ("bkn", "g_tk") and v is not None)
+    if isinstance(raw, list):
+        pairs = []
+        for it in raw:
+            if isinstance(it, dict) and it.get("name"):
+                pairs.append("%s=%s" % (it.get("name"), it.get("value") or ""))
+        return "; ".join(pairs)
+    return str(raw)
+
+
+def qzone_auth(cookie, bkn=""):
+    """返回 (g_tk, skey, p_uin)；优先 qzone 域的 p_skey。"""
+    skey = cookie_value(cookie, "p_skey") or cookie_value(cookie, "skey")
+    uin = cookie_value(cookie, "p_uin") or cookie_value(cookie, "uin")
+    if uin and not str(uin).startswith("o") and str(uin).isdigit():
+        uin = "o" + uin
+    g_tk = str(bkn or "").strip() or (str(gtk(skey)) if skey else "")
+    return g_tk, skey, uin
 
 
 def _jsonp(text):
@@ -77,64 +475,199 @@ def setup(ctx):
 
     def call(action, params=None, timeout=10):
         """调 OneBot HTTP API，返回 (ok, data|err)。每次读配置，改地址立刻生效。"""
+        if action in BLACKLIST_ACTIONS:
+            return False, "该接口被永久禁用（会吞掉未读红点）"
+        ro = bool(conf().get("readOnly", True))
+        if ro and action not in ALLOWED_ACTIONS:
+            return False, "只读模式下不允许调该接口"
         base = str(conf().get("api") or "").rstrip("/")
         if not base:
-            return False, "没有配 OneBot 接口地址"
+            return False, "没有配 LLOneBot 接口地址"
         token = str(conf().get("token") or "").strip()
         hdr = {"Authorization": "Bearer " + token} if token else {}
         try:
             r = ctx.http_post(base + "/" + action, params or {}, headers=hdr, timeout=timeout)
         except Exception as e:      # noqa: BLE001
-            return False, "连不上 NapCat：%s" % str(e)[:100]
+            return False, "连不上 LLOneBot：%s" % str(e)[:100]
         if not isinstance(r, dict):
             return False, "接口返回看不懂"
-        if r.get("status") not in ("ok", "async") and r.get("retcode") not in (0, None):
-            return False, "NapCat 说：%s（retcode %s）" % (r.get("message") or r.get("wording") or "失败",
-                                                          r.get("retcode"))
+        status_ok = r.get("status") in ("ok", "async")
+        ret_ok = r.get("retcode") in (0, None)
+        if not (status_ok and ret_ok):
+            return False, "LLOneBot 说：%s（retcode %s）" % (
+                r.get("message") or r.get("wording") or r.get("msg") or "失败",
+                r.get("retcode"))
         return True, r.get("data")
 
-    def send(to, text):
+    def send_result(to, text):
+        """真正调 OneBot 发送；返回 (ok, detail)，失败时保留协议端原因。"""
         to = to if isinstance(to, dict) else {"type": "private", "id": str(to)}
         if to.get("type") == "group":
-            ok, _ = call("send_group_msg", {"group_id": to.get("id"), "message": str(text)}, timeout=8)
-        else:
-            ok, _ = call("send_private_msg", {"user_id": to.get("id"), "message": str(text)}, timeout=8)
-        return ok
+            gid = str(to.get("id") or "").strip()
+            if not gid.isdigit():
+                resolved = resolve_group_id(gid)
+                if not resolved:
+                    return False, "群号或群名没匹配到：%s" % gid[:40]
+                gid = resolved
+            return call("send_group_msg", {"group_id": gid, "message": str(text)}, timeout=10)
+        uid = str(to.get("id") or "").strip()
+        if not uid.isdigit():
+            return False, "私聊需要 QQ 号，暂不支持按昵称自动解析：%s" % uid[:40]
+        return call("send_private_msg", {"user_id": uid, "message": str(text)}, timeout=10)
+
+    def send(to, text):
+        return send_result(to, text)[0]
+
+    def resolve_group_id(name_or_id):
+        """模型偶尔会把群显示名而不是群号传进来；精确/包含匹配一次群列表。"""
+        key = str(name_or_id or "").strip()
+        if key.isdigit():
+            return key
+        ok, data = call("get_group_list", timeout=8)
+        if not ok or not isinstance(data, list):
+            return ""
+        exact = [g for g in data if str(g.get("group_name") or "").strip() == key]
+        fuzzy = [g for g in data if key and key in str(g.get("group_name") or "")]
+        for g in (exact or fuzzy):
+            gid = g.get("group_id")
+            if gid:
+                return str(gid)
+        return ""
+
+    # v214：群名缓存。OneBot 群消息事件只带 group_id 不带群名，
+    # 用 get_group_list 拉一次，10 分钟内复用；刷新放后台线程，不阻塞事件上报响应。
+    group_cache = {"map": {}, "at": 0.0, "loading": False}
+    # v216：免打扰群静默计数（仅本次运行，供 qq_status 说明，不写库、不丢消息）
+    mute_stat = {}
+    # v230：“上次成功总结到哪”的本地水位；与 QQ 官方已读状态完全分离。
+    summary_store = QQSummaryCursorStore(cursor_path_for_ctx(ctx))
+
+    def refresh_group_names():
+        if group_cache["loading"]:
+            return
+        if group_cache["map"] and time.time() - group_cache["at"] < 600:
+            return
+        group_cache["loading"] = True
+
+        def work():
+            try:
+                ok, data = call("get_group_list")
+                if ok and isinstance(data, list):
+                    group_cache["map"] = {
+                        str(g.get("group_id")): str(g.get("group_name") or "").strip()
+                        for g in data
+                        if isinstance(g, dict) and g.get("group_id") is not None}
+                    group_cache["at"] = time.time()
+            except Exception:      # noqa: BLE001
+                pass
+            finally:
+                group_cache["loading"] = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def source_label(mt, gid, uid, sender, gname=""):
+        card = str(sender.get("card") or sender.get("nickname") or uid or "").strip()
+        if mt == "group":
+            name = gname or group_cache["map"].get(str(gid)) or ""
+            if name:
+                return "群「%s」(%s) · %s" % (name, gid, card)
+            return "群 %s · %s" % (gid, card)
+        return "私聊 %s(%s)" % (card, uid)
 
     def handler(path, body, headers):
         if body.get("post_type") != "message":
             return {"ok": True, "skip": "not-message"}
         if not _allowed(conf(), body):
             return {"ok": True, "skip": "not-allowed"}
-        text = _text_of(body)
+        self_id = str(body.get("self_id") or "")
+        text = _text_of(body, self_id)
         if not text:
             return {"ok": True, "skip": "no-text"}
         mt = body.get("message_type")
-        to = {"type": "group" if mt == "group" else "private",
-              "id": str(body.get("group_id") if mt == "group" else body.get("user_id"))}
-        ctx.to_pet({"src": "qq", "from": str(body.get("user_id")),
-                    "name": str((body.get("sender") or {}).get("nickname") or body.get("user_id")),
-                    "text": text, "to": to, "reply": bool(conf().get("autoReply", False))})
-        return {"ok": True, "got": text[:60]}
+        is_group = mt == "group"
+        gid = str(body.get("group_id") or "")
+        uid = str(body.get("user_id") or "")
+        to = {"type": "group" if is_group else "private", "id": gid if is_group else uid}
+        sender = body.get("sender") if isinstance(body.get("sender"), dict) else {}
+        if is_group and gid:
+            refresh_group_names()
+        gname = group_cache["map"].get(gid, "") if is_group else ""
+        label = source_label(mt, gid, uid, sender, gname)
+        ro = bool(conf().get("readOnly", True))
+        # 只读模式下 autoReply 强制关，不在值守里接回话
+        allow_reply = bool(conf().get("autoReply", False)) and not ro
+        # 解析被 @ 自己：直接 @我 / @全体 分开记，免打扰穿透策略不一样
+        at_me, at_all = _at_flags(body, self_id)
+        mentioned = at_me or at_all
+        # v216：免打扰群的普通消息不实时推给桌宠（不进聊天/信箱/值守），
+        # 消息仍在协议端，用户或模型可随时用 qq_history 主动翻；@我（及可选的 @全体）穿透。
+        if is_group:
+            reason = _mute_reason(conf(), gid, at_me, at_all)
+            if reason:
+                st = mute_stat.setdefault(gid, {"count": 0, "name": gname})
+                st["count"] += 1
+                if gname:
+                    st["name"] = gname
+                return {"ok": True, "skip": "group-muted", "group": gid,
+                        "reason": reason, "atAll": at_all}
+        ev_time = body.get("time") or body.get("timestamp") or 0
+        ctx.to_pet({"src": "qq", "from": uid,
+                    "name": str(sender.get("card") or sender.get("nickname") or uid),
+                    "text": text, "to": to, "msg_id": str(body.get("message_id") or body.get("msg_id") or ""),
+                    "message_type": mt, "mentionMe": mentioned, "atMe": at_me,
+                    "group": is_group, "reply": allow_reply,
+                    # v214：明确来源（群名/群号/群名片，或私聊昵称/QQ号）与事件时间
+                    "sourceLabel": label, "groupName": gname,
+                    "groupId": gid if is_group else "", "userId": uid,
+                    "senderCard": str(sender.get("card") or ""), "time": ev_time})
+        return {"ok": True, "got": text[:60], "source": label[:80]}
 
     port = int(conf().get("port") or 8720)
     real = ctx.run_http(port, handler)
     if real != port:
         ctx.set_cfg({"port": real})
-    ctx.on_reply(send)
+    ro = bool(conf().get("readOnly", True))
+    if not ro:
+        # 只读时不挂回话回调，模型侧连发送工具都看不到
+        ctx.on_reply(send)
 
     # ---- 读取：好友 / 群 / 最近会话 / 历史 ----
     def tool_status(args):
         ok, data = call("get_login_info")
         if not ok:
-            return {"ok": False, "summary": "NapCat 没连上：%s" % data}
+            return {"ok": False, "summary": "LLOneBot 没连上：%s" % data}
         me = data or {}
-        ok2, ck = call("get_cookies")
-        has = bool(ck and ck.get("cookies"))
-        return {"ok": True, "summary": "NapCat 在跑，登录的是 %s（QQ %s）；%s" % (
-            me.get("nickname") or "?", me.get("user_id") or "?",
-            "能拿到 cookies，空间可以读" if has else
-            "拿不到 cookies（NapCat 版本太老或没开 get_cookies），只能读消息")}
+        qcfg0 = conf()
+        manual_cookie = bool(str(qcfg0.get("qzoneCookie") or "").strip())
+        ok2, ck = call("get_cookies", {"domain": "qzone.qq.com"})
+        cookie_text = normalize_cookies((ck or {}).get("cookies") if isinstance(ck, dict) else ck)
+        has = manual_cookie or bool(cookie_value(cookie_text, "p_skey") or cookie_value(cookie_text, "skey"))
+        if manual_cookie:
+            cookie_state = "已配置 QQ 空间网页 Cookie"
+        elif has:
+            cookie_state = "能拿到空间登录态"
+        elif not ok2:
+            cookie_state = "协议端没有空间网页登录态（%s），只能读消息；可在 qzoneCookie 配置浏览器 Cookie" % str(ck)[:80]
+        else:
+            cookie_state = "拿不到空间 cookies，只能读消息；可在 qzoneCookie 配置浏览器 Cookie"
+        summary = "LLOneBot 在跑，登录的是 %s（QQ %s）；%s" % (
+            me.get("nickname") or "?", me.get("user_id") or "?", cookie_state)
+        qcfg = conf()
+        mute_all = bool(qcfg.get("muteAllGroups"))
+        mute_ids = _id_set(qcfg.get("muteGroups"))
+        if mute_all or mute_ids:
+            parts = []
+            if mute_all:
+                parts.append("所有群按免打扰处理，仅 @你 实时提醒")
+            if mute_ids:
+                parts.append("单独免打扰群 %d 个" % len(mute_ids))
+            silenced = sum(int(v.get("count") or 0) for v in mute_stat.values())
+            extra = "；".join(parts)
+            if silenced:
+                extra += "，本次已静默 %d 条普通群消息" % silenced
+            extra += "；这些群可用 qq_history 主动翻记录"
+            summary += "；" + extra
+        return {"ok": True, "summary": summary}
 
     def tool_friends(args):
         ok, data = call("get_friend_list")
@@ -164,33 +697,13 @@ def setup(ctx):
         return {"ok": True, "summary": "群 %d 个%s：\n%s" % (
             len(rows), "，只列前 %d" % n if len(rows) > n else "", "\n".join(rows[:n]))}
 
-    def _chat_name(c):
-        info = c.get("chatInfo") or {}
-        if c.get("type") == "group":
-            return info.get("groupName") or info.get("group_name") or str(info.get("groupCode") or "")
-        return info.get("userName") or info.get("nickname") or str(info.get("uid") or "")
-
-    def _last_text(c):
-        m = c.get("lastestMsg") or c.get("latestMsg") or {}
-        t = _text_of({"message": m.get("message"), "raw_message": m.get("raw_message")})
-        who = (m.get("sender") or {}).get("nickname") or ""
-        return (("%s：%s" % (who, t)) if who and t else t)[:80]
-
-    def tool_recent(args):
-        ok, data = call("get_recent_contact", {"count": int(args.get("limit") or 15)})
+    def fetch_history(kind, cid, n):
+        act = "get_group_msg_history" if kind == "group" else "get_friend_msg_history"
+        key = "group_id" if kind == "group" else "user_id"
+        ok, data = call(act, {key: cid, "count": n})
         if not ok:
-            return {"ok": False, "summary": "拿不到最近会话：%s" % data}
-        chats = data if isinstance(data, list) else (data or {}).get("list") or []
-        rows = []
-        for c in chats:
-            nm = _chat_name(c)
-            if not nm:
-                continue
-            last = _last_text(c)
-            rows.append("%s%s\n  %s" % ("[群] " if c.get("type") == "group" else "", nm, last or "（没有文字）"))
-        if not rows:
-            return {"ok": True, "summary": "最近没有新会话"}
-        return {"ok": True, "summary": "最近 %d 个会话：\n%s" % (len(rows), "\n".join(rows))}
+            return False, data
+        return True, normalize_qq_messages(data)
 
     def tool_history(args):
         kind = "group" if str(args.get("kind") or "").lower() == "group" else "private"
@@ -201,55 +714,153 @@ def setup(ctx):
             n = max(1, min(50, int(args.get("count") or 15)))
         except Exception:
             n = 15
-        act = "get_group_msg_history" if kind == "group" else "get_friend_msg_history"
-        key = "group_id" if kind == "group" else "user_id"
-        ok, data = call(act, {key: cid, "count": n})
+        ok, msgs = fetch_history(kind, cid, n)
         if not ok:
-            return {"ok": False, "summary": "拉不到历史：%s" % data}
-        msgs = (data or {}).get("messages") or (data if isinstance(data, list) else [])
-        rows = []
-        for m in msgs[-n:]:
-            who = (m.get("sender") or {}).get("nickname") or str(m.get("user_id") or "")
-            t = _text_of({"message": m.get("message"), "raw_message": m.get("raw_message")})
-            if not t:
-                continue
-            rows.append("%s：%s" % (who or "?", t[:120]))
+            return {"ok": False, "summary": "拉不到历史：%s" % msgs}
+        rows = ["%s：%s" % (m.get("name") or "?", str(m.get("text") or "")[:120])
+                for m in msgs[-n:]]
         if not rows:
             return {"ok": True, "summary": "%s 里没有可读的文字消息" % cid}
         return {"ok": True, "summary": "%s 最近 %d 条：\n%s" % (cid, len(rows), "\n".join(rows))}
 
+    def tool_summary_new(args):
+        """拉取自上次成功总结后的消息；本动作只发只读历史请求，不推进水位。"""
+        kind = "group" if str(args.get("kind") or "").lower() == "group" else "private"
+        cid = str(args.get("id") or "").strip()
+        if not cid:
+            return {"ok": False, "summary": "要给 QQ 号或群号"}
+        try:
+            n = max(1, min(SUMMARY_LIMIT, int(args.get("count") or SUMMARY_LIMIT)))
+        except Exception:
+            n = SUMMARY_LIMIT
+
+        ok, msgs = fetch_history(kind, cid, n)
+        if not ok:
+            return {"ok": False, "summary": "拉不到可总结的 QQ 历史：%s" % msgs}
+
+        key = QQSummaryCursorStore.key(kind, cid)
+        cursor = summary_store.get(key)
+        sel = select_summary_window(msgs, cursor, n)
+        items = sel.get("items") or []
+        if not items:
+            if cursor:
+                when = format_qq_time(cursor.get("lastTime"))
+                return {"ok": True, "count": 0, "commitAllowed": False,
+                        "summary": "%s 自上次总结位置（%s）后没有新的可读消息；本次不移动总结水位。"
+                                   % (cid, when)}
+            return {"ok": True, "count": 0, "commitAllowed": False,
+                    "summary": "%s 最近没有可读消息，暂不能建立总结水位。" % cid}
+
+        token = summary_store.issue(key, sel)
+        first_t = format_qq_time(items[0].get("time"))
+        last_t = format_qq_time(items[-1].get("time"))
+        lines = ["[%s] %s：%s" % (format_qq_time(m.get("time")), m.get("name") or "?",
+                                  str(m.get("text") or "")[:240]) for m in items]
+        head = "%s 本次可总结消息 %d 条（%s–%s）。" % (cid, len(items), first_t, last_t)
+
+        warnings = []
+        if sel.get("initial"):
+            warnings.append("这是第一次建立总结水位，只覆盖接口返回的最近 %d 条，不代表更早历史。" % len(items))
+        if sel.get("gap"):
+            warnings.append("旧总结位置不在最近 %d 条内，中间可能有未拉全的消息；在用户明确同意跳过缺口前，不要提交水位。" % n)
+        elif sel.get("timeFallback"):
+            warnings.append("未匹配到旧消息 ID，已按时间过滤，边界附近可能有少量重复。")
+
+        instruction = ("请先完成群聊/私聊总结；只有总结内容已经生成后，才调用 "
+                        "qq_summary_commit 并传入 token=%s。普通搜索或翻历史不要提交。" % token)
+        if sel.get("gap"):
+            instruction += " 若用户明确表示旧缺口不用补、只从这批继续，提交时再传 acknowledgeGap=true。"
+
+        return {
+            "ok": True,
+            "count": len(items),
+            "firstTime": items[0].get("time"),
+            "lastTime": items[-1].get("time"),
+            "gap": bool(sel.get("gap")),
+            "initial": bool(sel.get("initial")),
+            "commitAllowed": bool(token) and not sel.get("gap"),
+            "commitToken": token,
+            "summary": "\n".join([head] + warnings + [""] + lines + ["", instruction]),
+        }
+
+    def tool_summary_commit(args):
+        token = str(args.get("token") or "").strip()
+        allow_gap = bool(args.get("acknowledgeGap") or args.get("allow_gap"))
+        if not token:
+            return {"ok": False, "summary": "缺少总结提交令牌 token"}
+        try:
+            cur = summary_store.commit(token, allow_gap=allow_gap)
+        except ValueError as e:
+            return {"ok": False, "summary": str(e)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "summary": "总结水位保存失败：%s" % str(e)[:120]}
+        return {
+            "ok": True,
+            "summary": "已记录本次 QQ 总结水位：%s，共 %d 条；QQ 官方未读状态未被修改。"
+                        % (format_qq_time(cur.get("lastTime")), int(cur.get("count") or 0)),
+        }
+
     # ---- 读取：QQ 空间 ----
     def _cookies():
-        ok, data = call("get_cookies")
-        if not ok or not isinstance(data, dict):
-            return "", "拿不到 cookies：%s" % (data if not ok else "返回为空")
-        s = str(data.get("cookies") or "").strip()
+        manual = str(conf().get("qzoneCookie") or "").strip()
+        if manual:
+            return manual, "", ""
+        # LLBot/LuckyLillia 协议端可能不提供 get_cookies；失败时不能再把 403 当成偶发接口错误。
+        ok, data = call("get_cookies", {"domain": "qzone.qq.com"})
+        if not ok:
+            return "", "", "NO_WEB_COOKIE:%s" % str(data)[:160]
+        if not isinstance(data, dict):
+            text = normalize_cookies(data)
+            return (text, "", "") if text else ("", "", "NO_WEB_COOKIE:返回为空")
+        s = normalize_cookies(data.get("cookies") if data.get("cookies") is not None else data)
         if not s:
-            return "", "NapCat 没给 cookies（版本太老？）"
-        return s, ""
+            return "", "", "NO_WEB_COOKIE:协议端未返回 QQ 空间网页 Cookie"
+        bkn = str(data.get("bkn") or data.get("g_tk") or "").strip()
+        return s, bkn, ""
 
     def _cookie_one(cookie, key):
-        m = re.search(r"(?:^|;)\s*%s=([^;]+)" % key, cookie)
-        return m.group(1).strip() if m else ""
+        return cookie_value(cookie, key)
 
     def qzone_fetch(uin, num):
-        cookie, err = _cookies()
+        cookie, bkn, err = _cookies()
         if err:
             return None, err
-        skey = _cookie_one(cookie, "skey") or _cookie_one(cookie, "p_skey")
-        if not skey:
-            return None, "cookies 里没有 skey"
-        target = str(conf().get("qzoneApi") or "").strip() or QZONE_URL % (uin, num, gtk(skey))
-        if "%s" in target:
-            target = target % (uin, num, gtk(skey))
+        g_tk, skey, cookie_uin = qzone_auth(cookie, bkn)
+        if not g_tk:
+            return None, "cookies 里既没有 bkn 也没有 p_skey/skey，算不出 g_tk"
+        # bkn/g_tk 是数字字符串（如 "1262634842"），URL 模板统一用 %s：
+        # 旧模板对 g_tk 用 %d，会抛 “%d format: a real number is required, not str”。
+        def _fill(tpl):
+            return tpl % (str(uin), str(int(num)), str(g_tk))
+
+        custom_api = str(conf().get("qzoneApi") or "").strip()
+        if custom_api:
+            try:
+                target = _fill(custom_api) if "%" in custom_api else custom_api
+            except (TypeError, ValueError):
+                target = _fill(QZONE_URL)
+        else:
+            target = _fill(QZONE_URL)
+        header_uin = cookie_uin or ("o" + str(uin) if str(uin).isdigit() else str(uin))
+        cookie_header = cookie
+        if skey and "skey=" not in cookie_header:
+            cookie_header = "skey=%s; %s" % (skey, cookie_header)
+        if header_uin and "uin=" not in cookie_header:
+            cookie_header = "uin=%s; %s" % (header_uin, cookie_header)
         req = urllib.request.Request(target, headers={
             "User-Agent": UA,
-            "Cookie": ("uin=o%s; skey=%s; " % (uin, skey)) + cookie,
-            "Referer": "https://h5.qzone.qq.com/",
+            "Cookie": cookie_header,
+            "Referer": "https://h5.qzone.qq.com/mqzone/index",
         })
         try:
             with urllib.request.urlopen(req, timeout=12) as r:
                 body = r.read(400 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return None, ("QQ 空间拒绝访问（HTTP %s）：网页登录态缺失或过期。"
+                              "请在插件 qzoneCookie 中粘贴已登录 qzone.qq.com 的 Cookie；"
+                              "协议端 QQ 在线不等于有空间网页登录态。" % e.code)
+            return None, "空间接口 HTTP %s：%s" % (e.code, e.read(160).decode("utf-8", "replace"))
         except Exception as e:      # noqa: BLE001
             return None, "空间接口抓不到：%s" % str(e)[:120]
         d = _jsonp(body)
@@ -262,7 +873,7 @@ def setup(ctx):
     def tool_qzone(args):
         ok, me = call("get_login_info")
         if not ok:
-            return {"ok": False, "summary": "NapCat 没连上：%s" % me}
+            return {"ok": False, "summary": "LLOneBot 没连上：%s" % me}
         uin = str((me or {}).get("user_id") or args.get("uin") or "")
         if not uin:
             return {"ok": False, "summary": "拿不到自己的 QQ 号"}
@@ -296,18 +907,23 @@ def setup(ctx):
             return {"ok": False, "summary": "没有要发的内容"}
         if str(args.get("group") or "").lower() in ("1", "true", "yes"):
             to = {"type": "group", "id": str(to)}
-        ok = send(to, text)
-        return {"ok": bool(ok), "summary": ("已发到 QQ：" + text[:40]) if ok else "没发出去，检查 OneBot 接口地址"}
+        ok, detail = send_result(to, text)
+        if ok:
+            return {"ok": True, "summary": "已发到 QQ：" + text[:40]}
+        reason = detail if isinstance(detail, str) else "OneBot 接口拒绝或超时"
+        return {"ok": False, "summary": "QQ 消息没发出去：%s" % reason[:180]}
 
-    ctx.register_tool(
-        "qq_send", "往 QQ 发一条消息（私聊或群）。用户说「在 QQ 上告诉谁…」时用。",
-        {"type": "object", "properties": {
-            "to": {"type": "string", "description": "QQ 号或群号"},
-            "text": {"type": "string", "description": "要发的内容"},
-            "group": {"type": "string", "enum": ["true", "false"], "description": "发群就填 true，私聊不填"},
-        }, "required": ["to", "text"]}, tool_send)
+    # 只读模式：不注册发送工具，模型侧连这个工具都看不到
+    if not ro:
+        ctx.register_tool(
+            "qq_send", "往 QQ 发一条消息（私聊或群）。用户说「在 QQ 上告诉谁…」时用。",
+            {"type": "object", "properties": {
+                "to": {"type": "string", "description": "QQ 号或群号"},
+                "text": {"type": "string", "description": "要发的内容"},
+                "group": {"type": "string", "enum": ["true", "false"], "description": "发群就填 true，私聊不填"},
+            }, "required": ["to", "text"]}, tool_send)
 
-    ctx.register_tool("qq_status", "检查 QQ 登录态：NapCat 通不通、登的哪个号、能不能读空间", {
+    ctx.register_tool("qq_status", "检查 QQ 登录态：LLOneBot 通不通、登的哪个号、能不能读空间", {
         "type": "object", "properties": {}, "required": []}, tool_status)
     ctx.register_tool("qq_friends", "拉 QQ 好友列表（备注优先）", {
         "type": "object", "properties": {"limit": {"type": "integer", "description": "最多几个，默认 60"}},
@@ -315,15 +931,23 @@ def setup(ctx):
     ctx.register_tool("qq_groups", "拉 QQ 群列表（群名、群号、人数）", {
         "type": "object", "properties": {"limit": {"type": "integer", "description": "最多几个，默认 60"}},
         "required": []}, tool_groups)
-    ctx.register_tool("qq_recent", "看 QQ 最近有哪些会话、每个会话最后一句是什么", {
-        "type": "object", "properties": {"limit": {"type": "integer", "description": "默认 15 个会话"}},
-        "required": []}, tool_recent)
-    ctx.register_tool("qq_history", "拉某个好友或群最近的历史消息", {
+    ctx.register_tool("qq_history", "拉某个好友或群最近的历史消息；这是普通翻看，不会移动“上次总结”水位", {
         "type": "object", "properties": {
             "kind": {"type": "string", "enum": ["private", "group"], "description": "私聊还是群"},
             "id": {"type": "string", "description": "QQ 号或群号"},
             "count": {"type": "integer", "description": "要几条，默认 15"}},
         "required": ["id"]}, tool_history)
+    ctx.register_tool("qq_summary_new", "总结 QQ 群/私聊上次总结后的新消息：拉取增量并返回总结提交令牌；首次无水位时取最近50条", {
+        "type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["private", "group"], "description": "私聊还是群，默认私聊"},
+            "id": {"type": "string", "description": "QQ 号或群号"},
+            "count": {"type": "integer", "description": "最多覆盖最近多少条，上限50，默认50"}},
+        "required": ["id"]}, tool_summary_new)
+    ctx.register_tool("qq_summary_commit", "QQ 增量总结已经生成后提交本地总结水位；只能使用 qq_summary_new 返回的令牌，不标记 QQ 已读", {
+        "type": "object", "properties": {
+            "token": {"type": "string", "description": "qq_summary_new 返回的一次性提交令牌"},
+            "acknowledgeGap": {"type": "boolean", "description": "存在未覆盖缺口时，只有用户明确同意跳过旧消息才传 true"}},
+        "required": ["token"]}, tool_summary_commit)
     ctx.register_tool("qq_qzone", "读 QQ 空间里好友的最新动态（文字、时间、图片数、评论数）", {
         "type": "object", "properties": {"count": {"type": "integer", "description": "要几条，默认 10"}},
         "required": []}, tool_qzone)

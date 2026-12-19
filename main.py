@@ -40,6 +40,7 @@ import functools
 import hashlib
 import html.parser
 import json
+import math
 import os
 import re
 import shutil
@@ -65,6 +66,9 @@ except Exception:
     PluginHost = None
 from action_center import ActionCenter
 from agent_tool_router import AgentToolRouter, PLUGIN_CONFIRM, UI_CONFIRM
+import approval_policy
+from proc_manager import ProcManager
+import tool_catalog as tcatalog
 try:
     from domain_service import DomainService, PY_KINDS as DOMAIN_PY_KINDS
 except Exception:      # 老包没有这个模块时仍能起来，只是学习写入退回网页侧
@@ -152,8 +156,20 @@ MEM_FILE = _app_dir() / 'memory.md'
 MEM_WRITE_LOCK = threading.Lock()
 GOAL_FILE = _app_dir() / 'goals.json'
 FILE_CFG = _app_dir() / 'files.json'
+APPROVAL_CFG = _app_dir() / 'approvals.json'
+USAGE_FILE = _app_dir() / 'usage.json'
+USAGE_WRITE_LOCK = threading.Lock()
 PENDING = {}
 APPROVE_TTL = 900
+
+# v200 F6-2：每 1k token 单价（元，估算用），按模型；未收录按 0 估算并在明细标注「未知价」。
+# 只存 token 计数，不存对话正文。
+USAGE_PRICE = {
+    'gpt-4o-mini': {'in': 0.00015, 'out': 0.0006},
+    'gpt-4o': {'in': 0.005, 'out': 0.015},
+    'gpt-3.5-turbo': {'in': 0.0005, 'out': 0.0015},
+}
+USAGE_KEEP_DAYS = 30
 
 
 class _PageTextParser(html.parser.HTMLParser):
@@ -323,7 +339,8 @@ def _new_run_id():
     return 'r%x' % int(time.time() * 1000)
 
 def files_cfg():
-    d = {'roots': [], 'vault': '', 'searx': 'http://127.0.0.1:8080', 'autoApprove': False}
+    d = {'roots': [], 'vault': '', 'searx': 'http://127.0.0.1:8080', 'autoApprove': False,
+         'deepseekSearch': True, 'searchKey': '', 'searchBase': ''}
     try:
         if FILE_CFG.exists():
             raw = json.loads(FILE_CFG.read_text(encoding='utf-8'))
@@ -346,9 +363,13 @@ def files_cfg():
 def save_files_cfg(patch):
     d = files_cfg()
     if isinstance(patch, dict):
-        for k in ('roots', 'vault', 'searx', 'autoApprove'):
+        for k in ('roots', 'vault', 'searx', 'autoApprove',
+                  'deepseekSearch', 'searchKey', 'searchBase'):
             if k in patch:
                 d[k] = patch[k]
+        d['deepseekSearch'] = bool(d.get('deepseekSearch', True))
+        d['searchKey'] = str(d.get('searchKey') or '').strip()
+        d['searchBase'] = str(d.get('searchBase') or '').strip().rstrip('/')
     # 收件箱是运行时补的，别写进配置文件，免得用户删了还在
     if attach_store is not None and isinstance(d.get('roots'), list):
         inbox = str(attach_store.inbox_root())
@@ -361,6 +382,102 @@ def save_files_cfg(patch):
         return {'ok': True, 'cfg': d, 'path': str(FILE_CFG)}
     except Exception as e:
         return {'ok': False, 'err': str(e)[:150], 'cfg': d}
+
+def _usage_load():
+    try:
+        if USAGE_FILE.exists():
+            raw = json.loads(USAGE_FILE.read_text(encoding='utf-8'))
+            if isinstance(raw, dict) and isinstance(raw.get('days'), dict):
+                return raw
+    except Exception:
+        pass
+    return {'days': {}}
+
+def _usage_price(model, pt, ct):
+    price = USAGE_PRICE.get(str(model or '').lower())
+    if not price:
+        return 0.0, False
+    return pt / 1000 * price['in'] + ct / 1000 * price['out'], True
+
+def _usage_record(usage, model=''):
+    """把一轮响应的 token 计入当天；只存计数，不落对话正文。返回当天汇总。"""
+    usage = usage if isinstance(usage, dict) else {}
+    try:
+        pt = int(usage.get('prompt_tokens') or 0)
+        ct = int(usage.get('completion_tokens') or 0)
+        tt = int(usage.get('total_tokens') or (pt + ct))
+    except Exception:
+        pt = ct = tt = 0
+    if pt <= 0 and ct <= 0 and tt <= 0:
+        return _usage_summary()
+    cost, known = _usage_price(model, pt, ct)
+    today = time.strftime('%Y-%m-%d')
+    with USAGE_WRITE_LOCK:
+        data = _usage_load()
+        days = data['days']
+        cutoff = (datetime.datetime.now() - datetime.timedelta(days=USAGE_KEEP_DAYS)).date().isoformat()
+        for k in [k for k in days if k < cutoff]:
+            days.pop(k, None)
+        rec = days.setdefault(today, {'prompt': 0, 'completion': 0, 'total': 0,
+                                      'calls': 0, 'cost': 0.0})
+        rec['prompt'] += pt
+        rec['completion'] += ct
+        rec['total'] += tt
+        rec['calls'] += 1
+        rec['cost'] = round(float(rec.get('cost') or 0) + cost, 6)
+        rec['priceKnown'] = bool(rec.get('priceKnown') or known)
+        USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = USAGE_FILE.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        os.replace(tmp, USAGE_FILE)
+    return _usage_summary()
+
+def _usage_summary():
+    data = _usage_load()
+    days = data['days']
+    today_d = datetime.date.today()
+    today = today_d.isoformat()
+    rec = days.get(today) or {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0,
+                              'cost': 0.0, 'priceKnown': False}
+
+    def _empty_bucket():
+        return {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0, 'cost': 0.0}
+
+    # v217：近 7 个自然日（含今天）合计，字符串 ISO 日期可直接按区间比较
+    week_start = (today_d - datetime.timedelta(days=6)).isoformat()
+    week = _empty_bucket()
+    week_known = False
+    for k, v in days.items():
+        if week_start <= k <= today and isinstance(v, dict):
+            for fld in ('prompt', 'completion', 'total', 'calls'):
+                week[fld] += int(v.get(fld) or 0)
+            week['cost'] += float(v.get('cost') or 0)
+            week_known = week_known or bool(v.get('priceKnown'))
+    week['cost'] = round(week['cost'], 4)
+
+    return {'date': today, 'prompt': rec.get('prompt', 0), 'completion': rec.get('completion', 0),
+            'total': rec.get('total', 0), 'calls': rec.get('calls', 0),
+            'cost': round(float(rec.get('cost') or 0), 4), 'priceKnown': bool(rec.get('priceKnown')),
+            'weekStart': week_start, 'weekEnd': today,
+            'week': week, 'weekPriceKnown': week_known,
+            'days': [{'date': k, 'prompt': v.get('prompt', 0), 'completion': v.get('completion', 0),
+                      'total': v.get('total', 0), 'calls': v.get('calls', 0),
+                      'cost': round(float(v.get('cost') or 0), 4)}
+                     for k, v in sorted(days.items())]}
+
+
+def _merge_stream_usage(holder, obj):
+    """从一个 SSE JSON chunk 里提取 usage。
+
+    带 stream_options.include_usage 时，末包 choices 为空、usage 为整轮总量；
+    不能因为 choices[0] 取不到就把 usage 一起跳过。后到的 usage 覆盖前者。
+    """
+    if isinstance(holder, dict) and isinstance(obj, dict):
+        u = obj.get('usage')
+        if isinstance(u, dict) and u:
+            holder.clear()
+            holder.update(u)
+    return holder
 
 def under_roots(path, cfg=None):
     '''把 path 落到白名单根目录里；相对路径按笔记库（没配就第一个根）解析。'''
@@ -384,7 +501,7 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v197'
+APP_VERSION = 'v231'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -401,18 +518,8 @@ AGENT_TOOLS += [
             'level': {'type': 'string', 'enum': ['urgent', 'info'],
                       'description': 'urgent 急事（气泡留 12 秒），info 顺口提一句（7 秒）'},
         }, 'required': ['text']}}},
-    {'type': 'function', 'function': {
-        'name': 'inbox_read',
-        'description': '看信箱里还没处理的 QQ 等外部消息（带 id、来源、时间、连发条数）。',
-        'parameters': {'type': 'object', 'properties': {}}}},
-    {'type': 'function', 'function': {
-        'name': 'inbox_ack',
-        'description': ('把判断过的消息从信箱里收起来，避免同一条反复判断。'
-                        '处理完必须调，不 ack 会一直在信箱里。'),
-        'parameters': {'type': 'object', 'properties': {
-            'ids': {'type': 'array', 'items': {'type': 'string'},
-                    'description': 'inbox_read 或值班清单里给出的 id'},
-        }, 'required': ['ids']}}},
+    # v214：值守不再给模型 inbox_ack/inbox_read。来信由前端自动收尾，
+    # 重要消息直接 notify_user；历史查询走 qq_history，避免逐条确认卡。
 ]
 
 # v136：性格可调。用户说「以后叫我老板 / 别撒娇了 / 说话正经点」时，她调这个改自己的人设。
@@ -555,6 +662,23 @@ AGENT_TOOLS += [
                         '加完今天就能打。'),
         'parameters': {'type': 'object', 'properties': {
             'name': {'type': 'string', 'description': '打卡任务名，短一点'}}, 'required': ['name']}}},
+    {'type': 'function', 'function': {
+        'name': 'todo_entry_add',
+        'description': ('给一条长期/项目待办追加子项或本次进展。同一父任务可以追加多条不同内容，'
+                        '例如比赛准备、作业进度、项目打卡记录。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '父待办 id；知道时优先传'},
+            'keyword': {'type': 'string', 'description': '父待办名称关键词；没有 id 时使用'},
+            'text': {'type': 'string', 'description': '这条子项/进展的具体内容'}},
+            'required': ['text']}}},
+    {'type': 'function', 'function': {
+        'name': 'todo_entry_toggle',
+        'description': '勾选或重新打开某条待办下的子项/进展。',
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '父待办 id'},
+            'keyword': {'type': 'string', 'description': '父待办名称关键词'},
+            'entry_id': {'type': 'string', 'description': '子项 id；不传时操作最后一条'}},
+            'required': []}}},
 ]
 
 # v151：安排今晚——先出草案（本地算，带来源和让开的课），确认后才写进待办
@@ -605,6 +729,21 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {
             'offset': {'type': 'integer'},
             'progress': {'type': 'string'}, 'advice': {'type': 'string'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'month_digest',
+        'description': ('看本月/本学期的汇总：专注分钟、轮次、完成件数、打卡命中率、有效天数、'
+                        '日均专注、最能坐住的一天。用户问「这个月怎么样」「学期复盘」时先调，数字别猜。'),
+        'parameters': {'type': 'object', 'properties': {
+            'range': {'type': 'string', 'description': 'month=本月（默认），term=本学期'},
+            'offset': {'type': 'integer', 'description': '0=当前月（默认），1=上一个月，2=再上一个月'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'month_markdown',
+        'description': ('生成月度/学期复盘 Markdown：数字由本地记录算好，你只填「这段时间的进展」。'
+                        '用户要导出/存下来的月复盘、学期复盘时用。'),
+        'parameters': {'type': 'object', 'properties': {
+            'range': {'type': 'string', 'description': 'month 或 term'},
+            'offset': {'type': 'integer'},
+            'progress': {'type': 'string', 'description': '这段时间的进展，两三句话，基于上面的数字'}}}}},
 ]
 
 # v153：错题本——记一道、看今天该过哪几道、过一遍往后排
@@ -657,7 +796,195 @@ AGENT_TOOLS += [
             'subject': {'type': 'string', 'description': '只看某个科目，可空'}}}}},
 ]
 
+# v210：插件自管理 + 本机命令 / 长任务进程中心。
+# 写操作（启用插件、跑可能改东西的命令、起后台任务）统一走确认卡；只读查询直接执行。
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'plugin_list',
+        'description': ('列出桌宠已安装的插件、是否启用/加载、各自提供的工具和报错（即使未启用也会列出，可用来回答“XX 插件是什么”）。'
+                        '用户问「你有哪些功能/插件」「QQ 插件是什么/能读 QQ 消息吗」「QQ 巡检开了吗」「怎么打开 XX」，'
+                        '或需要插件最新工具列表/连接报错时调这个，别凭空说没有。'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'plugin_set',
+        'description': ('启用或停用一个插件（会先请主人确认）。用户明确要打开/关掉某个集成时用，'
+                        '比如启用 qq「QQ 只读巡检」。启用后该插件的工具下一轮才可用；'
+                        'QQ 还需要本机 LLOneBot/NapCat 提供 OneBot HTTP 接口，连不上时用 qq_status 看原因。'),
+        'parameters': {'type': 'object', 'properties': {
+            'pid': {'type': 'string', 'description': '插件 id，从 plugin_list 拿，例如 qq'},
+            'on': {'type': 'boolean', 'description': 'true=启用，false=停用'}},
+            'required': ['pid', 'on']}}},
+    {'type': 'function', 'function': {
+        'name': 'shell_run',
+        'description': ('在用户本机用 PowerShell 运行一条命令并返回输出（查版本、git、测试、构建、脚本等）。'
+                        '可能修改文件/安装/删除/提交的命令会先弹确认卡，主人允许后才执行；'
+                        '默认等 20 秒（timeout 可设 1-120），超时仍在跑会自动转成后台任务并返回 task_id，'
+                        '之后用 proc_log 看输出、proc_stop 停止。不要跑需要交互式输入的程序（无法输入）。'),
+        'parameters': {'type': 'object', 'properties': {
+            'command': {'type': 'string', 'description': '完整 PowerShell 命令'},
+            'cwd': {'type': 'string', 'description': '工作目录绝对路径，不填用默认目录'},
+            'timeout': {'type': 'integer', 'description': '同步等待秒数，默认 20，最大 120'}},
+            'required': ['command']}}},
+    {'type': 'function', 'function': {
+        'name': 'proc_start',
+        'description': ('把会长期占用的命令作为后台任务启动（开发服务器、watch、监听、训练、下载等），'
+                        '立即返回 task_id 和 PID，不阻塞对话；会先请主人确认。用 proc_log 追踪输出、proc_stop 停止。'),
+        'parameters': {'type': 'object', 'properties': {
+            'command': {'type': 'string', 'description': '完整启动命令'},
+            'cwd': {'type': 'string', 'description': '工作目录绝对路径，可空'}},
+            'required': ['command']}}},
+    {'type': 'function', 'function': {
+        'name': 'proc_list',
+        'description': ('列出由你启动、正在运行或最近结束的命令任务：task_id、PID、状态、已运行时长、'
+                        '内存/CPU、退出码。用户问「那个服务跑得怎么样/有哪些命令在跑」时用。'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'proc_log',
+        'description': '看某个后台/长命令任务最近的输出日志（尾部若干行）。task_id 从 proc_list 或启动返回里拿。',
+        'parameters': {'type': 'object', 'properties': {
+            'task_id': {'type': 'string'},
+            'lines': {'type': 'integer', 'description': '取最后多少行，默认 80，最多 400'}},
+            'required': ['task_id']}}},
+    {'type': 'function', 'function': {
+        'name': 'proc_stop',
+        'description': ('停止一个由你启动的命令任务，连同它派生的子进程一起结束。'
+                        '只在用户要求停止，或任务明显失控时用；task_id 从 proc_list 拿。'),
+        'parameters': {'type': 'object', 'properties': {
+            'task_id': {'type': 'string'}},
+            'required': ['task_id']}}},
+    # ---- v211：每日学习自述（总表第 14 节） ----
+    {'type': 'function', 'function': {
+        'name': 'day_log',
+        'description': ('记录用户亲口说的当天【课外】自习/刷题/娱乐时长与学了什么（自述账，不是专注计时器，也不是上课时间）。'
+                         '上课时长由课表自动统计进 day_report.class_min，切勿把课表时段再填进 study_min，以免重复。'
+                         '用户说「今天课外学了3小时离散」「玩了一小时游戏」「上午刷题一个半」时用。单位必须是分钟，3小时=180。'
+                         '同一天重复说会累加、主题去重合并；用户说「记错了/改成」时用 mode=set 覆盖所给字段。'),
+        'parameters': {'type': 'object', 'properties': {
+            'study_min': {'type': 'integer', 'description': '本次学习分钟数（小时先换算，3小时=180）'},
+            'play_min': {'type': 'integer', 'description': '本次娱乐/休息分钟数'},
+            'topics': {'type': 'array', 'items': {'type': 'string'},
+                       'description': '学了什么，短词，最多 8 个，如 ["离散","图论"]'},
+            'note': {'type': 'string', 'description': '一句原话备注，最多 60 字'},
+            'day': {'type': 'string', 'description': '日期 YYYY-MM-DD；只在用户明确指其它日期时填，否则留空记今天'},
+            'mode': {'type': 'string', 'enum': ['add', 'set'],
+                     'description': '默认 add 累加；set 表示覆盖本次给出的字段（用于纠错）'}},
+        }}},
+    {'type': 'function', 'function': {
+        'name': 'day_report',
+        'description': ('读学习汇总：scope=week（默认）给本周上课 class_min、自述自习 study_min、'
+                        '专注 focus_min 与三者合计 total_min（用户已明确要求直接相加，可能重复计时），'
+                        '以及娱乐 play_min、每日 topics/note 学习内容、主题频次前三；scope=day 给指定一天。'
+                        '周复盘或用户问「我这周学了多久/上了多久课/今天学了啥」时用。'
+                        '本工具直接读本地学习库，不要用 shell 翻 data.json/domain.db。'),
+        'parameters': {'type': 'object', 'properties': {
+            'scope': {'type': 'string', 'enum': ['day', 'week']},
+            'day': {'type': 'string', 'description': '参考日期 YYYY-MM-DD（周/日所在），留空取今天'}},
+        }}},
+    # ---- 总表 §15：有期限小计划与每日打卡 ----
+    {'type': 'function', 'function': {
+        'name': 'sprint_start',
+        'description': ('建立一个有起止日期和每日要求的小计划，例如“接下来三周把离散过一遍”。'
+                         '用户只说时长时按今天到对应天数换算 end；这是写入操作，会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'title': {'type': 'string', 'description': '计划名称，一句话，如“离散期末过一遍”'},
+            'start': {'type': 'string', 'description': '开始日期 YYYY-MM-DD，默认今天'},
+            'end': {'type': 'string', 'description': '结束日期 YYYY-MM-DD，必填'},
+            'daily': {'type': 'string', 'description': '每日要求，如“1 章”或“30 分钟”'},
+            'why': {'type': 'string', 'description': '为什么做，可省略'}},
+            'required': ['title', 'end']}}},
+    {'type': 'function', 'function': {
+        'name': 'sprint_day',
+        'description': ('编辑小计划某一天：plan 是当天安排，note 是实际进度，done=1/0/-1 分别表示完成/没做/无记录。'
+                         '同一天重复调用按字段更新，不新增记录；传空字符串可清空对应文本。'),
+        'parameters': {'type': 'object', 'properties': {
+            'sid': {'type': 'string', 'description': '计划 ID；省略时取当前进行中的计划'},
+            'day': {'type': 'string', 'description': '日期 YYYY-MM-DD；可安排未来或补记过去，默认今天'},
+            'plan': {'type': 'string', 'description': '当天打算做什么，最多 300 字；空字符串清空'},
+            'note': {'type': 'string', 'description': '实际进度一句话，最多 60 字；空字符串清空'},
+            'done': {'type': 'integer', 'enum': [-1, 0, 1], 'description': '1 完成，0 明确没做，-1 无打卡记录'}},
+        }}},
+    {'type': 'function', 'function': {
+        'name': 'sprint_check',
+        'description': ('小计划今天打卡的高频入口，默认 done=1。用户说“今天打卡，第三章做完”时把进度放进 note；'
+                         '明确说今天没做时传 done=0。'),
+        'parameters': {'type': 'object', 'properties': {
+            'sid': {'type': 'string', 'description': '计划 ID；省略时取当前进行中的计划'},
+            'note': {'type': 'string', 'description': '今天实际做到哪了，最多 60 字'},
+            'done': {'type': 'integer', 'enum': [0, 1], 'description': '默认 1；明确没做传 0'}},
+        }}},
+    {'type': 'function', 'function': {
+        'name': 'sprint_report',
+        'description': ('读小计划进度：第几天/总天数、完成天数、连打、明确没做、空白和剩余天数。'
+                         '用户问“计划坚持得怎么样/还剩几天”时调用。'),
+        'parameters': {'type': 'object', 'properties': {
+            'sid': {'type': 'string', 'description': '指定计划 ID；省略取最近/当前计划'},
+            'active': {'type': 'boolean', 'description': '只取进行中的计划'}},
+        }}},
+    # ---- v211：教务课表 Agent 接线（登录滑块需用户本人在弹出窗口完成） ----
+    {'type': 'function', 'function': {
+        'name': 'jwgl_open',
+        'description': ('打开武汉大学教务/智慧珞珈登录与课表抓取窗口。需要用户本人登录或过滑块，'
+                        '登录并在页面查到课表后会自动解析导入；会先请用户确认。之后用 jwgl_status 查进度。'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'jwgl_status',
+        'description': '查教务课表导入状态：登录窗口是否开着、是否已抓到/解析课表、有无错误提示。',
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'jwgl_refresh',
+        'description': '教务登录窗口仍开着时，用户切换学期或重新点了查询后，重新抓取当前课表页。',
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'jwgl_close',
+        'description': '关闭教务登录/抓取窗口（抓完或用户要求时）。',
+        'parameters': {'type': 'object', 'properties': {}}}},
+]
+
 UPD_DIR = _app_dir() / 'update'
+
+# v199 F5：工具子集裁剪。按意图标签只下发相关工具，降单轮 token；
+# mixed / 空 / 认不出的标签退回全量兜底，避免裁掉该用的工具。
+TOOL_TAG_SUBSET = {
+    'todo': ['todo_list', 'todo_add', 'todo_done', 'todo_delete', 'todo_update',
+             'todo_entry_add', 'todo_entry_toggle', 'day_brief', 'pet_state', 'notify_user'],
+    'focus': ['focus_start', 'focus_recall', 'todo_list', 'day_brief', 'pet_state', 'notify_user'],
+    'goal': ['goal_list', 'goal_add', 'goal_update', 'todo_list', 'notify_user'],
+    'mistake': ['mistake_list', 'mistake_add', 'mistake_review', 'mistake_check',
+                'mistake_quiz', 'mistake_delete', 'mistake_week', 'notify_user'],
+    'week': ['week_digest', 'week_markdown', 'week_save', 'month_digest', 'month_markdown', 'notify_user'],
+    'checkin': ['checkin_list', 'checkin_add', 'checkin_mark', 'day_brief', 'notify_user'],
+    'memory': ['memory_list', 'memory_add', 'memory_delete', 'persona_set', 'notify_user'],
+    'file': ['file_read', 'dir_list', 'file_write', 'note_append', 'pdf_text',
+             'docx_text', 'xlsx_text', 'attach_list', 'notify_user'],
+    'web': ['web_search', 'web_fetch', 'notify_user'],
+    'schedule': ['schedule_list', 'schedule_add', 'schedule_update', 'schedule_delete', 'notify_user'],
+    'course': ['course_add', 'course_update', 'course_delete', 'day_brief', 'plan_draft', 'notify_user'],
+}
+
+
+# v210：本机执行 / 插件自管理是跨意图能力，即使命中窄标签子集也保留，
+# 否则用户在「待办」等上下文里说「帮我跑下测试 / 打开 QQ 插件」会看不到工具。
+# v211：学习自述可能在任意上下文随口说；教务导入是课表/安排的前置，同样常驻。
+TOOL_ALWAYS = {
+    'plugin_list', 'plugin_set', 'shell_run', 'proc_start',
+    'proc_list', 'proc_log', 'proc_stop',
+    'day_log', 'day_report',
+    'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report',
+    'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close',
+}
+
+
+def _filter_tools_by_tag(tag, tools):
+    """按意图标签过滤工具清单；mixed/空/未知标签返回全量（兜底）。"""
+    tag = str(tag or '')
+    if not tag or tag == 'mixed':
+        return list(tools)
+    names = set(TOOL_TAG_SUBSET.get(tag, []))
+    if not names:
+        return list(tools)
+    names |= TOOL_ALWAYS
+    return [t for t in tools if (t.get('function') or {}).get('name') in names]
+
 UPD_STAGE = UPD_DIR / 'staging'
 
 def _stage_pkg(zip_path):
@@ -721,7 +1048,7 @@ def _dump_net_diag(tag=''):
         return
 
 def get_dpi_scale():
-    """读显示器缩放比（1.0 / 1.5 / 2.0）。
+    """读主显示器缩放比（1.0 / 1.5 / 2.0）。
 
     只读 GetDeviceCaps，不调 SetProcessDpiAwareness——
     exe 自带 dpiAware 清单，那个调用会失败，调了也没用。
@@ -732,6 +1059,21 @@ def get_dpi_scale():
         dpi = ctypes.windll.gdi32.GetDeviceCaps(dc, 88)   # LOGPIXELSX
         user32.ReleaseDC(0, dc)
         return max(1.0, dpi / 96.0)
+    except Exception:
+        return 1.0
+
+def get_window_dpi_scale(hwnd, fallback=1.0):
+    """取窗口所在显示器 DPI；窗口跨屏拖动后比全局 DC 更可靠。"""
+    try:
+        fn = getattr(ctypes.windll.user32, 'GetDpiForWindow', None)
+        if fn and hwnd:
+            dpi = int(fn(ctypes.wintypes.HWND(hwnd)) or 0)
+            if dpi > 0:
+                return max(1.0, dpi / 96.0)
+    except Exception:
+        pass
+    try:
+        return max(1.0, float(fallback or 1.0))
     except Exception:
         return 1.0
 
@@ -765,6 +1107,52 @@ def init_dpi():
 def px(v):
     return int(round(v * SCALE))
 
+class _RECT(ctypes.Structure):
+    _fields_ = [('left', ctypes.c_long), ('top', ctypes.c_long),
+                ('right', ctypes.c_long), ('bottom', ctypes.c_long)]
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [('cbSize', ctypes.c_ulong), ('rcMonitor', _RECT),
+                ('rcWork', _RECT), ('dwFlags', ctypes.c_ulong)]
+
+def monitor_workarea_near(hwnd=None):
+    """目标窗口所在显示器的工作区（去掉任务栏），换算成 pywebview 用的逻辑像素。
+
+    进程是 per-monitor DPI aware，GetMonitorInfoW 拿到的 rcWork 是物理像素，
+    而 create_window/move/resize 与主窗启动几何一样按逻辑像素传，故除以 SCALE。
+    取不到时回退一块 1280x720 的主工作区，保证开窗流程不炸。
+    """
+    try:
+        u = ctypes.windll.user32
+        mon = None
+        if hwnd:
+            try:
+                mon = u.MonitorFromWindow(int(hwnd), 2)   # MONITOR_DEFAULTTONEAREST
+            except Exception:
+                mon = None
+        if not mon:
+            mon = u.MonitorFromWindow(0, 1)               # MONITOR_DEFAULTTOPRIMARY
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not u.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            raise OSError('GetMonitorInfoW returned 0')
+        r = mi.rcWork
+        s = SCALE or 1.0
+        return {'x': r.left / s, 'y': r.top / s,
+                'w': (r.right - r.left) / s, 'h': (r.bottom - r.top) / s}
+    except Exception:
+        return {'x': 0.0, 'y': 0.0, 'w': 1280.0, 'h': 720.0}
+
+def big_window_rect(wa):
+    """总表 13.8：工作区 80%，宽夹 [900,1180]、高夹 [640,860]，再收进小屏工作区并居中。"""
+    w = max(900.0, min(1180.0, float(wa['w']) * 0.8))
+    h = max(640.0, min(860.0, float(wa['h']) * 0.8))
+    w = min(w, max(320.0, float(wa['w']) - 16.0))
+    h = min(h, max(320.0, float(wa['h']) - 16.0))
+    x = float(wa['x']) + (float(wa['w']) - w) / 2.0
+    y = float(wa['y']) + (float(wa['h']) - h) / 2.0
+    return tuple(int(round(v)) for v in (x, y, w, h))
+
 # v193：本地静态服务已拆到 static_server.py（启动处调用）。
 
 # v193：WHU 课表接收桥已拆到 whu_bridge.py。
@@ -795,7 +1183,8 @@ try:
     WV2_PROFILE.mkdir(parents=True, exist_ok=True)
 except Exception:
     pass
-jwgl_import.configure(log=_dbg, fresh=_WV2_FRESH)
+jwgl_import.configure(log=_dbg, fresh=_WV2_FRESH,
+                     pet_rect=lambda: _jwgl_pet_rect())
 
 _STATE_CACHE = None
 
@@ -1095,6 +1484,12 @@ _u32.GetWindowThreadProcessId.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(c
 _u32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
 _u32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.c_long), ctypes.c_long]
 _u32.EnumWindows.restype = ctypes.wintypes.BOOL
+_u32.GetForegroundWindow.argtypes = []
+_u32.GetForegroundWindow.restype = ctypes.wintypes.HWND
+_u32.GetWindowRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+_u32.GetWindowRect.restype = ctypes.wintypes.BOOL
+_u32.GetSystemMetrics.argtypes = [ctypes.c_int]
+_u32.GetSystemMetrics.restype = ctypes.c_int
 _u32.GetClassNameW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
 _u32.GetClassNameW.restype = ctypes.c_int
 _u32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
@@ -1105,6 +1500,23 @@ _u32.GetWindowLongW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
 _u32.GetWindowLongW.restype = ctypes.c_long
 _u32.SetWindowLongW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_long]
 _u32.SetWindowLongW.restype = ctypes.c_long
+_u32.IsZoomed.argtypes = [ctypes.wintypes.HWND]
+_u32.IsZoomed.restype = ctypes.wintypes.BOOL
+
+
+def _jwgl_pet_rect():
+    """给教务登录窗对角定位用：返回桌宠窗口物理矩形 (l,t,r,b)，拿不到返回 None。"""
+    try:
+        h = find_hwnd()
+        if not h:
+            return None
+        r = ctypes.wintypes.RECT()
+        if _u32.GetWindowRect(h, ctypes.byref(r)):
+            return (r.left, r.top, r.right, r.bottom)
+    except Exception:
+        return None
+    return None
+
 DWMWA_SYSTEMBACKDROP_TYPE = 38
 DWMSBT_NONE = 1
 
@@ -1127,6 +1539,7 @@ SWP_NOMOVE = 2
 SWP_NOZORDER = 4
 SWP_NOACTIVATE = 16
 SWP_SHOWWINDOW = 64
+SWP_FRAMECHANGED = 32
 _TOPMOST_WANTED = True
 
 def is_topmost(hwnd=None):
@@ -1173,6 +1586,23 @@ WS_EX_TRANSPARENT = 32
 WS_EX_LAYERED = 524288
 GWL_EXSTYLE = -20
 LWA_ALPHA = 2
+RGN_OR = 2
+REGION_EDGE_CSS = 7.0
+DEFAULT_UI_PAD_CSS = 6.0
+
+_gdi32 = ctypes.WinDLL('gdi32', use_last_error=True)
+_gdi32.CreateRectRgn.argtypes = [ctypes.c_int] * 4
+_gdi32.CreateRectRgn.restype = ctypes.wintypes.HRGN
+_gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+_gdi32.CreateRoundRectRgn.restype = ctypes.wintypes.HRGN
+_gdi32.CombineRgn.argtypes = [
+    ctypes.wintypes.HRGN, ctypes.wintypes.HRGN, ctypes.wintypes.HRGN, ctypes.c_int
+]
+_gdi32.CombineRgn.restype = ctypes.c_int
+_gdi32.DeleteObject.argtypes = [ctypes.wintypes.HGDIOBJ]
+_gdi32.DeleteObject.restype = ctypes.wintypes.BOOL
+_u32.SetWindowRgn.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.HRGN, ctypes.wintypes.BOOL]
+_u32.SetWindowRgn.restype = ctypes.wintypes.BOOL
 
 def set_clickthrough(hwnd, on):
     """鼠标穿透：只翻转 WS_EX_TRANSPARENT 位。
@@ -1186,7 +1616,15 @@ def set_clickthrough(hwnd, on):
         want = (ex | WS_EX_TRANSPARENT) if on else (ex & ~WS_EX_TRANSPARENT)
         if want != ex:
             _u32.SetWindowLongW(hwnd, GWL_EXSTYLE, want)
-            reassert_topmost()
+            # 只改 GWL_EXSTYLE 时，Win32 命中测试/非客户帧可能继续使用旧样式。
+            # SWP_FRAMECHANGED 强制提交样式；SWP_NOZORDER 保留当前置顶层级，
+            # 不能再加 WS_EX_LAYERED/SetLayeredWindowAttributes（会破坏 DWM 逐像素合成）。
+            _u32.SetWindowPos(
+                hwnd, None, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            )
+            if not is_topmost(hwnd):
+                apply_topmost(True, hwnd)
         return True
     except Exception:
         return False
@@ -1197,12 +1635,155 @@ def _mask_opaque(mask, u, v):
         return True
     mw, mh, bits = mask
     ix, iy = int(u * mw), int(v * mh)
-    for dy in (-2, -1, 0, 1, 2):    # 5×5 扩张：动作/配饰会挪动手脚，别误判成透明
-        for dx in (-2, -1, 0, 1, 2):
+    for dy in (-1, 0, 1):    # 3×3 轻扩张：保留发丝/描边，又不把头顶空白吞成热区
+        for dx in (-1, 0, 1):
             x, y = ix + dx, iy + dy
             if 0 <= x < mw and 0 <= y < mh and bits[y * mw + x]:
                 return True
     return False
+
+def _css_phys_floor(v, ratio):
+    return int(math.floor(float(v) * ratio))
+
+def _css_phys_ceil(v, ratio):
+    return int(math.ceil(float(v) * ratio))
+
+def _clamp_phys_rect(x1, y1, x2, y2, cw, ch):
+    x1 = max(0, min(int(cw), x1))
+    y1 = max(0, min(int(ch), y1))
+    x2 = max(0, min(int(cw), x2))
+    y2 = max(0, min(int(ch), y2))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return x1, y1, x2, y2
+
+def _whale_mask_region_parts(rx, ry, rw, rh, mask, ratio, cw, ch):
+    """把角色 alpha 掩码转成扫描线物理矩形；相邻一格扩张与 _mask_opaque 对齐。"""
+    try:
+        mw, mh, bits = mask
+        if not mw or not mh or len(bits) < mw * mh or rw <= 0 or rh <= 0:
+            return []
+        cell_w = float(rw) * ratio / mw
+        cell_h = float(rh) * ratio / mh
+        parts = []
+        for iy in range(mh):
+            x = 0
+            row = iy * mw
+            while x < mw:
+                if not bits[row + x]:
+                    x += 1
+                    continue
+                x0 = x
+                while x < mw and bits[row + x]:
+                    x += 1
+                gx0 = max(0, x0 - 1)
+                gx1 = min(mw, x + 1)
+                gy0 = max(0, iy - 1)
+                gy1 = min(mh, iy + 2)
+                x1 = _css_phys_floor(rx + gx0 * rw / mw, ratio)
+                y1 = _css_phys_floor(ry + gy0 * rh / mh, ratio)
+                x2 = _css_phys_ceil(rx + gx1 * rw / mw, ratio)
+                y2 = _css_phys_ceil(ry + gy1 * rh / mh, ratio)
+                rc = _clamp_phys_rect(x1, y1, x2, y2, cw, ch)
+                if rc:
+                    parts.append(rc + (0,))
+        return parts
+    except Exception:
+        return []
+
+def hit_region_parts(cw, ch, ratio, rects, mask):
+    """生成窗口命中区域的物理像素片段。
+
+    SetWindowRgn 同时决定绘制裁剪和系统命中测试。这里只纳入：
+    边缘缩放条、可见 UI 矩形、角色非透明像素；矩形外的大片透明区域
+    会被系统直接让给下层窗口，而不是只在网页 JS 里忽略点击。
+    """
+    cw, ch = int(cw), int(ch)
+    ratio = max(0.01, float(ratio or 1.0))
+    if cw <= 1 or ch <= 1:
+        return []
+    if not rects:
+        return [(0, 0, cw, ch, 0)]
+
+    parts = []
+    edge = max(1, _css_phys_ceil(REGION_EDGE_CSS, ratio))
+    for rc in (
+        (0, 0, cw, edge), (0, ch - edge, cw, ch),
+        (0, 0, edge, ch), (cw - edge, 0, cw, ch),
+    ):
+        clamped = _clamp_phys_rect(*rc, cw, ch)
+        if clamped:
+            parts.append(clamped + (0,))
+
+    content_count = 0
+    for item in rects or []:
+        try:
+            rx, ry, rw, rh, kind = item[:5]
+            pad_css = float(item[5]) if len(item) > 5 and item[5] is not None else DEFAULT_UI_PAD_CSS
+            radius_css = float(item[6]) if len(item) > 6 and item[6] is not None else 0.0
+            if rw <= 1 or rh <= 1:
+                continue
+
+            if kind == 'whale':
+                whale_parts = _whale_mask_region_parts(rx, ry, rw, rh, mask, ratio, cw, ch)
+                if whale_parts:
+                    parts.extend(whale_parts)
+                    content_count += 1
+                    continue
+                # 掩码尚未就绪时保留整个角色包围盒，避免角色暂时完全点不到。
+                pad_css = max(pad_css, 2.0)
+                radius_css = max(radius_css, 10.0)
+
+            pad = max(0.0, pad_css) * ratio
+            x1 = _css_phys_floor(rx, ratio) - int(math.floor(pad))
+            y1 = _css_phys_floor(ry, ratio) - int(math.floor(pad))
+            x2 = _css_phys_ceil(rx + rw, ratio) + int(math.ceil(pad))
+            y2 = _css_phys_ceil(ry + rh, ratio) + int(math.ceil(pad))
+            clamped = _clamp_phys_rect(x1, y1, x2, y2, cw, ch)
+            if not clamped:
+                continue
+            x1, y1, x2, y2 = clamped
+            radius_phys = max(0.0, (radius_css + pad_css) * ratio)
+            radius_phys = min(radius_phys, (x2 - x1) / 2.0, (y2 - y1) / 2.0)
+            parts.append((x1, y1, x2, y2, int(round(radius_phys))))
+            content_count += 1
+        except Exception:
+            continue
+
+    if content_count == 0:
+        return [(0, 0, cw, ch, 0)]
+    return parts
+
+def apply_window_hit_region(hwnd, cw, ch, ratio, rects, mask):
+    """把命中片段合并为 GDI 窗口区域；成功后系统拥有该 HRGN。"""
+    try:
+        if not hwnd or cw <= 1 or ch <= 1:
+            return False
+        region = _gdi32.CreateRectRgn(0, 0, 0, 0)
+        if not region:
+            return False
+        ok_any = False
+        for x1, y1, x2, y2, radius in hit_region_parts(cw, ch, ratio, rects, mask):
+            if radius > 1:
+                diam = int(radius * 2)
+                piece = _gdi32.CreateRoundRectRgn(x1, y1, x2 + 1, y2 + 1, diam, diam)
+            else:
+                piece = _gdi32.CreateRectRgn(x1, y1, x2, y2)
+            if not piece:
+                continue
+            _gdi32.CombineRgn(region, region, piece, RGN_OR)
+            _gdi32.DeleteObject(piece)
+            ok_any = True
+        if not ok_any:
+            _gdi32.DeleteObject(region)
+            return False
+        ok = _u32.SetWindowRgn(hwnd, region, True)
+        if not ok:
+            _gdi32.DeleteObject(region)
+        return bool(ok)
+    except Exception as e:
+        _dbg(f'apply region failed: {e!r}')
+        return False
 
 _eval_lock = threading.Lock()
 
@@ -1256,6 +1837,8 @@ def clickthrough_loop(app_api):
     drag_last = (0, 0)
     last_click = (0, 0, 0)
     resized = False
+    region_geom = None
+    region_active_hwnd = None
     while True:
         time.sleep(poll)
         try:
@@ -1267,9 +1850,11 @@ def clickthrough_loop(app_api):
             user32.GetWindowRect(hwnd, ctypes.byref(r))
             pt = POINT()
             user32.GetCursorPos(ctypes.byref(pt))
-            ratio = app_api.ratio or 1.0
-            wcss = (r.right - r.left) / ratio
-            hcss = (r.bottom - r.top) / ratio
+            win_w = r.right - r.left
+            win_h = r.bottom - r.top
+            ratio = get_window_dpi_scale(hwnd, app_api.ratio or SCALE or 1.0)
+            wcss = win_w / ratio
+            hcss = win_h / ratio
             inside = r.left <= pt.x < r.right and r.top <= pt.y < r.bottom
             cx = (pt.x - r.left) / ratio
             cy = (pt.y - r.top) / ratio
@@ -1289,7 +1874,8 @@ def clickthrough_loop(app_api):
                     hit = True
                     target = 'edge:' + z
                 else:
-                    for rx, ry, rw, rh, kind in list(app_api.hit_rects):
+                    for rect_item in list(app_api.hit_rects):
+                        rx, ry, rw, rh, kind = rect_item[:5]
                         if rx <= cx < rx + rw:
                             if ry <= cy < ry + rh:
                                 if kind == 'whale' and not _mask_opaque(app_api.hit_mask, (cx - rx) / rw, (cy - ry) / rh):
@@ -1361,13 +1947,35 @@ def clickthrough_loop(app_api):
             was_down = lmb
             if lmb:
                 continue
-            want = not hit
-            ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            cur = bool(ex & WS_EX_TRANSPARENT)
-            if want != cur and set_clickthrough(hwnd, want):
-                if want != on:
-                    _dbg('ct -> %s inside=%s hit=%s rects=%d' % (want, inside, hit, len(app_api.hit_rects)))
-                on = want
+
+            # 首选窗口区域：WS_EX_TRANSPARENT 对非分层 WebView2 子窗口不可靠，
+            # SetWindowRgn 裁掉透明空白后，系统会直接把点击路由给下层窗口。
+            geom = (win_w, win_h, round(ratio, 3))
+            region_dirty = bool(getattr(app_api, 'hit_region_dirty', False))
+            if hwnd != region_active_hwnd or geom != region_geom or region_dirty:
+                region_ok = apply_window_hit_region(
+                    hwnd, win_w, win_h, ratio, app_api.hit_rects, app_api.hit_mask
+                )
+                if region_ok:
+                    if hwnd != region_active_hwnd or geom != region_geom:
+                        _dbg('hit region %dx%d@%.2f rects=%d' % (win_w, win_h, ratio, len(app_api.hit_rects)))
+                    region_active_hwnd = hwnd
+                    region_geom = geom
+                    app_api.hit_region_dirty = False
+                    if on:
+                        set_clickthrough(hwnd, False)
+                        on = False
+                else:
+                    region_active_hwnd = None
+
+            if region_active_hwnd != hwnd:
+                want = not hit
+                ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                cur = bool(ex & WS_EX_TRANSPARENT)
+                if want != cur and set_clickthrough(hwnd, want):
+                    if want != on:
+                        _dbg('ct -> %s inside=%s hit=%s rects=%d' % (want, inside, hit, len(app_api.hit_rects)))
+                    on = want
         except Exception as e:
             _dbg(f'loop error: {e!r}')
 
@@ -1458,6 +2066,125 @@ def set_rect(w=None, h=None, x=None, y=None):
         return True
     except Exception:
         return False
+
+# ---- F6-4 全屏躲开：前台窗口占满整屏时把桌宠滑到屏幕边缘留一条缝，退出全屏回原位 ----
+_FS_WATCH = {"active": False, "saved": None, "cover_samples": 0}
+_FS_LOCK = threading.RLock()
+
+
+def _fg_rect():
+    """返回前台窗口句柄与其矩形；拿不到返回 None。"""
+    hwnd = _u32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    r = ctypes.wintypes.RECT()
+    if not _u32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    return hwnd, r
+
+
+def _rect_covers_screen(r):
+    """矩形是否基本占满主屏；容忍 12px 边框误差。"""
+    tol = 12
+    sw = _u32.GetSystemMetrics(0)
+    sh = _u32.GetSystemMetrics(1)
+    return (r.left <= tol and r.top <= tol
+            and r.right >= sw - tol and r.bottom >= sh - tol)
+
+
+def _is_real_fullscreen(hwnd, r):
+    """区分真全屏和普通最大化窗口。
+
+    用户点桌宠外部时最常见的是最大化浏览器/IDE；这类窗口有 WS_MAXIMIZE，
+    不应触发“滑到屏幕外再滑回”，否则桌宠会跟着每次失焦闪烁。
+    游戏/视频的无边框全屏通常不是 SW_MAXIMIZE，仍会进入避让。
+    """
+    if not hwnd or not _rect_covers_screen(r):
+        return False
+    try:
+        if _u32.IsZoomed(hwnd):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def fullscreen_watch_loop():
+    """每 2 秒看一次前台窗口；命中全屏才动作，状态切换时一次性滑动/还原，
+    不抢焦点（SWP_NOACTIVATE），不改 z 序（SWP_NOZORDER）。
+    """
+    if os.environ.get('WHALEPET_OFFSCREEN'):
+        return
+    while True:
+        try:
+            time.sleep(2)
+            hwnd = find_hwnd()
+            fg = _fg_rect()
+            covers = False
+            if fg and hwnd and fg[0] != hwnd:
+                covers = _is_real_fullscreen(fg[0], fg[1])
+            # 连续两次（约 4s）占满才滑出，避免前台窗口切换瞬间的矩形抖动造成闪烁。
+            if covers:
+                _FS_WATCH["cover_samples"] = min(2, int(_FS_WATCH.get("cover_samples") or 0) + 1)
+            else:
+                _FS_WATCH["cover_samples"] = 0
+            now = _FS_WATCH["cover_samples"] >= 2
+            if now and not _FS_WATCH["active"]:
+                r = ctypes.wintypes.RECT()
+                if not _u32.GetWindowRect(hwnd, ctypes.byref(r)):
+                    continue
+                w, h = r.right - r.left, r.bottom - r.top
+                sw = _u32.GetSystemMetrics(0)
+                sh = _u32.GetSystemMetrics(1)
+                cx, cy = (r.left + r.right) / 2, (r.top + r.bottom) / 2
+                dl, dr, dt, db = cx, sw - cx, cy, sh - cy
+                m = min(dl, dr, dt, db)
+                if m == dl:
+                    x, y = -w + 10, r.top
+                elif m == dr:
+                    x, y = sw - 10, r.top
+                elif m == dt:
+                    x, y = r.left, -h + 10
+                else:
+                    x, y = r.left, sh - 10
+                with _FS_LOCK:
+                    # 等锁期间用户可能已经展开/收起；锁内重新取矩形，避免保存旧形态。
+                    r2 = ctypes.wintypes.RECT()
+                    if _u32.GetWindowRect(hwnd, ctypes.byref(r2)):
+                        r = r2
+                        w, h = r.right - r.left, r.bottom - r.top
+                    _FS_WATCH["saved"] = (r.left, r.top, w, h)
+                    _u32.SetWindowPos(hwnd, None, int(x), int(y), w, h,
+                                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                    _FS_WATCH["active"] = True
+                _dbg('fullscreen: pet slid to edge')
+            elif not now and _FS_WATCH["active"] and _FS_WATCH["saved"]:
+                with _FS_LOCK:
+                    saved = _FS_WATCH["saved"]
+                    if not saved:
+                        continue
+                    x, y, w, h = saved
+                    # 用户在全屏期间点开面板会改变 collapsed；不能再把旧小窗尺寸恢复回去。
+                    try:
+                        want_mini = bool(load_state().get('collapsed'))
+                        scale = float(SCALE or get_dpi_scale() or 1.0)
+                        saved_mini = w <= int(MINI_W * scale) + 12
+                        mode_changed = saved_mini != want_mini
+                    except Exception:
+                        mode_changed = False
+                    if mode_changed:
+                        _FS_WATCH["active"] = False
+                        _FS_WATCH["saved"] = None
+                        _dbg('fullscreen restore skipped: panel mode changed while away')
+                    else:
+                        _u32.SetWindowPos(hwnd, None, int(x), int(y), w, h,
+                                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                        _FS_WATCH["active"] = False
+                        _FS_WATCH["saved"] = None
+                        _dbg('fullscreen: pet restored')
+        except Exception as e:
+            _dbg(f'fullscreen watch: {e!r}')
+
 
 class _DATA_BLOB(ctypes.Structure):
     _fields_ = [('cbData', ctypes.wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_byte))]
@@ -1706,14 +2433,19 @@ class Api:
     def __init__(self):
         self._window = None
         self._tray = None
+        self._unread = {}          # v198：外部消息未读计数 {src: n}，供托盘菜单显示
         self._state = load_state()
         self.px = int(self._state.get('x', px(1180)))
         self.py = int(self._state.get('y', px(220)))
         self.cw = px(int(self._state.get('wcss') or FULL_W))
         self.ch = px(int(self._state.get('hcss') or FULL_H))
         self.ratio = SCALE
+        self.desired_mini = bool(self._state.get('collapsed'))
+        self._last_mode_request = 0.0
+        self._last_mode_apply = 0.0
         self.hit_rects = []
         self.hit_mask = None
+        self.hit_region_dirty = True
         self.top = bool(self._state.get('pin', True))
         self._chat_win = None
         self._chat_win_dead = None
@@ -1749,6 +2481,9 @@ class Api:
             except Exception as e:
                 _dbg('[domain] service fail %r' % (e,))
         self._actions = ActionCenter(APPROVE_TTL, store=self._domain_store)  # v170：统一动作草案/确认/回执
+        self._approval_lock = threading.RLock()
+        self._approval_policy = approval_policy.load_policy(APPROVAL_CFG)
+        self._proc = ProcManager(_app_dir() / 'proc_logs')  # v210：命令/长任务进程中心
         declared = set()
         for spec in AGENT_TOOLS:
             try:
@@ -1764,6 +2499,7 @@ class Api:
             ui_confirm=UI_CONFIRM,
             declared_tools=declared,
             timeout=25,
+            permission_decider=self.approval_decision,
         )
 
     def _win_of(self, tag):
@@ -1775,8 +2511,64 @@ class Api:
                 return w
         return self._window
 
-    def open_chat(self):
-        '''js_api：开一个单独的聊天窗口；已经开着就拉到前面，不重复建。'''
+    def _chat_base_url(self):
+        if not self._chat_url:
+            if not self._port:
+                return None
+            self._chat_url = 'http://127.0.0.1:%d/index.html?mode=chat&v=%d' % (self._port, int(time.time()))
+        return self._chat_url
+
+    def _big_geometry(self):
+        """大窗几何：跟随桌宠所在显示器工作区（总表 13.8）。"""
+        try:
+            hwnd = find_hwnd()
+        except Exception:
+            hwnd = None
+        wa = monitor_workarea_near(hwnd)
+        return big_window_rect(wa), wa
+
+    def _apply_chat_rect(self, w, x, y, bw, bh):
+        def work():
+            try:
+                w.show()
+            except Exception:
+                pass
+            try:
+                w.move(int(x), int(y))
+            except Exception:
+                pass
+            try:
+                w.resize(int(bw), int(bh))
+            except Exception:
+                pass
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(4)
+
+    def _chat_eval_async(self, w, js):
+        def work():
+            try:
+                w.evaluate_js(js)
+            except Exception as e:
+                _dbg('[chatwin] eval fail %r' % (e,))
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_big(self, page=None):
+        '''js_api：把聊天窗放大居中（总表 13.8），可带当前页；单例，不另开第二扇。
+
+        本轮采用「同一聊天窗放大/切页」而非第三扇并存窗：后端向聊天窗的流式与
+        域同步是定点推送，第三扇窗会漏推并增加 WebView2 销毁崩溃面。
+        '''
+        page = str(page or '').strip()
+        if page not in ('today', 'todo', 'focus', 'weekly', 'chat'):
+            page = ''
+        return self.open_chat(big=True, page=(page or None))
+
+    def open_chat(self, big=False, page=None):
+        '''js_api：开一个单独的聊天窗口；已经开着就拉到前面，不重复建。
+
+        big=True 时按所在屏工作区 80% 居中放大；page 指定打开后切到的 cw 页。
+        '''
 
         w = getattr(self, '_chat_win', None)
         if w is not None:
@@ -1784,26 +2576,51 @@ class Api:
                 w.show()
             except Exception:
                 pass
-            return {'ok': True, 'already': True}
-        if not self._chat_url:
-            if not self._port:
-                return {'ok': False, 'err': '本地服务还没起来'}
-            self._chat_url = 'http://127.0.0.1:%d/index.html?mode=chat&v=%d' % (self._port, int(time.time()))
+            if big:
+                try:
+                    (x, y, bw, bh), _wa = self._big_geometry()
+                    self._apply_chat_rect(w, x, y, bw, bh)
+                    self._chat_big = True
+                    if page:
+                        self._chat_eval_async(
+                            w, 'window.__bigGoto && window.__bigGoto(%s)' % json.dumps(page))
+                except Exception as e:
+                    _dbg('[chatwin] big apply fail %r' % (e,))
+            return {'ok': True, 'already': True, 'big': bool(big)}
+        base = self._chat_base_url()
+        if base is None:
+            return {'ok': False, 'err': '本地服务还没起来'}
+        url = base
+        extra = []
+        if big:
+            extra.append('big=1')
+        if page in ('today', 'todo', 'focus', 'weekly'):
+            extra.append('page=' + page)
+        if extra:
+            url += '&' + '&'.join(extra)
         if getattr(self, '_quitting', False):
             return {'ok': False, 'err': '正在退出，先别再开窗'}
         self._chat_seq += 1
         seq = self._chat_seq
-        _life('chat-open-begin', seq=seq)
+        _life('chat-open-begin', seq=seq, big=bool(big), page=page or '')
         box = {}
+        if big:
+            try:
+                (bx, by, bw, bh), _wa = self._big_geometry()
+            except Exception:
+                bx = int(self.px / (SCALE or 1)) + 40
+                by = int(self.py / (SCALE or 1)) + 20
+                bw, bh = 1000, 760
+        else:
+            bx = int(os.environ.get('WHALEPET_CHAT_X', int(self.px / (SCALE or 1)) + 40))
+            by = int(os.environ.get('WHALEPET_CHAT_Y', int(self.py / (SCALE or 1)) + 20))
+            bw, bh = CHAT_W, CHAT_H
         def _mk():
             try:
                 cw = webview.create_window(
-                    '鲸鱼娘 · 聊天', url=self._chat_url, js_api=self,
-                    width=CHAT_W, height=CHAT_H, min_size=(420, 520),
-                    x=int(os.environ.get('WHALEPET_CHAT_X',
-                                         int(self.px / (SCALE or 1)) + 40)),
-                    y=int(os.environ.get('WHALEPET_CHAT_Y',
-                                         int(self.py / (SCALE or 1)) + 20)),
+                    '鲸鱼娘 · 聊天', url=url, js_api=self,
+                    width=bw, height=bh, min_size=(420, 520),
+                    x=bx, y=by,
                     frameless=False, easy_drag=False, resizable=True, on_top=False,
                     background_color='#FBF8F2')
                 box['w'] = cw
@@ -1811,6 +2628,7 @@ class Api:
                     self._chat_win = cw
                     self._chat_win_dead = None
                     self._chat_state = 'open'
+                    self._chat_big = bool(big)
 
                 def _closed():
                     self._chat_closed(seq, by='events')
@@ -1829,8 +2647,8 @@ class Api:
             _dbg(f'[chatwin] open fail {box.get("err")!r}')
             _life('chat-open-fail', seq=seq, err=str(box.get('err'))[:80])
             return {'ok': False, 'err': str(box.get('err'))[:160]}
-        _life('chat-open', seq=seq)
-        return {'ok': True, 'already': False}
+        _life('chat-open', seq=seq, big=bool(big))
+        return {'ok': True, 'already': False, 'big': bool(big)}
 
     def _chat_closed(self, seq, by='events'):
         '''独立窗真的关掉之后收状态，只认当前这扇窗的序号。'''
@@ -1841,6 +2659,7 @@ class Api:
                 return
             self._chat_win = None
             self._chat_state = 'none'
+            self._chat_big = False
         _life('chat-closed', seq=seq, by=by, quit=self._quit_stage)
 
     def _destroy_window(self, w, tag='win'):
@@ -2249,16 +3068,25 @@ class Api:
         return out
 
     LEARN_TOOLS = {
-        'todo_add', 'todo_update', 'todo_done', 'checkin_mark', 'countdown_add',
+        'todo_add', 'todo_update', 'todo_done', 'todo_entry_add', 'todo_entry_toggle',
+        'todo_entry_delete', 'checkin_add', 'checkin_mark', 'countdown_add',
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
         'mistake_check', 'mistake_week', 'memory_delete',
+        'sprint_start', 'sprint_day', 'sprint_check',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
-    LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'focus_start', 'focus_recall', 'plan_apply'}
+    # v223：打卡创建/标记也走 Python 学习域确认卡，避免批准后误调被 Python 接管禁用的网页工具。
+    LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'todo_entry_add',
+                     'todo_entry_toggle', 'todo_entry_delete', 'checkin_add', 'checkin_mark',
+                     'focus_start', 'focus_recall', 'plan_apply', 'day_log',
+                     'sprint_start', 'sprint_day', 'sprint_check'}
     # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
     FILE_CONFIRM = {'file_write', 'note_append'}
     # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
     TOOL_CONFIRM = {'plugin_tool', 'ui_tool'}
+    # v210：本机命令、后台长任务、插件开关走同一套确认卡。
+    # v211：打开教务登录窗会发起真实登录/抓取流程，同样先确认。
+    HOST_CONFIRM = {'shell_exec', 'proc_start', 'plugin_admin', 'jwgl_open'}
 
     def _learn_desc(self, name, args):
         args = args or {}
@@ -2313,6 +3141,39 @@ class Api:
                 return head + '还没有具体时段'
             return head + '、'.join('%s %s' % (str(b.get('start') or '?'), str(b.get('text') or '')[:18])
                                     for b in blocks[:4] if isinstance(b, dict)) + ('…' if len(blocks) > 4 else '')
+        if name == 'day_log':
+            day = str(args.get('day') or '')[:10]
+            bits = []
+            if args.get('study_min') not in (None, ''):
+                bits.append('学习 %s 分钟' % args.get('study_min'))
+            if args.get('play_min') not in (None, ''):
+                bits.append('娱乐 %s 分钟' % args.get('play_min'))
+            topics = args.get('topics')
+            if isinstance(topics, list) and topics:
+                bits.append('、'.join(str(x) for x in topics[:5]))
+            if not bits and str(args.get('note') or '').strip():
+                bits.append(str(args.get('note')).strip()[:30])
+            verb = '改成' if str(args.get('mode') or '') == 'set' else '记'
+            return '%s一条学习自述%s：%s' % (
+                verb, ('（%s）' % day[5:]) if day else '', '，'.join(bits) or '今天')
+        if name == 'sprint_start':
+            title = str(args.get('title') or '').strip()
+            end = str(args.get('end') or '')[:10]
+            daily = str(args.get('daily') or '').strip()
+            return '建立小计划「%s」（到 %s%s）' % (
+                title or '未命名', end or '未填日期', ('，每天' + daily) if daily else '')
+        if name in ('sprint_day', 'sprint_check'):
+            day = str(args.get('day') or '')[:10] or '今天'
+            bits = []
+            if args.get('plan') is not None:
+                bits.append('安排：' + str(args.get('plan') or '').strip()[:30])
+            if args.get('note') is not None:
+                bits.append('进度：' + str(args.get('note') or '').strip()[:30])
+            if args.get('done') is not None:
+                bits.append({1: '完成', 0: '没做', -1: '清除打卡'}.get(args.get('done'), '打卡状态更新'))
+            verb = '打卡' if name == 'sprint_check' else '更新'
+            return '%s小计划 %s：%s' % (verb, day[5:] if len(day) == 10 else day,
+                                       '，'.join(bits) or '今日状态')
         return '动一下学习记录（%s）' % name
 
     def _action_target(self, win=None, win_tag=None):
@@ -2322,9 +3183,135 @@ class Api:
             return self._win_of(str(win_tag))
         return self._window
 
+    # ---------- v226：分级免确认 ----------
+    def _approval_allowed(self):
+        with self._approval_lock:
+            return list((self._approval_policy or {}).get('allow') or [])
+
+    def approval_allows_everything(self):
+        with self._approval_lock:
+            return str((self._approval_policy or {}).get('mode') or 'safe') == 'all'
+
+    def _approval_wrap(self, scope, name, args):
+        name = str(name or '')
+        args = args if isinstance(args, dict) else {}
+        if scope == 'plugin':
+            return 'plugin_tool', {'name': name, 'args': args}
+        if scope in ('ui', 'learn_ui'):
+            return 'ui_tool', {'name': name, 'args': args}
+        return name, args
+
+    def approval_decision(self, scope, name, args=None):
+        """AgentToolRouter 调用：判断当前动作是否命中本机低风险免确认名单。"""
+        kind, payload = self._approval_wrap(scope, name, args)
+        info = approval_policy.info(kind, payload, self._approval_allowed(),
+                                   self.approval_allows_everything())
+        info['scope'] = scope
+        return info
+
+    def approval_action_info(self, kind, args=None):
+        """确认卡事件使用：告诉前端这张卡能否提供“以后同类直接执行”。"""
+        return approval_policy.info(kind, args, self._approval_allowed(),
+                                    self.approval_allows_everything())
+
+    def approval_policy_get(self):
+        with self._approval_lock:
+            policy = approval_policy.load_policy(APPROVAL_CFG)
+            self._approval_policy = policy
+        items = [{'key': k, 'label': approval_policy.label_for(k)}
+                 for k in policy.get('allow') or []]
+        return {
+            'ok': True,
+            'policy': policy,
+            'mode': policy.get('mode') or 'safe',
+            'allowAll': policy.get('mode') == 'all',
+            'items': items,
+            'catalog': [{'key': k, 'label': v} for k, v in approval_policy.REMEMBERABLE.items()],
+            'warning': '全部放行后，命令、文件写入/删除、QQ/微信发送、插件与登录等动作也不会再弹确认。',
+        }
+
+    def approval_policy_set_mode(self, payload=None):
+        p = payload if isinstance(payload, dict) else {}
+        mode = 'all' if str(p.get('mode') or '') == 'all' else 'safe'
+        with self._approval_lock:
+            res = approval_policy.set_mode(APPROVAL_CFG, mode, confirm=bool(p.get('confirm')))
+            if res.get('ok'):
+                self._approval_policy = res.get('policy') or approval_policy.load_policy(APPROVAL_CFG)
+        return res
+
+    def approval_policy_apply_preset(self, payload=None):
+        p = payload if isinstance(payload, dict) else {}
+        preset = str(p.get('preset') or '').strip()
+        with self._approval_lock:
+            res = approval_policy.apply_preset(
+                APPROVAL_CFG, preset, confirm=bool(p.get('confirm')))
+            if res.get('ok'):
+                self._approval_policy = res.get('policy') or approval_policy.load_policy(APPROVAL_CFG)
+        return res
+
+    def approval_policy_allow(self, payload=None):
+        p = payload if isinstance(payload, dict) else {}
+        key = str(p.get('key') or approval_policy.normalize_key(p.get('kind'), p.get('args')) or '').strip()
+        if not key:
+            return {'ok': False, 'err': '缺少要授权的动作'}
+        with self._approval_lock:
+            res = approval_policy.grant(APPROVAL_CFG, key)
+            if res.get('ok'):
+                self._approval_policy = res.get('policy') or approval_policy.load_policy(APPROVAL_CFG)
+        return res
+
+    def approval_policy_revoke(self, payload=None):
+        p = payload if isinstance(payload, dict) else {}
+        key = str(p.get('key') or '').strip()
+        if not key:
+            return {'ok': False, 'err': '缺少要撤销的动作'}
+        with self._approval_lock:
+            res = approval_policy.revoke(APPROVAL_CFG, key)
+            if res.get('ok'):
+                self._approval_policy = res.get('policy') or approval_policy.load_policy(APPROVAL_CFG)
+        return res
+
+    def approval_auto_apply(self, kind, args=None):
+        """路由命中授权后直接执行；执行前再次做策略和并发守卫，避免配置被绕过。"""
+        args = args if isinstance(args, dict) else {}
+        decision = approval_policy.info(kind, args, self._approval_allowed(),
+                                         self.approval_allows_everything())
+        if not decision.get('auto'):
+            return {'ok': False, 'need_approve': True,
+                    'summary': '这类操作仍需你确认：%s' % decision.get('label')}
+        inner_kind = str(kind or '')
+        inner_args = args
+        if kind in ('ui_tool', 'plugin_tool'):
+            inner_kind = str(args.get('name') or '')
+            inner_args = args.get('args') if isinstance(args.get('args'), dict) else {}
+        guard = self._learn_guard_for(inner_kind, inner_args)
+        bad = self._action_guard_error(guard or {})
+        if bad:
+            return {'ok': False, 'need_approve': True, 'stale': True, 'summary': bad}
+        oid = 'auto:%s:%d' % (approval_policy.normalize_key(kind, args), int(time.time() * 1000))
+        try:
+            result = self._action_apply_op(kind, args, oid)
+        except Exception as ex:  # noqa: BLE001
+            _dbg('[approval] auto apply %s fail %r' % (kind, ex))
+            return {'ok': False, 'need_approve': True,
+                    'summary': '自动执行没成功，还是请你点一次确认：%s' % str(ex)[:100]}
+        if isinstance(result, dict):
+            result['autoApproved'] = True
+            result['approvalLabel'] = decision.get('label')
+        return result
+
     def _action_emit(self, rec, win=None, win_tag=None):
         if not rec or not rec.get('ok') or not rec.get('action_id'):
             return
+        full = rec
+        if not isinstance(rec.get('args'), dict):
+            try:
+                stored = self._actions.record(rec.get('action_id'))
+                if isinstance(stored, dict):
+                    full = stored
+            except Exception:
+                full = rec
+        pinfo = self.approval_action_info(full.get('kind'), full.get('args') or {})
         self._agent_event({
             'type': 'approve',
             'token': rec.get('action_id') or '',
@@ -2333,6 +3320,9 @@ class Api:
             'step': rec.get('step') or 0,
             'name': rec.get('kind') or '',
             'desc': rec.get('desc') or '',
+            'permKey': pinfo.get('key') or '',
+            'permLabel': pinfo.get('label') or '',
+            'rememberable': bool(pinfo.get('rememberable')),
         }, self._action_target(win, win_tag))
 
     def _action_desc(self, kind, args):
@@ -2340,7 +3330,32 @@ class Api:
             return self._learn_desc(kind, args)
         if kind in self.TOOL_CONFIRM:
             return self._tool_action_desc(kind, args)
+        if kind in self.HOST_CONFIRM:
+            return self._host_action_desc(kind, args)
         return self._learn_desc(kind, args)
+
+    def _host_action_desc(self, kind, args):
+        """v210：命令 / 后台任务 / 插件开关确认卡上的人话描述。"""
+        args = args or {}
+        if kind in ('shell_exec', 'proc_start'):
+            cmd = str(args.get('command') or '').strip().replace('\r', ' ').replace('\n', ' ')
+            cwd = str(args.get('cwd') or '').strip()
+            head = '运行命令' if kind == 'shell_exec' else '启动长期任务'
+            where = ('（目录 %s）' % cwd) if cwd else ''
+            return '%s%s：%s' % (head, where, cmd[:160])
+        if kind == 'jwgl_open':
+            return '打开教务登录/课表抓取窗口（需要你本人登录或过滑块），查到课表后自动导入'
+        if kind == 'plugin_admin':
+            pid = str(args.get('pid') or '').strip()
+            on = bool(args.get('on'))
+            name = pid
+            try:
+                if PLUGIN_HOST is not None and pid in getattr(PLUGIN_HOST, 'meta', {}):
+                    name = PLUGIN_HOST.meta[pid].get('name') or pid
+            except Exception:
+                pass
+            return ('启用插件「%s」' % name) if on else ('停用插件「%s」' % name)
+        return '执行本机动作：%s' % (kind or '未知')
 
     def _tool_action_desc(self, kind, args):
         args = args or {}
@@ -2379,6 +3394,12 @@ class Api:
                 return '更新目标：%s' % str(inner.get('keyword') or '')[:40]
             if name == 'todo_delete':
                 return '删除待办：%s' % str(inner.get('keyword') or '')[:40]
+            if name == 'todo_entry_add':
+                return '给待办补一条进展：%s' % str(inner.get('text') or '')[:40]
+            if name == 'todo_entry_toggle':
+                return '勾选待办子项：%s' % str(inner.get('keyword') or inner.get('id') or '')[:40]
+            if name == 'todo_entry_delete':
+                return '删除待办子项：%s' % str(inner.get('keyword') or inner.get('id') or '')[:40]
             if name in ('due_add', 'due_update', 'due_delete'):
                 return '%s：%s' % ({'due_add': '加一个倒数日', 'due_update': '改倒数日',
                                      'due_delete': '删倒数日'}[name],
@@ -2432,7 +3453,8 @@ class Api:
         if not isinstance(args, dict):
             args = {k: v for k, v in p.items()
                     if k not in ('kind', 'name', 'desc', 'action_id', 'op_id', 'run_id', 'step', 'guard', 'emit')}
-        if kind not in self.LEARN_CONFIRM and kind not in self.FILE_CONFIRM and kind not in self.TOOL_CONFIRM:
+        if (kind not in self.LEARN_CONFIRM and kind not in self.FILE_CONFIRM
+                and kind not in self.TOOL_CONFIRM and kind not in self.HOST_CONFIRM):
             return {'ok': False, 'err': '这个动作不用确认：%s' % (kind or '空')}
         if kind == 'file_write':
             target = under_roots(args.get('path'), files_cfg())
@@ -2449,6 +3471,12 @@ class Api:
             run_id=str(p.get('run_id') or ''), step=int(p.get('step') or 0),
             action_id=str(p.get('action_id') or ''), op_id=str(p.get('op_id') or ''),
             guard=guard)
+        if rec.get('ok') and rec.get('status') == 'pending' and self.approval_allows_everything():
+            applied = self.action_apply(rec.get('action_id'), True)
+            if isinstance(applied, dict):
+                applied['autoApproved'] = True
+                applied['approvalMode'] = 'all'
+            return applied
         if rec.get('ok') and rec.get('created') and rec.get('status') == 'pending':
             emit = p.get('emit')
             if emit is None or str(emit).lower() not in ('0', 'false', 'no'):
@@ -2549,6 +3577,17 @@ class Api:
         args = args or {}
         if kind in self.FILE_CONFIRM:
             return self._do_write(kind, args)
+        if kind == 'shell_exec':
+            return self._proc.run_sync(
+                str(args.get('command') or ''),
+                args.get('cwd') or None,
+                float(args.get('timeout') or 20))
+        if kind == 'proc_start':
+            return self._proc.start(str(args.get('command') or ''), args.get('cwd') or None)
+        if kind == 'plugin_admin':
+            return self._plugin_admin_apply(args)
+        if kind == 'jwgl_open':
+            return self.jwgl_login_import()
         if kind == 'plugin_tool':
             return self._tool_router.execute_plugin(args.get('name'), args.get('args') or {})
         if kind == 'ui_tool':
@@ -2574,11 +3613,17 @@ class Api:
 
     def _learn_apply_op(self, kind, args, oid):
         op = {'op_id': oid, 'kind': kind}
-        for k in ('text', 'date', 'at', 'clear_at', 'keyword', 'id', 'minutes', 'blocks', 'task',
-                  'from', 'to'):
+        for k in ('text', 'name', 'date', 'at', 'clear_at', 'keyword', 'id', 'entry_id', 'minutes',
+                  'blocks', 'task', 'from', 'to', 'day', 'study_min', 'play_min', 'topics',
+                  'mode', 'messages', 'source',
+                  'title', 'start', 'end', 'daily', 'why', 'sid', 'active', 'done'):
             v = args.get(k)
             if v not in (None, ''):
                 op[k] = v
+        # sprint_day 的 plan/note 允许传空字符串清空，不能被通用空值过滤吞掉。
+        for k in ('note', 'plan'):
+            if k in args and args.get(k) is not None:
+                op[k] = args.get(k)
         return self.learn_apply(op)
 
     def update_hitmask(self, m):
@@ -2597,8 +3642,12 @@ class Api:
                             except (TypeError, ValueError):
                                 return 0
 
-                        self.hit_mask = w, h, bytes((_bit(x) for x in d[:w * h]))
-                        _dbg('[js] hitmask %dx%d opq=%d' % (w, h, sum(self.hit_mask[2])))
+                        bits = bytes((_bit(x) for x in d[:w * h]))
+                        new_mask = (w, h, bits)
+                        if self.hit_mask != new_mask:
+                            self.hit_mask = new_mask
+                            self.hit_region_dirty = True
+                        _dbg('[js] hitmask %dx%d opq=%d' % (w, h, sum(bits)))
                         return
                     return
                 return
@@ -2610,10 +3659,16 @@ class Api:
         try:
             out = []
             for r in (rects or []):
+                pad = r.get("pad")
+                radius = r.get("radius")
                 out.append((float(r.get("x", 0)), float(r.get("y", 0)),
                             float(r.get("w", 0)), float(r.get("h", 0)),
-                            str(r.get("kind") or "ui")))
-            self.hit_rects = out
+                            str(r.get("kind") or "ui"),
+                            float(pad) if pad is not None else None,
+                            float(radius) if radius is not None else None))
+            if out != self.hit_rects:
+                self.hit_rects = out
+                self.hit_region_dirty = True
         except Exception:
             pass
 
@@ -2928,20 +3983,64 @@ class Api:
         except Exception:
             runs = []
         # 上次进程退出时还在跑：标成中断，否则重启后永远显示「在跑」
+        now_ms = int(time.time() * 1000)
         dirty = False
         for r in runs:
             if r.get('status') == 'running':
                 r['status'] = 'interrupted'
                 r['note'] = '进程退出时还没跑完'
-                r['ended'] = int(time.time() * 1000)
+                r['ended'] = now_ms
                 for a in (r.get('attempts') or []):
                     if a.get('status') == 'running':
                         a['status'] = 'interrupted'
+                        a['ended'] = now_ms
+                dirty = True
+            # v215：强时效的主动建议隔了几小时/跨天再补跑只会说不合时宜的话，
+            # 启动时直接收口为 expired，不再反复问「要我重跑吗」。
+            if r.get('status') in ('interrupted', 'error') and self._bg_stale(r, now_ms):
+                r['status'] = 'expired'
+                r['note'] = '中断超过时效，启动时自动跳过，不再询问重跑'
+                r['expiredAt'] = now_ms
                 dirty = True
         self._bg_cache = runs
         if dirty:
             self._bg_save()
         return runs
+
+    # 中断后还允许在启动时询问补跑的时间窗；主动关怀类内容过期即无意义。
+    BG_BOOT_ASK_TTL_MS = 2 * 60 * 60 * 1000
+
+    def _bg_stale(self, r, now_ms=None):
+        """这条中断/失败记录是否已过期。
+
+        强杀进程时 ended 是下一次启动兜底写入的当前时间，不能用来判断中断
+        发生时刻；因此以 started/at（及尝试时间）为准。跨天同样视为过期。
+        """
+        now_ms = int(now_ms or time.time() * 1000)
+        ref = 0
+        for k in ('started', 'at'):
+            try:
+                ref = max(ref, int(r.get(k) or 0))
+            except (TypeError, ValueError):
+                pass
+        for a in (r.get('attempts') or []):
+            for k in ('started', 'at'):
+                try:
+                    ref = max(ref, int(a.get(k) or 0))
+                except (TypeError, ValueError):
+                    pass
+        if not ref:
+            return True
+        if now_ms - ref > self.BG_BOOT_ASK_TTL_MS:
+            return True
+        try:
+            lt = time.localtime(ref / 1000)
+            nt = time.localtime(now_ms / 1000)
+            if (lt.tm_year, lt.tm_yday) != (nt.tm_year, nt.tm_yday):
+                return True
+        except Exception:
+            pass
+        return False
 
     def _bg_save(self):
         runs = getattr(self, '_bg_cache', None) or []
@@ -2974,6 +4073,9 @@ class Api:
     def _bg_start(self, rec):
         n = int(rec.get('attempt') or 0) + 1
         rec.update(status='running', attempt=n, started=int(time.time() * 1000), ended=0, text='', err='')
+        # v215：新一轮尝试开始，清掉上一轮的「启动已询问」标记；
+        # 若这次又中断，才允许在之后的启动里再问一次。
+        rec.pop('bootPromptedAt', None)
         att = rec.setdefault('attempts', [])
         att.append({'n': n, 'at': int(time.time() * 1000), 'status': 'running'})
         rec['attempts'] = att[-8:]
@@ -3005,6 +4107,28 @@ class Api:
 
         runs = sorted(self._bg_load(), key=lambda r: r.get('at') or 0, reverse=True)
         return {'ok': True, 'rows': runs[:max(1, min(int(limit or 10), 40))]}
+
+    def bg_boot_take(self, limit=3):
+        '''js_api：启动时领取本次该问的「近期中断/失败」任务。
+
+        与 bg_runs 不同：领取即给这些 run 写 bootPromptedAt 并落盘，同一中断
+        只在启动时询问一次，不依赖前端聊天消息是否成功持久化。过期记录已在
+        _bg_load 收口为 expired，不会出现在这里。
+        '''
+
+        runs = self._bg_load()
+        pending = [r for r in runs
+                   if r.get('status') in ('interrupted', 'error')
+                   and not r.get('bootPromptedAt')]
+        if not pending:
+            return {'ok': True, 'rows': [], 'count': 0}
+        pending.sort(key=lambda r: int(r.get('started') or r.get('at') or 0), reverse=True)
+        shown = pending[:max(1, min(int(limit or 3), 5))]
+        now_ms = int(time.time() * 1000)
+        for r in shown:
+            r['bootPromptedAt'] = now_ms
+        self._bg_save()
+        return {'ok': True, 'rows': shown, 'count': len(shown)}
 
     def _key_file(self):
         return _app_dir() / 'chatkey.bin'
@@ -3133,9 +4257,13 @@ class Api:
             st["collapsed"] = (mode == "mini")
             save_state(st)
             if os.environ.get("WHALEPET_NO_WINOP"):
+                self.desired_mini = (mode == "mini")
                 return
 
-            if mode == "mini":
+            is_mini = (mode == "mini")
+            self.desired_mini = is_mini
+            self._last_mode_request = time.time()
+            if is_mini:
                 cw, ch = MINI_W, MINI_H
             else:
                 # 记住用户拖边缘调出来的大小（展开态不许小于面板+角色两栏）
@@ -3143,21 +4271,41 @@ class Api:
                 ch = max(MIN_FULL_H, int(st.get("hcss") or FULL_H))
             self.calibrate()
             w, h = int(round(cw * self.ratio)), int(round(ch * self.ratio))
-            # 尺寸已经对了就别再挪 —— 页面启动时会重复上报一次模式，
-            # 每挪一次锚点都会累加偏移，窗口就跑出屏幕了（踩过）。
-            hwnd = find_hwnd()
-            if hwnd:
-                r0 = ctypes.wintypes.RECT()
-                _u32.GetWindowRect(hwnd, ctypes.byref(r0))
-                if (r0.right - r0.left, r0.bottom - r0.top) == (int(self.cw), int(self.ch)) and (int(self.cw), int(self.ch)) == (w, h):
-                    return
-            self.px += self.cw - w
-            self.py += self.ch - h
-            self.cw, self.ch = w, h
-            set_rect(w=w, h=h, x=self.px, y=self.py)
-            # apply_size 是投递到 UI 线程的，等它落地再按真实尺寸钳一次
-            time.sleep(0.25)
-            clamp_to_screen()
+            # 与全屏避让线程串行，避免它用进入全屏前保存的旧矩形覆盖本次展开。
+            with _FS_LOCK:
+                # 尺寸已经对了就别再挪 —— 页面启动时会重复上报一次模式，
+                # 每挪一次锚点都会累加偏移，窗口就跑出屏幕了（踩过）。
+                hwnd = find_hwnd()
+                actual = None
+                if hwnd:
+                    r0 = ctypes.wintypes.RECT()
+                    _u32.GetWindowRect(hwnd, ctypes.byref(r0))
+                    actual = (r0.right - r0.left, r0.bottom - r0.top)
+                    if actual == (int(self.cw), int(self.ch)) and (int(self.cw), int(self.ch)) == (w, h):
+                        self._last_mode_apply = time.time()
+                        return
+                self.px += self.cw - w
+                self.py += self.ch - h
+                self.cw, self.ch = w, h
+                set_rect(w=w, h=h, x=self.px, y=self.py)
+                # WinForms Size 与 SetWindowPos 在 WebView2 初始化/全屏还原竞态时可能被回退；
+                # 短暂等待后按真实 HWND 尺寸补一次，避免保护线程 2 秒后才把小窗放大。
+                time.sleep(0.12)
+                hwnd = find_hwnd()
+                if hwnd:
+                    r1 = ctypes.wintypes.RECT()
+                    _u32.GetWindowRect(hwnd, ctypes.byref(r1))
+                    if (r1.right - r1.left, r1.bottom - r1.top) != (w, h):
+                        _dbg('set_mode retry %s: actual=%s target=%sx%s' % (mode, actual, w, h))
+                        set_rect(w=w, h=h, x=self.px, y=self.py)
+                        time.sleep(0.12)
+                # apply_size 是投递到 UI 线程的，等它落地再按真实尺寸钳一次
+                time.sleep(0.12)
+                clamp_to_screen()
+                self._last_mode_apply = time.time()
+                # 若避让线程仍认为全屏活跃，把保存矩形更新为新模式，防止退出全屏时还原旧尺寸。
+                if _FS_WATCH.get('active'):
+                    _FS_WATCH['saved'] = (self.px, self.py, w, h)
         except Exception:
             pass
 
@@ -3230,6 +4378,27 @@ class Api:
         except Exception as e:
             _dbg(f'toast failed: {e!r}')
         return {'ok': False, 'via': 'none'}
+
+    def tray_unread(self, counts):
+        """js_api：前端上报外部消息未读计数，刷新托盘标签（v198）。"""
+        agg = {}
+        for k, v in (counts or {}).items():
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                continue
+            if n > 0:
+                agg[str(k)] = n
+        self._unread = agg
+        self._refresh_tray_menu()
+        return {"ok": True, "unread": self._unread}
+
+    def _tray_unread_label(self):
+        if not self._unread:
+            return "消息"
+        tags = {"qq": "QQ", "wx": "微信"}
+        parts = [tags.get(k, k) + " " + str(v) + " 条" for k, v in self._unread.items()]
+        return "未读：" + " / ".join(parts)
 
     _SOUNDS = {'focus': 'focus_done.wav', 'break': 'break_done.wav', 'warn5': 'warn_5min.wav', 'warn1': 'warn_1min.wav'}
     def sound(self, kind='focus'):
@@ -3987,10 +5156,24 @@ class Api:
         url = base.rstrip('/')
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
+        # v216：纯流式闲聊轮也要知道 QQ 等插件的真实开关/连通口径，
+        # 否则前端“这一轮没有工具”的提示会让模型把“能不能发 QQ”答死。
+        try:
+            self._inject_system_block(messages, self._plugin_briefing())
+        except Exception as _e:  # noqa: BLE001
+            _dbg('[chat] plugin briefing inject fail %r' % (_e,))
+        # v219：恒定的短能力声明前置（前缀缓存），避免学习/课表类对话被答成“没工具”。
+        try:
+            self._inject_system_prefix(messages, self._tool_catalog_brief())
+        except Exception as _e:  # noqa: BLE001
+            _dbg('[chat] tool catalog inject fail %r' % (_e,))
         want_think = bool(cfg.get('think'))
-        payload0 = {'model': model, 'messages': messages, 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': True}
+        payload0 = {'model': model, 'messages': messages, 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': True,
+                    # v217：让兼容端点在流式末包回整轮 usage，否则纯聊天轮完全不记账
+                    'stream_options': {'include_usage': True}}
         full = []
         think_buf = []
+        usage_holder = {}
         started = time.time()
 
         def play(th):
@@ -4026,7 +5209,11 @@ class Api:
                         break
                     try:
                         obj = json.loads(data)
-                        d = obj['choices'][0].get('delta', {}) or {}
+                        _merge_stream_usage(usage_holder, obj)
+                        choices = obj.get('choices') or []
+                        if not choices:
+                            continue
+                        d = choices[0].get('delta', {}) or {}
                         rc = d.get('reasoning_content') or d.get('reasoning') or ''
                         delta = d.get('content') or ''
                     except Exception:
@@ -4081,6 +5268,14 @@ class Api:
                        % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
             return
         _dbg('[chat] stream ok model=%s len=%d think=%d' % (model, len(text), len(think)))
+        if usage_holder:
+            # v217：流式末包 usage 落账并刷新小牌；拿不到 usage 时不影响正文
+            try:
+                usage_summary = _usage_record(usage_holder, model)
+                self._emit('window.__usageTick && window.__usageTick(%s)'
+                           % json.dumps(usage_summary, ensure_ascii=False), win)
+            except Exception as _ue:  # noqa: BLE001
+                _dbg('[chat] stream usage record fail %r' % (_ue,))
         self._emit('window.__chatDone && window.__chatDone(%s, %s, %s, %s)'
                    % (json.dumps(text), json.dumps(think), json.dumps(secs), json.dumps(req_id or '')), win)
 
@@ -4198,11 +5393,104 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:160]}
 
+    def study_weekly(self, day=None):
+        '''v218：供学习周报界面取任意周（传该周任意日期）的上课/自述/专注汇总。'''
+        try:
+            svc = self._domain_svc()
+            if svc is None:
+                return {'ok': False, 'err': '学习分域库未启用'}
+            return svc.day_report(scope='week', day=day)
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def sprint_detail(self, sid=None):
+        '''§15.10：小窗单日编辑面板读取某个计划的完整日志。'''
+        try:
+            svc = self._domain_svc()
+            if svc is None:
+                return {'ok': False, 'err': '学习分域库未启用'}
+            return svc.sprint_report(sid=sid)
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    @staticmethod
+    def _tool_catalog_brief():
+        '''v219：闲聊轮只注入短能力声明 + 高频点名 + 分组折叠（tool_catalog.compact_catalog），
+        不再逐工具罗列 67 行；完整参数只在 Agent 轮按需/全量下发。'''
+        try:
+            return tcatalog.compact_catalog(AGENT_TOOLS)
+        except Exception:
+            # 兜底：压缩模块异常时仍保留最关键的一句，不能让闲聊轮失去“有工具”的口径。
+            return tcatalog.STABLE_CHAT_RULES
+
     def _agent_event(self, ev, win=None):
         self._emit('window.__agentEvent && window.__agentEvent(%s)' % json.dumps(ev, ensure_ascii=False), win)
 
     BACKEND_TOOLS = {'dir_list', 'file_read', 'file_write', 'web_search', 'web_fetch', 'note_append',
-                     'pdf_text', 'docx_text', 'xlsx_text', 'attach_list'}
+                     'pdf_text', 'docx_text', 'xlsx_text', 'attach_list',
+                     # v210：插件自管理 + 命令/进程中心（写操作在 _tool_backend 内走确认门）
+                     'plugin_list', 'plugin_set', 'shell_run', 'proc_start',
+                     'proc_list', 'proc_log', 'proc_stop',
+                     # v211：学习自述只读汇总；教务状态/刷新/关闭直跑，打开登录走确认门
+                     'day_report', 'sprint_report',
+                     'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close'}
+    def _deepseek_search(self, query, n, read_n, cfg):
+        """DeepSeek Search API 首选源。任何失败都返回 ([], 类别)，由旧搜索链静默兜底。"""
+        import urllib.error
+        import urllib.request
+        cfg = cfg if isinstance(cfg, dict) else {}
+        if cfg.get('deepseekSearch') is False:
+            return [], 'disabled'
+        key = str(cfg.get('searchKey') or '').strip()
+        if not key:
+            try:
+                key = str(self._secret_key() or '').strip()
+            except Exception:
+                key = ''
+        if not key:
+            return [], 'no_key'
+        base = str(cfg.get('searchBase') or 'https://api.deepseek.com').strip().rstrip('/')
+        url = base + '/v1/tools/search'
+        payload = json.dumps({
+            'query': query[:10000],
+            'count': max(1, min(50, int(n or 5))),
+            'need_content': bool(read_n),
+            'ori_question': query[:10000],
+        }, ensure_ascii=False).encode('utf-8')
+        req = urllib.request.Request(url, data=payload, method='POST', headers={
+            'Authorization': 'Bearer ' + key,
+            'Content-Type': 'application/json',
+            'User-Agent': 'WhalePet/' + APP_VERSION,
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=14) as resp:
+                raw = resp.read().decode('utf-8', 'replace')
+            data = json.loads(raw)
+        except urllib.error.HTTPError as e:
+            category = 'deepseek_http_%s' % int(getattr(e, 'code', 0) or 0)
+            _dbg('[search] deepseek fail %s qlen=%d' % (category, len(query)))
+            return [], category
+        except Exception as e:
+            category = 'deepseek_' + type(e).__name__
+            _dbg('[search] deepseek fail %s qlen=%d' % (category, len(query)))
+            return [], category
+        items = []
+        for i, x in enumerate(data.get('results') or []):
+            if not isinstance(x, dict):
+                continue
+            title = str(x.get('title') or '').strip()
+            link = str(x.get('url') or '').strip()
+            if not title or not link:
+                continue
+            snippet = str(x.get('summary') or x.get('snippet') or '').strip()
+            item = {'title': title[:120], 'url': link[:300], 'snippet': snippet[:700]}
+            if read_n and i < read_n:
+                content = str(x.get('content') or '').strip()
+                if content:
+                    item['excerpt'] = content[:1200]
+            items.append(item)
+        return items[:n], ('ok' if items else 'empty')
+
     def _web_search(self, args, cfg):
         import urllib.parse
         import urllib.request
@@ -4212,8 +5500,11 @@ class Api:
         n = max(1, min(8, int(args.get('n') or 5)))
         read_n = max(0, min(3, int(args.get('read') or 0)))
         base = str(cfg.get('searx') or '').strip().rstrip('/')
-        items, why = [], ''
-        if base:
+        items, why, src = [], '', ''
+        ds_items, ds_status = self._deepseek_search(q, n, read_n, cfg)
+        if ds_items:
+            items, src = ds_items, 'deepseek'
+        if not items and base:
             url = base + '/search?' + urllib.parse.urlencode({'q': q, 'format': 'json', 'language': 'zh-CN', 'safesearch': 1})
             req = urllib.request.Request(url, headers={'User-Agent': 'WhalePet/' + APP_VERSION})
             try:
@@ -4240,7 +5531,7 @@ class Api:
                 if not base:
                     return {'ok': False, 'summary': '搜索没配：设置里填 SearXNG 地址，或检查网络'}
                 return {'ok': False, 'summary': '搜不到：SearXNG 没连上（%s），备用搜索也失败' % why}
-        else:
+        elif not src:
             src = 'searx'
         items = [x for x in items if x.get('title') and x.get('url')]
         seen, uniq = set(), []
@@ -4256,6 +5547,9 @@ class Api:
             return {'ok': False, 'summary': '没搜到结果'}
         read_ok = 0
         for x in items[:read_n]:
+            if x.get('excerpt'):
+                read_ok += 1
+                continue
             try:
                 page = _fetch_url_text(x['url'], max_chars=1200, timeout=8)
                 x['page_title'] = page.get('title') or ''
@@ -4337,6 +5631,51 @@ class Api:
         p = Path(str(path or '')).expanduser()
         if not p.exists():
             return {'ok': False, 'err': '文件不在了：%s' % p}
+        try:
+            subprocess.Popen(['explorer', '/select,%s' % str(p)])
+        except Exception as e:
+            return {'ok': False, 'err': '定位失败：%r' % (e,)}
+        return {'ok': True}
+
+    def export_all_data(self, run_async=False):
+        '''js_api：全量导出（聊天原文 + 学习域 + 记忆 + data.json 快照），脱敏后打包 zip。
+
+        包内不含 API Key / 本机绝对路径 / 插件 token；files.json / chatkey.bin /
+        plugins.json 等敏感文件不进包。run_async=True 时后台线程跑，30 秒内等结果。
+        '''
+
+        import export_all
+        app_dir = _app_dir()
+        out_dir = app_dir / 'exports'
+        ds = getattr(self, '_domain_store', None)
+        cs = self._chat_store()
+
+        def work():
+            try:
+                return export_all.build_export(app_dir, out_dir, APP_VERSION,
+                                               domain_store=ds, chat_store=cs)
+            except Exception as e:
+                _dbg('[export] fail %r' % (e,))
+                return {'ok': False, 'err': str(e)[:120]}
+
+        if not run_async:
+            return work()
+        box = {}
+
+        def runner():
+            box['res'] = work()
+
+        t = threading.Thread(target=runner, daemon=True)
+        t.start()
+        t.join(30)
+        return box.get('res', {'ok': False, 'err': '导出超时，稍后再试'})
+
+    def export_all_reveal(self, path):
+        '''js_api：在资源管理器里打开导出包所在目录。'''
+
+        p = Path(str(path or '')).expanduser()
+        if not p.exists():
+            return {'ok': False, 'err': '导出包不在了：%s' % p}
         try:
             subprocess.Popen(['explorer', '/select,%s' % str(p)])
         except Exception as e:
@@ -4464,7 +5803,7 @@ class Api:
                     items.append({'name': x.name, 'dir': x.is_dir(), 'kb': 0 if x.is_dir() else max(1, x.stat().st_size // 1024)})
                 return {'ok': True, 'summary': '%s 里 %d 项' % (p.name, len(items)), 'data': {'path': str(p), 'items': items}}
             if name in ('file_write', 'note_append'):
-                if cfg.get('autoApprove'):
+                if cfg.get('autoApprove') or self.approval_allows_everything():
                     return self._do_write(name, args, cfg)
                 p = under_roots(args.get('path'), cfg) if name == 'file_write' else None
                 if name == 'file_write' and not p:
@@ -4481,10 +5820,275 @@ class Api:
                             'action_id': rec.get('action_id') or '',
                             'summary': rec.get('summary') or (desc + '，等主人点头')}
                 return rec
+
+            # ---- v210：插件自管理 + 命令 / 进程中心 ----
+            if name == 'plugin_list':
+                return self._plugin_list_for_agent()
+            if name == 'plugin_set':
+                pid = str(args.get('pid') or '').strip()
+                if not pid:
+                    return {'ok': False, 'summary': '要启用/停用哪个插件？给我插件 id（plugin_list 可查）'}
+                return self._host_confirm_or_run('plugin_admin', {
+                    'pid': pid, 'on': bool(args.get('on', True))}, win, cfg)
+            if name == 'shell_run':
+                command = str(args.get('command') or '').strip()
+                if not command:
+                    return {'ok': False, 'summary': '要运行的命令是空的'}
+                try:
+                    timeout = max(1, min(120, int(args.get('timeout') or 20)))
+                except Exception:
+                    timeout = 20
+                payload = {'command': command,
+                           'cwd': str(args.get('cwd') or '').strip(),
+                           'timeout': timeout}
+                return self._host_confirm_or_run('shell_exec', payload, win, cfg)
+            if name == 'proc_start':
+                command = str(args.get('command') or '').strip()
+                if not command:
+                    return {'ok': False, 'summary': '要启动的命令是空的'}
+                payload = {'command': command, 'cwd': str(args.get('cwd') or '').strip()}
+                return self._host_confirm_or_run('proc_start', payload, win, cfg)
+            if name == 'proc_list':
+                return self._proc.list_tasks()
+            if name == 'proc_log':
+                return self._proc.logs(args.get('task_id'), args.get('lines') or 80)
+            if name == 'proc_stop':
+                tid = str(args.get('task_id') or '').strip()
+                if not tid:
+                    return {'ok': False, 'summary': '要停哪个任务？给我 task_id'}
+                return self._proc.stop(tid)
+
+            # ---- v211：学习自述汇总（day_log 写入走 learn_confirm） ----
+            if name == 'day_report':
+                svc = self._domain_svc()
+                if svc is None:
+                    return {'ok': False, 'summary': '学习分域库没打开，暂时读不到自述记录'}
+                return svc.day_report(scope=str(args.get('scope') or 'week'),
+                                      day=args.get('day'))
+
+            if name == 'sprint_report':
+                svc = self._domain_svc()
+                if svc is None:
+                    return {'ok': False, 'summary': '学习分域库没打开，暂时读不到小计划'}
+                return svc.sprint_report(args.get('sid'), bool(args.get('active')))
+
+            # ---- v211：教务课表 ----
+            if name == 'jwgl_status':
+                return self.jwgl_status()
+            if name == 'jwgl_refresh':
+                return self.jwgl_refresh()
+            if name == 'jwgl_close':
+                return self.jwgl_close()
+            if name == 'jwgl_open':
+                return self._host_confirm_or_run('jwgl_open', {}, win, cfg)
         except Exception as e:
             _dbg(f'[tool] backend {name!s} fail {e!r}')
             return {'ok': False, 'summary': '工具出错：%s' % str(e)[:120]}
         return {'ok': False, 'summary': '没有这个工具：%s' % name}
+
+    # ---------- v210：插件自管理 / 命令确认门 ----------
+    def _plugin_briefing(self):
+        """注入系统提示的实时插件清单（含未启用），让模型不必先调工具也能回答
+        「QQ 插件是什么/开没开/怎么连」。不含 token 等配置值。"""
+        host = PLUGIN_HOST
+        if host is None:
+            return ''
+        try:
+            rows = self._plugin_rows_for_agent(host.status())
+        except Exception:
+            return ''
+        if not rows:
+            return ''
+        lines = []
+        for r in rows:
+            desc = str(r.get('desc') or '').replace('\r', ' ').replace('\n', ' ').strip()
+            if len(desc) > 84:
+                desc = desc[:84] + '…'
+            lines.append('- %s｜%s｜%s｜%s' % (
+                r.get('id'), r.get('name'), '已启用' if r.get('on') else '未启用', desc))
+        qq = next((r for r in rows if r.get('id') == 'qq'), None)
+        extra = ''
+        if qq and not qq.get('on'):
+            extra = (
+                '特别说明：qq「QQ 只读巡检」当前是关闭状态，但它已经安装、可以开启。'
+                '它通过本机 NapCat（推荐用独立小号一键包，不碰主人常用 QQ）或 LLBot/LLOneBot '
+                '提供的 OneBot HTTP 接口'
+                '（接口默认 http://127.0.0.1:3000，事件上报默认 http://127.0.0.1:8720）'
+                '拉取群/私聊消息、好友、群、聊天记录和 QQ 空间动态；默认只读不发送，'
+                '关闭“只看不发”并经确认后才可代发，不代替登录；'
+                'QQ 登录、扫码与风控验证必须由用户本人在 NapCat/LLBot 里完成。'
+                '当用户问“QQ 插件是什么 / 能不能读 QQ 消息或空间 / 怎么开 / 能不能帮我发 QQ”时，'
+                '按上面的用途、当前只读边界和本机前置如实解释，并在用户明确要打开时调用 '
+                'plugin_set(pid="qq", on=true)（会先请用户确认）；'
+                '不要回答“没有 QQ 功能”，也不要在未启用或协议端未连通时假装已经读到 QQ 数据。'
+            )
+        elif qq and qq.get('on'):
+            extra = self._qq_runtime_brief(qq, host)
+        return (
+            '【本机插件清单（实时状态）】\n'
+            '下面是这台机器上已安装的插件及开关状态。用户问某个集成或插件（例如 QQ、微信、'
+            'Git、文件、截图、剪贴板、联网、媒体等）“是什么 / 有没有 / 能不能做 / 怎么打开”，'
+            '或要求启用、停用的时候：可以直接依据本清单回答；需要最新工具列表、连接地址或报错时再调 plugin_list；'
+            '启用或停用调 plugin_set（写操作会先弹确认卡），插件启用后它自己的工具要下一轮才出现，'
+            '不要在同一轮里假装已经调用了那些工具。\n'
+            + '\n'.join(lines)
+            + (('\n' + extra) if extra else '')
+        )
+
+    @staticmethod
+    def _inject_system_block(msgs, block):
+        """把一段后端实时上下文并进已有 system 消息；没有 system 就插到最前。
+
+        msgs 元素已是浅拷贝的 dict，改 content 不会回写前端传入的历史。"""
+        if not block:
+            return
+        for m in msgs:
+            if isinstance(m, dict) and m.get('role') == 'system':
+                m['content'] = str(m.get('content') or '') + '\n\n' + block
+                return
+        msgs.insert(0, {'role': 'system', 'content': block})
+
+    @staticmethod
+    def _inject_system_prefix(msgs, block):
+        """把恒定的能力/规则块放到 system 最前面（v219 前缀缓存）。
+
+        易变内容（前情摘要、插件实时状态）应走 _inject_system_block 追加在后，
+        保证跨轮不变的长前缀尽量一致，以命中兼容端点的上下文缓存。"""
+        if not block:
+            return
+        for m in msgs:
+            if isinstance(m, dict) and m.get('role') == 'system':
+                m['content'] = str(block) + '\n\n' + str(m.get('content') or '')
+                return
+        msgs.insert(0, {'role': 'system', 'content': block})
+
+    def _plugin_rows_for_agent(self, status):
+        rows = []
+        for r in (status or {}).get('items') or []:
+            rows.append({k: r.get(k) for k in (
+                'id', 'name', 'desc', 'version', 'kind', 'on', 'loaded',
+                'valid', 'error', 'tools', 'ports')})
+        return rows
+
+    def _qq_runtime_brief(self, qq, host):
+        """qq 已启用时，按真实 cfg 告诉模型当前能不能发、会不会自动回、观察范围。
+        只取行为开关与地址，显式跳过 token。"""
+        cfg = {}
+        try:
+            cfg = host.cfg_of('qq') or {}
+        except Exception:  # noqa: BLE001
+            cfg = {}
+        ro = bool(cfg.get('readOnly', True))
+        auto_reply = bool(cfg.get('autoReply', False)) and not ro
+        allow = str(cfg.get('allow') or '').strip()
+        scope = ('白名单 QQ/群：%s' % allow[:80]) if allow else '未设白名单，所有私聊和群消息都会进信箱'
+        api = str(cfg.get('api') or 'http://127.0.0.1:3000').strip()
+        port = cfg.get('port') or 8720
+        tools = '、'.join(qq.get('tools') or []) or '工具尚未注册（刚启用时下一轮才出现）'
+        parts = [
+            'QQ 插件当前已启用（工具：%s）。消息范围：%s；事件上报口 %s，OneBot 接口 %s。'
+            % (tools, scope, port, api),
+        ]
+        if ro:
+            parts.append(
+                '当前为只读模式：没有 px_qq_send 工具、不会自动回话；主人要求代发 QQ 时，'
+                '说明需先在 QQ 插件设置关闭“只看不发”，不要假装已经发出。'
+            )
+        else:
+            parts.append(
+                '当前允许发送：主人本轮明确要求，或最近对话仍在承接同一个发送/重试/确认意图时，'
+                '都应直接发起 px_qq_send（插件工具的真实名字带 px_ 前缀，参数 to/text/group），'
+                '不要要求主人必须换固定关键词；群号或联系人不明确时先查群/联系人工具。'
+                'px_qq_send 是写操作，默认会由 ActionCenter 弹发送确认卡（主人开启自动批准时除外）；'
+                '只有工具真实返回 need_approve/action_id 后才能说确认卡已出现，'
+                '主人没让发的内容不要主动发，群里不主动插话、不替主人做社交决定。'
+            )
+        if auto_reply:
+            parts.append(
+                'autoReply 已开启：来信可能被自动送入对话并产生回复，群聊需克制频率，'
+                '避免被协议端风控或被当成骚扰。'
+            )
+        else:
+            parts.append('“收到就自动回”关闭：群/私聊来信只进信箱与记录，不会自动替主人回话。')
+        parts.append(
+            '若 qq_status 报连不上，多为本机 NapCat/LLBot 未启动、未登录或端口与上面不一致；'
+            '扫码、登录与风控由用户本人处理，协议端未连通时不要声称已读到实时消息或空间。'
+        )
+        return ' '.join(parts)
+
+    def _plugin_list_for_agent(self):
+        if PLUGIN_HOST is None:
+            return {'ok': False, 'summary': '插件宿主没起来', 'items': []}
+        st = PLUGIN_HOST.status()
+        rows = self._plugin_rows_for_agent(st)
+        on = [r['id'] for r in rows if r.get('on')]
+        return {
+            'ok': True,
+            'summary': '已启用：%s；共 %d 个插件、%d 个在运行'
+                       % ('、'.join(on) or '无', len(rows), st.get('loadedCount') or 0),
+            'items': rows,
+        }
+
+    def _plugin_admin_apply(self, args):
+        if PLUGIN_HOST is None:
+            return {'ok': False, 'summary': '插件宿主没起来'}
+        pid = str((args or {}).get('pid') or '').strip()
+        on = bool((args or {}).get('on'))
+        if not pid:
+            return {'ok': False, 'summary': '缺少插件 id'}
+        if pid not in getattr(PLUGIN_HOST, 'meta', {}):
+            return {'ok': False, 'summary': '没有这个插件：%s（先用 plugin_list 看 id）' % pid}
+        try:
+            st = PLUGIN_HOST.set_enabled(pid, on)
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'summary': '切换插件失败：%s' % str(e)[:160]}
+        row = next((r for r in st.get('items', []) if r.get('id') == pid), {})
+        name = row.get('name') or pid
+        if on and not row.get('loaded'):
+            return {'ok': False,
+                    'summary': '%s 已勾选启用但加载失败：%s' % (name, row.get('error') or '未知错误')}
+        tools = '、'.join(row.get('tools') or []) or '无注册工具'
+        if pid == 'qq' and on:
+            try:
+                qcfg = PLUGIN_HOST.cfg_of('qq') or {}
+            except Exception:  # noqa: BLE001
+                qcfg = {}
+            mode = '已关闭只看，发送经确认卡后可用' if not qcfg.get('readOnly', True) else '当前只读不发'
+            return {'ok': True, 'summary': (
+                '「%s」已启用并加载（%s；工具：%s）。消息/空间/发送还需要本机 NapCat 或 LLBot '
+                '提供 OneBot HTTP 接口（默认 http://127.0.0.1:3000，事件上报 8720）；'
+                '连不上时调 qq_status 看具体原因，自动回复需另开 autoReply。'
+                % (name, mode, tools))}
+        return {'ok': True, 'summary': '%s已%s（%s）' % (name, '启用' if on else '停用', tools)}
+
+    def _host_confirm_or_run(self, kind, payload, win, cfg=None, wait_timeout=180):
+        """需确认的本机动作：出确认卡并等主人处理，批准后由 action_apply 执行，
+        结果经 ActionCenter 回传给正在等待的同一轮 Agent 工具调用。
+
+        autoApprove（与文件写入同一开关）打开时不打断，直接执行。
+        """
+        if cfg is None:
+            cfg = files_cfg()
+        if cfg.get('autoApprove') or self.approval_allows_everything():
+            return self._action_apply_op(kind, payload, 'auto:%s' % kind)
+        desc = self._host_action_desc(kind, payload)
+        rec = self.action_propose({'kind': kind, 'args': payload, 'desc': desc}, win=win)
+        aid = str((rec or {}).get('action_id') or '')
+        if not aid:
+            return rec if isinstance(rec, dict) else {'ok': False, 'summary': '没能创建确认卡'}
+        final = self._actions.wait_for(aid, wait_timeout) or {}
+        status = final.get('status')
+        if status == 'cancelled':
+            return {'ok': False, 'cancelled': True, 'summary': '主人取消了，没有执行'}
+        if status == 'expired':
+            return {'ok': False, 'summary': '确认超时，动作已过期'}
+        if status in ('done', 'failed'):
+            result = final.get('result')
+            if isinstance(result, dict):
+                return result
+            return {'ok': status == 'done', 'summary': str(final.get('summary') or '')[:400]}
+        return {'ok': False, 'need_approve': True, 'action_id': aid,
+                'summary': '还在等主人确认：%s' % desc}
 
     def _do_write(self, name, args, cfg=None):
         cfg = cfg or files_cfg()
@@ -4611,8 +6215,26 @@ class Api:
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
         msgs = [dict(m) for m in messages]
+        # v219：恒定的工具口径/防绕路规则前置（前缀缓存）；插件实时状态仍追加在后。
+        base_filtered = _filter_tools_by_tag(cfg.get('tool_tag'), AGENT_TOOLS)
+        progressive = (not bg) and len(base_filtered) > tcatalog.PROGRESSIVE_THRESHOLD
+        try:
+            rules = tcatalog.STABLE_AGENT_RULES
+            if progressive:
+                hint = tcatalog.pool_hint(base_filtered)
+                if hint:
+                    rules += '\n' + hint
+            self._inject_system_prefix(msgs, rules)
+        except Exception as _e:  # noqa: BLE001
+            _dbg('[agent] stable rules inject fail %r' % (_e,))
+        try:
+            self._inject_system_block(msgs, self._plugin_briefing())
+        except Exception as _e:
+            _dbg('[agent] plugin briefing inject fail %r' % (_e,))
         temp = float(cfg.get('temp') or 0.7)
         no_tools = False
+        # v219：渐进披露已激活的工具名（仅本 worker 生命周期累积）。
+        activated = set(tcatalog.CORE_AGENT) | TOOL_ALWAYS
         say = (lambda t: self._agent_bg_say(t, meta, target)) if bg else (lambda t: self._agent_say(t, target, req_id))
         ev = lambda e: self._agent_event(e, target)
         try:
@@ -4628,7 +6250,14 @@ class Api:
                         extra = PLUGIN_HOST.tool_specs() if PLUGIN_HOST else []
                     except Exception:
                         extra = []
-                    payload['tools'] = AGENT_TOOLS + extra
+                    if progressive:
+                        visible = tcatalog.select_agent_tools(
+                            base_filtered, activated, progressive=True,
+                            core=tcatalog.CORE_AGENT | TOOL_ALWAYS)
+                        # 插件工具（QQ 等）数量少且是高频痛点，始终随首轮下发。
+                        payload['tools'] = visible + extra + [tcatalog.describe_tool_spec()]
+                    else:
+                        payload['tools'] = list(base_filtered) + extra
                     payload['tool_choice'] = 'auto'
                 try:
                     if bg:
@@ -4646,6 +6275,10 @@ class Api:
                                  'content': '你没有工具权限，只能用已知信息回答，别假装查过数据。'}] + msgs
                         continue
                     raise
+                # v200 F6-2：解析 usage，按日累计本地计数（不落正文），推一张 token/费用小牌。
+                usage_today = _usage_record(data.get('usage'), model)
+                self._emit('window.__usageTick && window.__usageTick(%s)'
+                           % json.dumps(usage_today, ensure_ascii=False), target)
                 msg = (data.get('choices') or [{}])[0].get('message') or {}
                 calls = msg.get('tool_calls') or []
                 if not calls:
@@ -4661,6 +6294,17 @@ class Api:
                         args = json.loads(raw) if isinstance(raw, str) else raw or {}
                     except Exception:
                         args = {}
+                    # v219：tool_describe 是元工具，只回 schema 并激活，不走业务路由/确认/前端动作卡。
+                    if name == tcatalog.DESCRIBE_TOOL_NAME:
+                        dres = tcatalog.describe_result(
+                            AGENT_TOOLS, args.get('names'), str(args.get('query') or ''))
+                        for an in (dres.get('activated') or []):
+                            activated.add(str(an))
+                        msgs.append({'role': 'tool', 'tool_call_id': call.get('id') or name,
+                                     'content': _tool_result_content(dres)})
+                        continue
+                    # 兜底：模型若直接发起了未预激活的真实调用，照常执行，并在后续轮保留其 schema。
+                    activated.add(name)
                     ev({'type': 'tool_start', 'id': call.get('id') or name, 'name': name, 'args': args})
                     res = self._run_tool(name, args, target)
                     ev({'type': 'tool_result', 'id': call.get('id') or name, 'name': name,
@@ -4694,6 +6338,10 @@ class Api:
                 self._bg_busy = False
             else:
                 self._agent_busy = False
+
+    def usage_summary(self):
+        """v200 F6-2：今日 token/估算费用 + 近 30 天逐日明细；只含计数，无对话正文。"""
+        return {'ok': True, **_usage_summary()}
 
     def mem_read(self):
         try:
@@ -4961,6 +6609,25 @@ class Api:
             return {'ok': False, 'summary': '插件宿主没起来'}
         return PLUGIN_HOST.call_tool(str(name), args or {})
 
+    # ---------- v210：进程中心只读/控制口（设置面板与验收脚本用） ----------
+    def proc_list(self):
+        try:
+            return self._proc.list_tasks()
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'err': str(e)[:160], 'items': []}
+
+    def proc_log(self, task_id, lines=80):
+        try:
+            return self._proc.logs(task_id, lines)
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def proc_stop(self, task_id):
+        try:
+            return self._proc.stop(task_id)
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'err': str(e)[:160]}
+
     def bridge_reply(self, src, to, text):
         '''页面把鲸鱼娘说出口的话交回来，由对应插件按自己的协议发出去。'''
 
@@ -5173,7 +6840,7 @@ def single_instance_guard():
         k = ctypes.windll.kernel32
         k.CreateMutexW.restype = ctypes.wintypes.HANDLE
         k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.wintypes.BOOL, ctypes.wintypes.LPCWSTR]
-        _SINGLE_MUTEX = k.CreateMutexW(None, False, "Global\\WhalePet_Single")
+        _SINGLE_MUTEX = k.CreateMutexW(None, False, os.environ.get('WHALEPET_MUTEX', 'Global\\WhalePet_Single'))
         if k.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
             h = find_hwnd()
             if h:
@@ -5410,15 +7077,29 @@ def follow_loop(app_api):
             want_mini_now = bool(load_state().get('collapsed'))
             floor_w = int((MINI_W if want_mini_now else MIN_FULL_W) * ratio)
             floor_h = int((MINI_H if want_mini_now else MIN_FULL_H) * ratio)
+            recent_mode_toggle = now - float(getattr(app_api, '_last_mode_request', 0.0) or 0.0) < 5.0
             if not dragging and (wpx < floor_w or hpx < floor_h):
                 if is_topmost(hwnd) and user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT:
                     set_clickthrough(hwnd, False)
                 if not bad_size_since:
                     bad_size_since = now
-                elif now - bad_size_since > 2:
-                    _dbg(f'bad size {wpx!s}x{hpx!s} (floor {floor_w!s}x{floor_h!s}) -> restore')
-                    app_api.fit_window(MINI_W if want_mini_now else FULL_W, MINI_H if want_mini_now else FULL_H)
-                    bad_size_since = 0.0
+                else:
+                    # 正常拖拽/布局异常仍观察 2 秒；刚点“展开面板”时快速补正，避免先小后大。
+                    grace = 0.45 if recent_mode_toggle else 2.0
+                    if now - bad_size_since > grace:
+                        try:
+                            state_now = load_state()
+                            if want_mini_now:
+                                fix_w, fix_h = MINI_W, MINI_H
+                            else:
+                                fix_w = max(MIN_FULL_W, int(state_now.get('wcss') or FULL_W))
+                                fix_h = max(MIN_FULL_H, int(state_now.get('hcss') or FULL_H))
+                        except Exception:
+                            fix_w, fix_h = (MINI_W, MINI_H) if want_mini_now else (FULL_W, FULL_H)
+                        _dbg(f'bad size {wpx!s}x{hpx!s} (floor {floor_w!s}x{floor_h!s}) -> restore {fix_w}x{fix_h}')
+                        app_api.fit_window(fix_w, fix_h)
+                        app_api._last_mode_apply = now
+                        bad_size_since = 0.0
             else:
                 bad_size_since = 0.0
             if now - last_clamp > 2 and not dragging:
@@ -5510,6 +7191,13 @@ def run_tray(app_api, win):
     def toggle(icon, item):
         app_api.toggle_top()
 
+    def open_messages(icon, item):
+        """点未读菜单：打开独立聊天窗（v198）。"""
+        try:
+            app_api.open_chat()
+        except Exception as e:
+            _dbg("[tray] open_messages fail %s" % (e,))
+
     def quick_note(icon, item):
         """托盘进随手记：先把窗口叫出来（收起状态要先展开，不然面板是 display:none，
         跳了页也看不见），再让前端跳页聚焦输入框。"""
@@ -5534,7 +7222,13 @@ def run_tray(app_api, win):
         image = Image.open(ICON)
     except Exception:
         image = Image.new('RGBA', (64, 64), (92, 159, 191, 255))
-    menu = pystray.Menu(pystray.MenuItem('显示', show, default=True), pystray.MenuItem('随手记', quick_note), pystray.MenuItem('切换置顶', toggle), pystray.MenuItem('开机自启', toggle_autostart, checked=(lambda item: autostart_enabled())), pystray.MenuItem('退出', quit_))
+    menu = pystray.Menu(
+        pystray.MenuItem('显示', show, default=True),
+        pystray.MenuItem(lambda item: app_api._tray_unread_label(), open_messages),
+        pystray.MenuItem('随手记', quick_note),
+        pystray.MenuItem('切换置顶', toggle),
+        pystray.MenuItem('开机自启', toggle_autostart, checked=(lambda item: autostart_enabled())),
+        pystray.MenuItem('退出', quit_))
     app_api._tray = pystray.Icon('whalepet', image, '鲸鱼娘', menu)
     app_api._tray.run()
 
@@ -5683,6 +7377,7 @@ def main():
         threading.Thread(target=clickthrough_loop, args=(app_api,), daemon=True).start()
     else:
         _dbg('clickthrough disabled by env')
+    threading.Thread(target=fullscreen_watch_loop, daemon=True).start()
     threading.Thread(target=follow_loop, args=(app_api,), daemon=True).start()
     webview.start(debug=False, gui='edgechromium', private_mode=False, storage_path=str(WV2_PROFILE))
 

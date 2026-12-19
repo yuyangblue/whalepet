@@ -172,6 +172,25 @@ class ActionCenter:
             self._expire(rec)
             return self._public(rec)
 
+    def wait_for(self, action_id, timeout=180):
+        """阻塞到动作进入终态或超时；返回终态 record（不含 Event），超时返回 None。
+
+        v210：Agent 发起需确认的本机命令后，在自己的后台线程里等主人点卡片，
+        action_apply 在另一个线程执行器并 set event，命令结果由此回到同一轮工具调用。
+        """
+        aid = str(action_id or '').strip()
+        with self._lock:
+            rec = self._items.get(aid)
+            if rec is None:
+                return None
+            ev = rec.get('event')
+            status = rec.get('status')
+        if status in ('done', 'failed', 'cancelled', 'expired'):
+            return self.record(aid)
+        if ev is not None:
+            ev.wait(max(1.0, float(timeout or 180)))
+        return self.record(aid)
+
     def pending(self):
         now = time.time()
         with self._lock:

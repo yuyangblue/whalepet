@@ -18,6 +18,7 @@ from whu_bridge import (
 
 
 _log_fn = None
+_pet_rect_fn = None
 
 
 def _dbg(msg):
@@ -28,13 +29,15 @@ def _dbg(msg):
             pass
 
 
-def configure(log=None, fresh=None):
-    """注入宿主日志，并同步浏览器档案是否全新（影响首次提示文案）。"""
-    global _log_fn
+def configure(log=None, fresh=None, pet_rect=None):
+    """注入宿主日志、浏览器档案是否全新，以及桌宠窗口矩形提供函数。"""
+    global _log_fn, _pet_rect_fn
     if log is not None:
         _log_fn = log
     if fresh is not None:
         _JWGL_STATE["fresh"] = bool(fresh)
+    if pet_rect is not None:
+        _pet_rect_fn = pet_rect
 
 
 JWGL_HOME = os.environ.get('WHALEPET_JWGL_HOME') or 'https://jwgl.whu.edu.cn/'
@@ -64,21 +67,136 @@ def _jwgl_set(state=None, msg=None, items=None, term=None):
         _JWGL_STATE["at"] = time.strftime("%H:%M:%S")
         return dict(_JWGL_STATE)
 
+def _workarea_for_point(cx, cy):
+    """返回离 (cx, cy) 最近显示器的工作区 (l,t,r,b)（排除任务栏）；失败回退主屏尺寸。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class RECT(ctypes.Structure):
+            _fields_ = [('left', ctypes.c_long), ('top', ctypes.c_long),
+                        ('right', ctypes.c_long), ('bottom', ctypes.c_long)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [('cbSize', ctypes.c_ulong), ('rcMonitor', RECT),
+                        ('rcWork', RECT), ('dwFlags', ctypes.c_ulong)]
+
+        u = ctypes.windll.user32
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u.MonitorFromPoint.restype = wintypes.HMONITOR
+        u.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+        u.GetMonitorInfoW.restype = ctypes.c_bool
+        mon = u.MonitorFromPoint(wintypes.POINT(int(cx), int(cy)), 2)  # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if mon and u.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            r = mi.rcWork
+            return (r.left, r.top, r.right, r.bottom)
+    except Exception:
+        pass
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        return (0, 0, int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1)))
+    except Exception:
+        return None
+
+
+def _diagonal_geometry(pet_rect, want_w=1180, want_h=840):
+    """按桌宠所在半屏把登录窗放到对角，并夹进工作区；任何异常返回 None 走系统居中。"""
+    try:
+        if pet_rect:
+            cx = (pet_rect[0] + pet_rect[2]) / 2.0
+            cy = (pet_rect[1] + pet_rect[3]) / 2.0
+            wa = _workarea_for_point(cx, cy)
+        else:
+            wa = _workarea_for_point(0, 0)
+        if not wa:
+            return None
+        l, t, r, b = wa
+        aw, ah = max(320, r - l), max(240, b - t)
+        w = min(int(want_w), aw - 24)
+        h = min(int(want_h), ah - 24)
+        if w < 320 or h < 240:
+            return None
+        if pet_rect:
+            pcx = (pet_rect[0] + pet_rect[2]) / 2.0
+            if pcx < (l + r) / 2.0:
+                x = r - w - 24          # 桌宠在左半屏 -> 登录窗靠右
+            else:
+                x = l + 24              # 桌宠在右半屏 -> 登录窗靠左
+            y = pet_rect[1]
+            x = max(l + 12, min(x, r - w - 12))
+            y = max(t + 12, min(int(y), b - h - 12))
+        else:
+            x = l + (aw - w) // 2
+            y = t + (ah - h) // 2
+        return int(x), int(y), int(w), int(h)
+    except Exception:
+        return None
+
+
+def _flash_topmost(title, seconds=3.0):
+    """开窗后短暂置顶提醒用户登录，几秒后自动取消置顶；全程不抢输入焦点。"""
+    def work():
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = 0
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                hwnd = u.FindWindowW(None, title)
+                if hwnd:
+                    break
+                time.sleep(0.25)
+            if not hwnd:
+                return
+            HWND_TOPMOST = -1
+            HWND_NOTOPMOST = -2
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOACTIVATE = 0x0010
+            flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+            u.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+            time.sleep(seconds)
+            u.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _jwgl_open_window():
     '''在 UI 线程外建一个普通窗口（不是桌宠那个透明小窗），返回 Window。
 
     pywebview 6.2.1 允许运行期 create_window；放到线程里建，主线程不会被卡住。
+    位置按桌宠所在半屏放对角（v204），算不出来就交给系统居中。
     '''
 
     import webview as _wv
     box = {}
+    title = '武汉大学教务 · 登录后导入'
+
     def _mk():
         try:
-            w = _wv.create_window('武汉大学教务 · 登录后导入', url=JWGL_HOME,
-                                  width=1180, height=840, min_size=(900, 620),
-                                  resizable=True, on_top=False,
-                                  background_color='#ffffff')
+            geo = None
+            try:
+                pet_rect = _pet_rect_fn() if _pet_rect_fn else None
+                geo = _diagonal_geometry(pet_rect)
+            except Exception:
+                geo = None
+            kwargs = dict(width=1180, height=840, resizable=True, on_top=False,
+                          background_color='#ffffff')
+            if geo:
+                x, y, w, h = geo
+                kwargs.update(x=x, y=y, width=w, height=h)
+                if w >= 900 and h >= 620:
+                    kwargs['min_size'] = (900, 620)
+            else:
+                kwargs['min_size'] = (900, 620)
+            w = _wv.create_window(title, url=JWGL_HOME, **kwargs)
             box['w'] = w
+            _flash_topmost(title)
 
             def _closed():
                 globals()['_JWGL_WIN'] = None

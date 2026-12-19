@@ -23,14 +23,66 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import threading
+import time
 import traceback
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SETTINGS_NAME = "plugins.json"
+
+
+def plugin_version_tuple(value):
+    nums = re.findall(r"\d+", str(value or "0"))
+    nums = [int(x) for x in nums[:4]]
+    return tuple(nums + [0] * (4 - len(nums)))
+
+# v200 F6-5：插件可声明的权限。manifest 里的 permissions 必须落在这张表里，
+# 单个插件 manifest 写错只影响它自己，主程序照常启动并给可读提示。
+KNOWN_PERMS = {
+    "tool": "给模型注册工具",
+    "reply": "跨渠道回话（QQ/微信等）",
+    "http": "起本机 127.0.0.1 HTTP 口",
+    "net": "访问外网",
+    "exec": "在本机执行子进程/脚本",
+    "notify": "推送本地提醒",
+}
+
+
+def validate_manifest(raw, plugin_dir):
+    """校验一份 manifest，返回 (clean:dict, errors:list[str])。
+
+    不抛异常：坏值记进 errors，宿主据此把这个插件标为无效、跳过加载。
+    """
+    errors = []
+    if not isinstance(raw, dict):
+        return {}, ["manifest 不是 JSON 对象"]
+    clean = dict(raw)
+    pid = str(clean.get("id") or plugin_dir.name).strip()
+    if not pid:
+        errors.append("缺少 id")
+    clean["id"] = pid
+    entry = str(clean.get("entry") or "plugin.py").strip() or "plugin.py"
+    entry_path = plugin_dir / entry
+    if not entry_path.is_file():
+        errors.append("入口文件不存在：%s" % entry)
+    clean["entry"] = entry
+    perms = clean.get("permissions")
+    if perms is None:
+        perms = []
+    if not isinstance(perms, list):
+        errors.append("permissions 必须是数组")
+        perms = []
+    clean["permissions"] = [str(p) for p in perms if str(p).strip()]
+    for p in clean["permissions"]:
+        if p not in KNOWN_PERMS:
+            errors.append("未知权限：%s" % p)
+    if not clean.get("version"):
+        clean["version"] = "1.0"
+    return clean, errors
 
 
 class PluginCtx:
@@ -206,31 +258,73 @@ class PluginHost:
                 if not mf.is_file():
                     continue
                 try:
-                    m = json.loads(mf.read_text(encoding="utf-8"))
+                    raw = json.loads(mf.read_text(encoding="utf-8"))
                 except Exception as e:      # noqa: BLE001
                     self.log("[plugins] 读 %s 失败 %r" % (mf, e))
                     continue
-                m["id"] = m.get("id") or sub.name
+                m, errors = validate_manifest(raw, sub)
                 m["_dir"] = sub
+                m["_errors"] = errors
+                m["_valid"] = not errors
+                if errors:
+                    self.log("[plugins] %s manifest 不通过：%s" % (m.get("id"), "；".join(errors)))
                 self.meta[m["id"]] = m
         return list(self.meta.values())
 
     def seed(self, src_dir):
-        """把随包带的插件复制到用户目录；用户已经有的不覆盖。"""
+        """同步随包内置插件到用户插件目录。
+
+        - 新插件：直接复制；
+        - 已安装且版本更旧：先完整备份旧代码，再按文件合并升级；
+        - 同版本/更新版本/无法解析版本：不覆盖，避免回退或覆盖用户手改。
+
+        插件配置在独立的 plugins.json，QQ 水位等数据也在数据目录的独立 JSON，
+        因此替换插件代码不会带走用户配置和业务数据。
+        """
         try:
             src_dir = Path(src_dir)
             if not src_dir.exists():
                 return
             dst_root = self.dirs[0]
             dst_root.mkdir(parents=True, exist_ok=True)
-            for sub in src_dir.iterdir():
-                if not (sub / "plugin.json").is_file():
+            ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
+            for sub in sorted(src_dir.iterdir()):
+                src_mf = sub / "plugin.json"
+                if not src_mf.is_file():
                     continue
+                try:
+                    src_meta = json.loads(src_mf.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    continue
+                pid = str(src_meta.get("id") or sub.name)
                 dst = dst_root / sub.name
-                if dst.exists():
+                dst_mf = dst / "plugin.json"
+
+                if not dst.exists() or not dst_mf.is_file():
+                    shutil.copytree(sub, dst, ignore=ignore)
+                    self.log("[plugins] 装好 %s" % pid)
                     continue
-                shutil.copytree(sub, dst)
-                self.log("[plugins] 装好 %s" % sub.name)
+
+                try:
+                    dst_meta = json.loads(dst_mf.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    dst_meta = {}
+
+                src_ver = plugin_version_tuple(src_meta.get("version"))
+                dst_ver = plugin_version_tuple(dst_meta.get("version"))
+                if src_ver <= dst_ver:
+                    continue
+
+                backup_root = self.settings_path.parent / "plugin_backups"
+                stamp = time.strftime("%Y%m%d_%H%M%S")
+                backup = backup_root / ("%s_%s_%s" % (
+                    pid, str(dst_meta.get("version") or "old").replace(".", "_"), stamp))
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(dst, backup, ignore=ignore)
+                shutil.copytree(sub, dst, dirs_exist_ok=True, ignore=ignore)
+                self.log("[plugins] 升级 %s %s -> %s（旧版备份：%s）" % (
+                    pid, dst_meta.get("version") or "?", src_meta.get("version") or "?",
+                    backup.name))
         except Exception as e:      # noqa: BLE001
             self.log("[plugins] 铺开内置插件失败 %r" % (e,))
 
@@ -240,7 +334,10 @@ class PluginHost:
             if pid in self.loaded or pid not in self.meta:
                 return self.loaded.get(pid)
             m = self.meta[pid]
-            py = Path(m["_dir"]) / (m.get("entry") or "plugin.py")
+            if not m.get("_valid", True):
+                self.log("[plugins] %s 跳过：%s" % (pid, "；".join(m.get("_errors") or [])))
+                return None
+            py = Path(m["_dir"]) / m.get("entry", "plugin.py")
             if not py.is_file():
                 self.log("[plugins] %s 没有 %s" % (pid, py.name))
                 return None
@@ -358,6 +455,9 @@ class PluginHost:
                 "desc": m.get("desc") or "",
                 "version": m.get("version") or "",
                 "kind": m.get("kind") or "tool",
+                "permissions": m.get("permissions") or [],
+                "valid": bool(m.get("_valid", True)),
+                "error": "；".join(m.get("_errors") or []),
                 "on": self.enabled_of(pid),
                 "loaded": bool(ctx),
                 "tools": sorted(ctx.tools) if ctx else [],

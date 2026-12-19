@@ -1,4 +1,15 @@
-export type ChatItemKind = 'user' | 'pet' | 'err' | 'act' | 'in' | 'approve' | 'plan' | 'none'
+export type ChatItemKind = 'user' | 'pet' | 'err' | 'act' | 'in' | 'approve' | 'plan' | 'jwgl' | 'none'
+
+export interface JwglCard {
+  state: string
+  title: string
+  body: string
+  action: 'open' | 'wait' | 'none' | 'retry' | 'merge' | string
+  btn: string
+  items?: number
+  term?: string
+  elapsed?: string
+}
 
 export interface ChatThink {
   text: string
@@ -10,6 +21,10 @@ export interface ChatApprove {
   tag: string
   text: string
   done: string
+  name?: string
+  permKey?: string
+  permLabel?: string
+  rememberable?: boolean
 }
 
 export interface ChatPlanRow {
@@ -62,6 +77,7 @@ export interface ChatViewItem {
   think?: ChatThink | null
   approve?: ChatApprove
   plan?: ChatPlan | null
+  jwgl?: JwglCard
 }
 
 export interface ChatViewState {

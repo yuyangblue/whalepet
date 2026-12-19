@@ -14,6 +14,40 @@
   </div>
   <form id="chatInputRow" @submit.prevent="submit" @dragover.prevent="over = true" @dragleave="over = false"
     @drop.prevent="onDrop">
+    <div ref="permRoot" class="perm-quick">
+      <button id="chatPermQuick" type="button" class="perm-qbtn" :class="permMode"
+        :disabled="busy || permUnavailable" :title="permTitle" @click.stop="togglePermMenu">
+        <i class="perm-dot"></i><span>{{ permLabel }}</span>
+      </button>
+      <div v-if="permOpen" class="perm-pop" role="dialog" aria-label="快捷权限设置">
+        <div class="perm-pop-h">
+          <b>桌宠权限</b>
+          <em>{{ permHint }}</em>
+        </div>
+        <button type="button" class="perm-opt" :class="{ on: permMode === 'ask' }"
+          :disabled="permBusy" @click="applyPreset('ask')">
+          <span><b>每次询问</b><em>所有写入和敏感动作都先弹确认卡</em></span>
+        </button>
+        <button type="button" class="perm-opt" :class="{ on: permMode === 'daily' }"
+          :disabled="permBusy" @click="applyPreset('daily')">
+          <span><b>常用记录免确认</b><em>待办、打卡、专注和学习记录直接写入</em></span>
+        </button>
+        <button type="button" class="perm-opt danger" :class="{ on: permMode === 'all' }"
+          :disabled="permBusy" @click="askAllConfirm">
+          <span><b>开放所有权限</b><em>命令、文件、删除、QQ/微信发送等也不再询问</em></span>
+        </button>
+        <div v-if="permConfirmAll" class="perm-confirm">
+          <p>全开后 Agent 执行命令、改文件、删数据或对外发消息都不会再确认。确定短时开启吗？</p>
+          <div>
+            <button type="button" class="perm-danger-btn" :disabled="permBusy"
+              @click="applyPreset('all', true)">我了解，开启</button>
+            <button type="button" class="perm-cancel-btn" :disabled="permBusy"
+              @click="permConfirmAll = false">取消</button>
+          </div>
+        </div>
+        <div v-if="permTip" class="perm-tip">{{ permTip }}</div>
+      </div>
+    </div>
     <button id="chatAttach" type="button" class="ghostb" title="加文件（也可以直接把文件拖进来）"
       :disabled="busy" @click="pick">📎</button>
     <input id="chatFile" ref="picker" type="file" multiple hidden @change="onPicked">
@@ -29,8 +63,17 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watchPostEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watchPostEffect } from 'vue'
 import type { ChatFile } from './types'
+
+type ApprovalPolicy = {
+  ok?: boolean
+  mode?: string
+  allowAll?: boolean
+  items?: Array<{ key: string; label?: string }>
+  catalog?: Array<{ key: string; label?: string }>
+  err?: string
+}
 
 const props = defineProps<{
   showChips: boolean
@@ -48,6 +91,124 @@ const files = ref<ChatFile[]>([])
 const uploading = ref(false)
 const err = ref('')
 const over = ref(false)
+
+const permRoot = ref<HTMLElement | null>(null)
+const permOpen = ref(false)
+const permBusy = ref(false)
+const permConfirmAll = ref(false)
+const permTip = ref('')
+const permPolicy = ref<ApprovalPolicy | null>(null)
+const permUnavailable = ref(false)
+let permRetry = 0
+
+const permMode = computed<'loading' | 'ask' | 'daily' | 'custom' | 'all'>(() => {
+  const p = permPolicy.value
+  if (!p) return 'loading'
+  if (p.allowAll || p.mode === 'all') return 'all'
+  const allowed = new Set((p.items || []).map(x => x.key))
+  const catalog = p.catalog || []
+  if (catalog.length && catalog.every(x => allowed.has(x.key))) return 'daily'
+  return allowed.size ? 'custom' : 'ask'
+})
+const permLabel = computed(() => ({
+  loading: '权限',
+  ask: '每次询问',
+  daily: '常用免确认',
+  custom: '部分免确认',
+  all: '全部放行'
+}[permMode.value]))
+const permTitle = computed(() => '快捷设置桌宠自动执行权限')
+const permHint = computed(() => ({
+  loading: '读取当前策略',
+  ask: '最稳妥',
+  daily: '只放开本机学习记录',
+  custom: '已逐项授权',
+  all: '高风险动作也会直接执行'
+}[permMode.value]))
+
+function approvalApi() {
+  return (window as unknown as { pywebview?: { api?: Record<string, unknown> } })
+    .pywebview?.api as Record<string, (...args: unknown[]) => Promise<ApprovalPolicy>> | undefined
+}
+
+async function refreshPermPolicy() {
+  const api = approvalApi()
+  if (!api?.approval_policy_get) {
+    permUnavailable.value = true
+    return
+  }
+  try {
+    const r = await api.approval_policy_get()
+    if (r && r.ok !== false) permPolicy.value = r
+    else permTip.value = r?.err || '权限状态读取失败'
+  } catch {
+    if (permRetry++ < 4) setTimeout(refreshPermPolicy, 600)
+  }
+}
+
+function onPywebviewReady() {
+  void refreshPermPolicy()
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!permOpen.value || !permRoot.value) return
+  if (!permRoot.value.contains(event.target as Node)) closePermMenu()
+}
+
+onMounted(() => {
+  void refreshPermPolicy()
+  window.addEventListener('pywebviewready', onPywebviewReady)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+})
+onUnmounted(() => {
+  window.removeEventListener('pywebviewready', onPywebviewReady)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+})
+
+function togglePermMenu() {
+  permOpen.value = !permOpen.value
+  permConfirmAll.value = false
+  permTip.value = ''
+  if (permOpen.value) void refreshPermPolicy()
+}
+
+function closePermMenu() {
+  permOpen.value = false
+  permConfirmAll.value = false
+}
+
+function askAllConfirm() {
+  permConfirmAll.value = true
+  permTip.value = ''
+}
+
+async function applyPreset(preset: 'ask' | 'daily' | 'all', confirm = false) {
+  const api = approvalApi()
+  if (!api?.approval_policy_apply_preset) {
+    permTip.value = '这个版本不支持快捷权限设置'
+    return
+  }
+  if (preset === 'all' && !confirm) {
+    askAllConfirm()
+    return
+  }
+  permBusy.value = true
+  permTip.value = ''
+  try {
+    const r = await api.approval_policy_apply_preset({ preset, confirm })
+    if (!r?.ok) {
+      permTip.value = r?.err || '切换失败'
+      return
+    }
+    await refreshPermPolicy()
+    closePermMenu()
+  } catch {
+    permTip.value = '切换失败，请稍后再试'
+  } finally {
+    permBusy.value = false
+  }
+}
+
 const chips = [
   { label: '查今天', query: '今天该干什么好' },
   { label: '安排今晚', query: '帮我安排今晚' },

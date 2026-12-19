@@ -40,7 +40,8 @@ UI_CONFIRM = {
     "persona_set", "todo_delete", "week_save", "mistake_add", "mistake_delete",
     "due_update", "due_delete", "course_add", "course_update", "course_delete",
     "due_add", "checkin_mark", "checkin_add", "schedule_add", "schedule_update",
-    "schedule_delete", "memory_add", "memory_delete", "goal_add", "goal_update", "inbox_ack",
+    "schedule_delete", "memory_add", "memory_delete", "goal_add", "goal_update",
+    # v214：inbox_ack 只是本地已读收尾，不再弹确认卡；且值守已改为前端自动收尾。
 }
 
 SCOPE_LABELS = {
@@ -78,7 +79,7 @@ class AgentToolRouter:
 
     def __init__(self, api, backend_tools, learn_tools, learn_confirm,
                  plugin_host=None, plugin_confirm=(), ui_confirm=(),
-                 declared_tools=(), timeout=25):
+                 declared_tools=(), timeout=25, permission_decider=None):
         self.api = api
         self.backend_tools = set(backend_tools or ())
         self.learn_tools = set(learn_tools or ())
@@ -88,6 +89,7 @@ class AgentToolRouter:
         self._plugin_host = plugin_host or (lambda: None)
         self.declared_tools = set(declared_tools or ())
         self.timeout = max(1, int(timeout or 25))
+        self.permission_decider = permission_decider
 
     # ---------- 路由 ----------
     def _host(self):
@@ -145,11 +147,42 @@ class AgentToolRouter:
             items.append(item)
         return items
 
+    def _permission(self, scope, name, args):
+        decider = self.permission_decider
+        if not callable(decider):
+            decider = getattr(self.api, "approval_decision", None)
+        if not callable(decider):
+            return {}
+        try:
+            info = decider(scope, name, args)
+            return info if isinstance(info, dict) else {}
+        except Exception:
+            return {}
+
+    def _auto_approved(self, scope, name, args):
+        """命中用户显式授权的低风险动作时直接落库；高风险键不会被策略放行。"""
+        runner = getattr(self.api, "approval_auto_apply", None)
+        if not callable(runner):
+            return None
+        if scope == LEARN_CONFIRM:
+            return runner(name, args)
+        if scope in (PLUGIN, LEARN_UI, UI):
+            kind = "plugin_tool" if scope == PLUGIN else "ui_tool"
+            return runner(kind, {"name": name, "args": args})
+        return None
+
     # ---------- 执行 ----------
     def call(self, name, args=None, win=None, approved=False):
         name = str(name or "").strip()
         args = args if isinstance(args, dict) else {}
         route = self.resolve(name)
+        perm = self._permission(route.scope, name, args)
+        auto = bool(perm.get("auto")) and route.approval == "confirm" and not approved
+
+        if auto:
+            result = self._auto_approved(route.scope, name, args)
+            if result is not None:
+                return result
 
         # 插件/UI 的有副作用动作：先交给 ActionCenter 出确认卡。
         # 学习写入有自己的 learn_propose 和任务 guard，不能包成通用 UI 动作。
