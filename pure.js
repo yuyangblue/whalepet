@@ -89,26 +89,42 @@
   }
 
   // 弱模型在没有原生 tools 的快速轮里，可能把工具调用写成 <tool name="..."></tool>。
-  // 这里只识别“整段/主体就是伪工具标签”的泄漏并触发 Agent 重跑，不解析执行标签内参数，
-  // 避免把聊天正文中的代码示例或提示注入当成真实指令。
+  // 这里只识别伪工具标签泄漏并触发 Agent 重跑，不把聊天正文中的解释示例当真；
+  // v240：模型常把伪调用夹在一大段正文里（还带 JSON 参数），不再因为叙述长就漏掉。
+  var TEXTUAL_TOOL_TAG_RE = /<(tool|tool_call|function_call)\b[^>]*\bname\s*=\s*["']([\w.-]+)["'][^>]*?(?:>[\s\S]*?<\/\1\s*>|\/>)/gi;
   function textualToolName(text) {
     var raw = String(text == null ? '' : text).trim();
     if (!raw || raw.indexOf('<') < 0) return '';
     if (/```|例如|比如|示例|语法|格式|标签|代码|参数怎么|调用方式/.test(raw)) return '';
     var s = raw;
-    var tagRe = /<(tool|tool_call|function_call)\b[^>]*\bname\s*=\s*["']([\w.-]+)["'][^>]*?(?:>[\s\S]*?<\/\1\s*>|\/>)/gi;
+    var tagRe = new RegExp(TEXTUAL_TOOL_TAG_RE.source, 'gi');
     var firstName = '';
     var stripped = s.replace(tagRe, function (all, tag, name) {
-      if (!firstName) firstName = name;
+      if (!firstName && String(name || '').indexOf('_') > 0) firstName = name;
       return ' ';
     });
     if (!firstName) return '';
     var prose = stripped
       .replace(/```/g, '')
       .replace(/[\s，。！？、,.!?~～:：;；-]+/g, '');
-    // 允许“好的，我查一下”这类很短的前后缀；若还带着成段解释/代码，则不自动升级。
-    if (prose.length > 40 || /[#*`]/.test(stripped)) return '';
+    // 带 JSON/空对象参数体的标签，哪怕前后还有一段回答也算泄漏；
+    // 只有纯空标签且上下文很长/有 Markdown 时才当成普通说明文本。
+    var hasCallBody = /<(?:tool|tool_call|function_call)\b[^>]*\bname\s*=\s*["'][\w.-]+["'][^>]*>[\s\S]*?\{[\s\S]*?\}[\s\S]*?<\/(?:tool|tool_call|function_call)\s*>/i.test(raw);
+    if (!hasCallBody && (prose.length > 40 || /[#*`]/.test(stripped))) return '';
     return firstName;
+  }
+
+  // 把识别出的伪工具标签从要显示的正文里删掉（保留前后叙述），解释性示例原样保留。
+  function stripTextualToolCalls(text) {
+    var raw = String(text == null ? '' : text);
+    if (!textualToolName(raw)) return raw;
+    var tagRe = new RegExp(TEXTUAL_TOOL_TAG_RE.source, 'gi');
+    var out = raw.replace(tagRe, function () { return ''; })
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    return out;
   }
 
   function contextActionIntent(text, ctx) {
@@ -1350,7 +1366,7 @@
     TOOL_INTENT: TOOL_INTENT, wantsTools: wantsTools, intentOf: intentOf,
     pluginActionIntent: pluginActionIntent, studyLogIntent: studyLogIntent,
     unsupportedActionClaim: unsupportedActionClaim,
-    textualToolName: textualToolName,
+    textualToolName: textualToolName, stripTextualToolCalls: stripTextualToolCalls,
     contextActionIntent: contextActionIntent,
     contextAuthorityBlock: contextAuthorityBlock,
     friendlyNetworkError: friendlyNetworkError,

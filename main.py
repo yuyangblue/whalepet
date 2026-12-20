@@ -328,6 +328,58 @@ def _tool_result_content(res, limit=TOOL_RESULT_LIMIT):
                  'note': '结果超过单次工具传输预算，正文已在条目层裁短；需要更多请缩小查询或分批读取。'})
 
 
+# v240：弱模型/无工具轮会把工具调用写成文本标签，绝不能原样显示在聊天里。
+_TEXTUAL_TOOL_TAG_RE = re.compile(
+    r'<(tool|tool_call|function_call)\b[^>]*\bname\s*=\s*["\']([A-Za-z0-9_.-]+)["\'][^>]*>'
+    r'([\s\S]*?)</\1\s*>'
+    r'|<(tool|tool_call|function_call)\b[^>]*\bname\s*=\s*["\']([A-Za-z0-9_.-]+)["\'][^>]*/\s*>',
+    re.I)
+_TEXTUAL_TOOL_EXAMPLE_RE = re.compile(r'```|例如|比如|示例|语法|格式|标签|代码|参数怎么|调用方式')
+
+
+def _textual_tool_calls(text):
+    """解析正文里的 <tool name="xxx">{...}</tool> 伪调用。
+
+    返回 (清理后的正文, [{name,args,valid}])。工具名没有下划线、或上下文带
+    “例如/示例/代码/标签”等说明词的，不当作调用也不删，避免误伤正文。
+    """
+    raw = str(text or '')
+    if not raw or '<' not in raw or _TEXTUAL_TOOL_EXAMPLE_RE.search(raw):
+        return raw, []
+    calls = []
+
+    def repl(m):
+        name = (m.group(2) or m.group(5) or '').strip()
+        if '_' not in name:
+            return m.group(0)
+        body = (m.group(3) or '').strip()
+        args, valid = {}, True
+        if body:
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    args = parsed
+                else:
+                    valid = False
+            except Exception:
+                valid = False
+        calls.append({'name': name, 'args': args, 'valid': valid})
+        return ' '
+
+    cleaned = _TEXTUAL_TOOL_TAG_RE.sub(repl, raw)
+    if not calls:
+        return raw, []
+    cleaned = re.sub(r'[ \t]+\n', '\n', cleaned)
+    cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
+    cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned).strip()
+    return cleaned, calls
+
+
+def _strip_textual_tool_calls(text):
+    cleaned, _calls = _textual_tool_calls(text)
+    return cleaned
+
+
 def _domain_value_empty(name, value):
     """按域类型判断一次提交是不是「清空」：list/map 看长度，blob 看 None/空容器/空串。"""
     spec = DOMAIN_SPECS.get(name) if isinstance(DOMAIN_SPECS, dict) else None
@@ -462,7 +514,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v239'
+APP_VERSION = 'v240'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -984,6 +1036,9 @@ TOOL_ALWAYS = {
     'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close',
     # v235：看图是跨意图能力，聊着天贴张图/空间图片也要能看到
     'image_see',
+    # v240：发表情/挑表情/存表情也是跨意图能力，不能被窄标签过滤掉；
+    # 缺了 schema 弱模型会退化成输出 <tool name="chat_sticker"> 文本伪调用。
+    'chat_sticker', 'sticker_list', 'sticker_save',
 }
 
 
@@ -5287,7 +5342,8 @@ class Api:
         # v216：纯流式闲聊轮也要知道 QQ 等插件的真实开关/连通口径，
         # 否则前端“这一轮没有工具”的提示会让模型把“能不能发 QQ”答死。
         try:
-            self._inject_system_block(messages, self._plugin_briefing())
+            # v240：流式轮没有 tools，注入的插件说明不能点名 px_qq_* 工具
+            self._inject_system_block(messages, self._plugin_briefing(no_tools=True))
         except Exception as _e:  # noqa: BLE001
             _dbg('[chat] plugin briefing inject fail %r' % (_e,))
         # v219：恒定的短能力声明前置（前缀缓存），避免学习/课表类对话被答成“没工具”。
@@ -6193,9 +6249,13 @@ class Api:
         return {'ok': False, 'summary': '没有这个工具：%s' % name}
 
     # ---------- v210：插件自管理 / 命令确认门 ----------
-    def _plugin_briefing(self):
+    def _plugin_briefing(self, no_tools=False):
         """注入系统提示的实时插件清单（含未启用），让模型不必先调工具也能回答
-        「QQ 插件是什么/开没开/怎么连」。不含 token 等配置值。"""
+        「QQ 插件是什么/开没开/怎么连」。不含 token 等配置值。
+
+        v240：no_tools=True 用于无工具流式轮——不能把插件工具名（如 px_qq_qzone）
+        逐一点名，否则弱模型会照着输出 <tool name="px_..."> 伪调用当正文。
+        """
         host = PLUGIN_HOST
         if host is None:
             return ''
@@ -6229,14 +6289,26 @@ class Api:
                 '不要回答“没有 QQ 功能”，也不要在未启用或协议端未连通时假装已经读到 QQ 数据。'
             )
         elif qq and qq.get('on'):
-            extra = self._qq_runtime_brief(qq, host)
+            extra = self._qq_runtime_brief(qq, host, no_tools=no_tools)
+        if no_tools:
+            head = (
+                '【本机插件清单（实时状态）】\n'
+                '这一轮是快速聊天轮：没有挂任何可调用工具，不能真的查询/写入或替人操作。'
+                '只能依据下面的清单回答“插件是什么/开没开”；'
+                '不要输出任何工具调用标签、函数调用语法或 JSON 参数，也不要假装已经查过 QQ、空间或任何实时数据。'
+                '用户明确要你实际去查/去操作时，直接说“需要切到工具模式，我这就去试”，由系统转入带工具的一轮。\n'
+            )
+        else:
+            head = (
+                '【本机插件清单（实时状态）】\n'
+                '下面是这台机器上已安装的插件及开关状态。用户问某个集成或插件（例如 QQ、微信、'
+                'Git、文件、截图、剪贴板、联网、媒体等）“是什么 / 有没有 / 能不能做 / 怎么打开”，'
+                '或要求启用、停用的时候：可以直接依据本清单回答；需要最新工具列表、连接地址或报错时再调 plugin_list；'
+                '启用或停用调 plugin_set（写操作会先弹确认卡），插件启用后它自己的工具要下一轮才出现，'
+                '不要在同一轮里假装已经调用了那些工具。\n'
+            )
         return (
-            '【本机插件清单（实时状态）】\n'
-            '下面是这台机器上已安装的插件及开关状态。用户问某个集成或插件（例如 QQ、微信、'
-            'Git、文件、截图、剪贴板、联网、媒体等）“是什么 / 有没有 / 能不能做 / 怎么打开”，'
-            '或要求启用、停用的时候：可以直接依据本清单回答；需要最新工具列表、连接地址或报错时再调 plugin_list；'
-            '启用或停用调 plugin_set（写操作会先弹确认卡），插件启用后它自己的工具要下一轮才出现，'
-            '不要在同一轮里假装已经调用了那些工具。\n'
+            head
             + '\n'.join(lines)
             + (('\n' + extra) if extra else '')
         )
@@ -6276,9 +6348,13 @@ class Api:
                 'valid', 'error', 'tools', 'ports')})
         return rows
 
-    def _qq_runtime_brief(self, qq, host):
+    def _qq_runtime_brief(self, qq, host, no_tools=False):
         """qq 已启用时，按真实 cfg 告诉模型当前能不能发、会不会自动回、观察范围。
-        只取行为开关与地址，显式跳过 token。"""
+        只取行为开关与地址，显式跳过 token。
+
+        v240：无工具流式轮不列具体工具名（px_qq_*），只说明能力边界，
+        避免模型把工具名仿写成 <tool ...> 文本泄漏到聊天。
+        """
         cfg = {}
         try:
             cfg = host.cfg_of('qq') or {}
@@ -6290,6 +6366,14 @@ class Api:
         scope = ('白名单 QQ/群：%s' % allow[:80]) if allow else '未设白名单，所有私聊和群消息都会进信箱'
         api = str(cfg.get('api') or 'http://127.0.0.1:3000').strip()
         port = cfg.get('port') or 8720
+        if no_tools:
+            return (
+                'QQ 插件当前已启用，但这一轮是快速聊天轮，QQ 查询/发送工具没有接入，不能真的拉消息、'
+                '看空间或代发，也不能假装已经查到；也不要输出任何工具调用标签或 JSON 参数。'
+                '用户明确要查 QQ/空间或代发时，直接说需要转入带工具的一轮，由系统接管。'
+                '当前%s；消息范围：%s；OneBot 接口 %s。登录/扫码由用户本人在 LLBot 完成。'
+                % ('为只读模式' if ro else '允许按确认发送', scope, api)
+            )
         tools = '、'.join(qq.get('tools') or []) or '工具尚未注册（刚启用时下一轮才出现）'
         parts = [
             'QQ 插件当前已启用（工具：%s）。消息范围：%s；事件上报口 %s，OneBot 接口 %s。'
@@ -6502,7 +6586,7 @@ class Api:
     def _agent_say(self, text, win=None, req_id=''):
         '''把最终答复按块吐给页面，复用流式那套回调。'''
 
-        text = str(text or '').strip()
+        text = _strip_textual_tool_calls(str(text or '')).strip()
         if not text:
             self._emit('window.__chatErr && window.__chatErr(%s, %s)'
                        % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
@@ -6524,7 +6608,7 @@ class Api:
 
         先把最终状态写进台账再发页面：页面没开也能查到这次到底成了没有。'''
 
-        text = str(text or '').strip()
+        text = _strip_textual_tool_calls(str(text or '')).strip()
         meta = meta or {}
         if meta.get('run_id'):
             self._bg_finish(meta['run_id'], meta.get('attempt'), ok,
@@ -6603,11 +6687,40 @@ class Api:
                 self._emit('window.__usageTick && window.__usageTick(%s)'
                            % json.dumps(usage_today, ensure_ascii=False), target)
                 msg = (data.get('choices') or [{}])[0].get('message') or {}
-                calls = msg.get('tool_calls') or []
+                calls = list(msg.get('tool_calls') or [])
+                content = msg.get('content') or ''
+                if content and '<' in content:
+                    content = _strip_textual_tool_calls(content)
+                if not calls and '<' in (msg.get('content') or ''):
+                    # v240：模型把工具调用写成 <tool name="px_...">{...}</tool> 正文时，
+                    # 解析成真实调用继续跑；工具不在本轮可用清单或解析失败则至少剥掉标签。
+                    cleaned, pseudo = _textual_tool_calls(msg.get('content') or '')
+                    if pseudo:
+                        avail = set()
+                        for spec in (payload.get('tools') or []):
+                            nm = ((spec or {}).get('function') or {}).get('name')
+                            if nm:
+                                avail.add(str(nm))
+                        usable = [c for c in pseudo
+                                  if c.get('valid') and c.get('name') in avail]
+                        _dbg('[agent] textual tool calls %s usable=%d/%d' % (
+                            ','.join(c.get('name', '') for c in pseudo),
+                            len(usable), len(pseudo)))
+                        if usable:
+                            calls = [{
+                                'id': 'txt%d_%d' % (step, i), 'type': 'function',
+                                'function': {'name': c['name'],
+                                             'arguments': json.dumps(c.get('args') or {},
+                                                                      ensure_ascii=False)}}
+                                for i, c in enumerate(usable)]
+                            content = cleaned
+                        else:
+                            say(cleaned or '这一步没调起来，我换个方式再试。')
+                            return
                 if not calls:
-                    say(msg.get('content') or '')
+                    say(content)
                     return
-                msgs.append({'role': 'assistant', 'content': msg.get('content') or '',
+                msgs.append({'role': 'assistant', 'content': content,
                              'tool_calls': calls})
                 for call in calls:
                     fn = call.get('function') or {}

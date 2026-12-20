@@ -36,6 +36,20 @@ test('bare textual tool XML is detected as a leaked tool call', () => {
 test('tool XML examples in explanatory answers are not treated as calls', () => {
   const text = '例如 <tool name="px_qq_status"></tool> 这种标签只是示例，不会真的执行。';
   assert.equal(P.textualToolName(text), '');
+  assert.equal(P.stripTextualToolCalls(text), text);
+});
+
+test('v240: textual tool calls buried in a long answer are detected and stripped', () => {
+  const text = '我刚又去试了一遍，空间那边还是同样的毛病，消息能看但空间没登录。\n'
+    + '<tool name="px_qq_qzone">{"count": 10}</tool>\n'
+    + '<tool name="px_qq_status">{}</tool>\n'
+    + '我先把 QQ 空间访问权限说清楚：需要你现在在 LLBot 里完成扫码登录，'
+    + '然后我再帮你重新拉一遍说说列表，不会动你的账号设置。';
+  assert.equal(P.textualToolName(text), 'px_qq_qzone');
+  const clean = P.stripTextualToolCalls(text);
+  assert.doesNotMatch(clean, /<tool\b|px_qq_qzone|px_qq_status/);
+  assert.match(clean, /我刚又去试了一遍/);
+  assert.match(clean, /不会动你的账号设置/);
 });
 
 test('authority block marks stale summary subordinate to current facts', () => {

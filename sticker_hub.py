@@ -26,7 +26,9 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 MAX_BYTES = 10 * 1024 * 1024
 THUMB_BUDGET = 32 * 1024
-ANIM_BUDGET = 110 * 1024
+# v240：聊天消息里的 dataUrl 上限 180000 字符，128KB 原图 base64 约 174.8k，正好不截断
+FULL_DATA_BUDGET = 128 * 1024
+ANIM_BUDGET = FULL_DATA_BUDGET
 
 # 模型/用户常用中文心情，补上插件里常见的英文标签一起搜
 MOOD_ALIASES = {
@@ -354,7 +356,7 @@ def thumb_data_url(raw, mime, anim_budget=ANIM_BUDGET, budget=THUMB_BUDGET):
     try:
         from PIL import Image
     except Exception:
-        return _data_url(mime, raw) if len(raw) <= 60 * 1024 else ""
+        return _data_url(mime, raw) if len(raw) <= FULL_DATA_BUDGET else ""
     try:
         im = Image.open(io.BytesIO(raw))
         im.seek(0)
@@ -383,7 +385,7 @@ def thumb_data_url(raw, mime, anim_budget=ANIM_BUDGET, budget=THUMB_BUDGET):
             out_mime = "image/jpeg"
         return _data_url(out_mime, b)
     except Exception:
-        return _data_url(mime, raw) if len(raw) <= 60 * 1024 else ""
+        return _data_url(mime, raw) if len(raw) <= FULL_DATA_BUDGET else ""
 
 
 def load_image_source(source, timeout=14):

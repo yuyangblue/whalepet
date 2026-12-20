@@ -6432,6 +6432,15 @@
   function leakedToolName(text) {
     return PURE.textualToolName ? PURE.textualToolName(text) : '';
   }
+  /* v240：模型偶尔把 <tool name="px_..."> 写成正文，不能原样显示给用户。
+     只清真正的伪调用（pure.js 判据保留“例如/示例/代码”豁免），不误伤普通正文。 */
+  function stripToolXml(text) {
+    return PURE.stripTextualToolCalls ? PURE.stripTextualToolCalls(text) : String(text || '');
+  }
+  /* 流式阶段标签可能只到了一半：先把尾部未闭合的伪工具标签藏起来，等 done 统一清洗。 */
+  function stripStreamingToolTail(text) {
+    return String(text || '').replace(/<(?:tool|tool_call|function_call)\b[\s\S]*$/i, '');
+  }
   function friendlyNetError(msg) {
     return PURE.friendlyNetworkError ? PURE.friendlyNetworkError(msg) : String(msg || '未知错误');
   }
@@ -6593,7 +6602,7 @@
     if (!a || !list.length) return Promise.resolve(null);
     const one = () => Promise.resolve(a.chat_append(list.map(m => ({
       id: m.id, role: m.role, text: m.text, at: m.at || '', think: m.think, secs: m.secs,
-      files: m.files || null
+      files: m.files || null, sticker: m.sticker || null, image: m.image || null
     })))).catch(e => ({ ok: false, err: (e && e.message) || String(e) }));
     chatQueue = chatQueue.then(one, one).then(r => {
       if (r && r.ok) {
@@ -6903,7 +6912,11 @@
   window.__attachNote = attachNote;
 
   function stripEmoteTag(t) {
-    return String(t || '').replace(/^\s*[【\[（(]([^】\]）)]{1,8})[】\]）)]\s*/, '').trim();
+    const s = String(t || '');
+    /* v240：[表情包：xxx] 是表情消息的占位文本，不是情绪标签；旧记录没有 sticker
+       元数据时也要保留这行，不能剥成空气泡。 */
+    if (/^\s*\[表情包[：:]/.test(s)) return s.trim();
+    return s.replace(/^\s*[【\[（(]([^】\]）)]{1,8})[】\]）)]\s*/, '').trim();
   }
   function emoteOf(text) {
     const m = String(text || '').match(/^\s*[【\[（(]([^】\]）)]{1,8})[】\]）)]/);
@@ -7007,7 +7020,8 @@
         Object.assign(item, { kind: c ? 'plan' : 'none', plan: c || null });
       } else {
         Object.assign(item, {
-          kind: 'pet', role: 'pet', id: String(m.id || ''), text: stripEmoteTag(m.text),
+          kind: 'pet', role: 'pet', id: String(m.id || ''),
+          text: (m.sticker || m.image) ? String(m.text || '') : stripEmoteTag(stripToolXml(m.text)),
           sticker: m.sticker || null, image: m.image || null,
           think: m.think ? { text: String(m.think).slice(0, 2000), secs: Number(m.secs) || 0 } : null
         });
@@ -10688,7 +10702,7 @@
   };
 
   window.__agentSay = function (text, meta) {
-    const raw = String(text || '').trim();
+    const raw = stripToolXml(String(text || '')).trim();
     if (!raw) return;
     const plain = stripEmoteTag(raw);
     const rid = meta && meta.run_id ? String(meta.run_id) : '';
@@ -12068,7 +12082,7 @@
     if (!v) return;
     streamText += String(t || '');
     // 开头那个【情绪】标签先藏起来，等结束时统一处理
-    v.setProgress('streaming', stripEmoteTag(streamText));
+    v.setProgress('streaming', stripStreamingToolTail(stripEmoteTag(stripToolXml(streamText))));
   };
 
   window.__chatDone = function (full, think, secs, reqId) {
@@ -12077,14 +12091,16 @@
     streamCtx = null;
     streamClear();
     if (!c) return;
-    const text = String(full || streamText || '');
+    const rawText = String(full || streamText || '');
     if (c.mode === 'stream' && typeof c.shouldEscalate === 'function'
-        && c.shouldEscalate(text) && typeof c.escalate === 'function') {
+        && c.shouldEscalate(rawText) && typeof c.escalate === 'function') {
       // 不落这条“我发不了”的流式回复，直接转 Agent 带工具重试；忙碌态由 agent 接管。
       chatRender();
-      c.escalate(text);
+      c.escalate(rawText);
       return;
     }
+    const text = stripToolXml(rawText).trim();
+    if (!text) { c.done(); return; }
     pushMsg('pet', text, think ? { think: think, secs: secs } : null);
     c.finish(text);
     chatRender();

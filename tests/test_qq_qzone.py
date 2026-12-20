@@ -190,3 +190,35 @@ def test_qzone_tool_expired_login_hint(monkeypatch):
     _, tool, _ = setup_qzone(monkeypatch, responses)
     out = tool["fn"]({"uin": "20002"})
     assert out["ok"] is False and "登录态无效" in out["summary"]
+
+
+def test_qzone_cookies_direct_client_not_logged_in_hint(monkeypatch):
+    # v240：协议端离线时不能再把 get_cookies 失败说成“缺空间 Cookie 要手贴”
+    ctx, tool, _ = setup_qzone(monkeypatch, {})
+    def fake_post(url, params, headers=None, timeout=10):
+        if str(url).endswith("/get_cookies"):
+            return {"status": "failed", "retcode": 1,
+                    "message": "Direct client not logged in", "data": None}
+        return FakeCtx().http_post(url, params, headers, timeout)
+    monkeypatch.setattr(ctx, "http_post", fake_post)
+    out = tool["fn"]({"uin": "10001"})
+    assert out["ok"] is False
+    assert "协议端当前未登录或连接已断开" in out["summary"]
+    assert "不用手动粘贴 Cookie" in out["summary"]
+    assert "Direct client not logged in" in out["summary"]
+
+
+def test_status_does_not_call_offline_client_missing_cookie(monkeypatch):
+    ctx, _tool, _ = setup_qzone(monkeypatch, {})
+    def fake_post(url, params, headers=None, timeout=10):
+        if str(url).endswith("/get_cookies"):
+            return {"status": "failed", "retcode": 1,
+                    "message": "Direct client not logged in", "data": None}
+        return FakeCtx().http_post(url, params, headers, timeout)
+    monkeypatch.setattr(ctx, "http_post", fake_post)
+    out = ctx.tools["qq_status"]["fn"]({})
+    assert out["ok"] is True
+    assert "协议端未登录/连接已断开" in out["summary"]
+    assert "不是缺空间 Cookie" in out["summary"]
+    # 不应再把“再去配置 qzoneCookie”当首要建议
+    assert "可在 qzoneCookie 配置浏览器 Cookie" not in out["summary"]

@@ -45,3 +45,9 @@ def test_failed_onebot_status_is_not_success():
     # 只验证判定条件所依赖的业务返回结构，避免协议端 status=failed/retcode=0 被当成功。
     payload = {"status": "failed", "retcode": 0, "message": "Direct client not logged in", "data": None}
     assert not (payload.get("status") in ("ok", "async") and payload.get("retcode") in (0, None))
+
+
+def test_not_logged_in_error_detection():
+    assert qq.is_not_logged_in_error("LLOneBot 说：Direct client not logged in（retcode 1）")
+    assert qq.is_not_logged_in_error("连接断开，请重新登录")
+    assert not qq.is_not_logged_in_error("NO_WEB_COOKIE:协议端未返回 QQ 空间网页 Cookie")

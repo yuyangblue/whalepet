@@ -516,6 +516,19 @@ def normalize_cookies(raw):
     return str(raw)
 
 
+def is_not_logged_in_error(text):
+    """v240：LLBot 的 get_cookies 在协议端离线/未登录时会报 Direct client not logged in。
+
+    此时 get_login_info 仍可能返回缓存昵称，看起来像“QQ 登录正常”，但空间侧拿不到
+    会话，不是缺 Cookie。识别出来给出准确原因，别让用户去手动翻空间 Cookie。
+    """
+    t = str(text or "").lower()
+    return any(k in t for k in (
+        "direct client not logged in", "not logged in", "未登录", "登录已失效",
+        "offline", "dropped", "connection closed", "disconnected", "未连接", "连接断开",
+        "session expired", "relogin", "重新登录"))
+
+
 def qzone_auth(cookie, bkn=""):
     """返回 (g_tk, skey, p_uin)；优先用 qzone 域的 p_skey 现算 g_tk。
 
@@ -770,11 +783,21 @@ def setup(ctx):
         elif has:
             cookie_state = "能拿到空间登录态"
         elif not ok2:
-            cookie_state = "协议端没有空间网页登录态（%s），只能读消息；可在 qzoneCookie 配置浏览器 Cookie" % str(ck)[:80]
+            if is_not_logged_in_error(str(ck)):
+                # v240：get_login_info 可能只是缓存；协议端真离线时不会自动带空间 Cookie。
+                cookie_state = ("LLBot 协议端当前未登录或连接已断开（%s），"
+                                "空间 Cookie 取不到；这不是缺空间 Cookie，"
+                                "请先在 LLBot 窗口重新登录/恢复连接" % str(ck)[:80])
+            else:
+                cookie_state = "协议端没有空间网页登录态（%s），只能读消息；可在 qzoneCookie 配置浏览器 Cookie" % str(ck)[:80]
         else:
             cookie_state = "拿不到空间 cookies，只能读消息；可在 qzoneCookie 配置浏览器 Cookie"
-        summary = "LLOneBot 在跑，登录的是 %s（QQ %s）；%s" % (
-            me.get("nickname") or "?", me.get("user_id") or "?", cookie_state)
+        if not ok2 and is_not_logged_in_error(str(ck)):
+            summary = "LLOneBot 接口能连上，但协议端未登录/连接已断开（缓存显示 %s / QQ %s）；%s" % (
+                me.get("nickname") or "?", me.get("user_id") or "?", cookie_state)
+        else:
+            summary = "LLOneBot 在跑，登录的是 %s（QQ %s）；%s" % (
+                me.get("nickname") or "?", me.get("user_id") or "?", cookie_state)
         qcfg = conf()
         mute_all = bool(qcfg.get("muteAllGroups"))
         mute_ids = _id_set(qcfg.get("muteGroups"))
@@ -931,7 +954,19 @@ def setup(ctx):
         # LLBot/LuckyLillia 协议端可能不提供 get_cookies；失败时不能再把 403 当成偶发接口错误。
         ok, data = call("get_cookies", {"domain": "qzone.qq.com"})
         if not ok:
-            return "", "", "NO_WEB_COOKIE:%s" % str(data)[:160]
+            detail = str(data)[:160]
+            if is_not_logged_in_error(detail):
+                # v240：Direct client not logged in 是协议端离线/未登录，不是缺空间 Cookie。
+                return "", "", (
+                    "NO_WEB_COOKIE:LLBot 协议端当前未登录或连接已断开（%s）。"
+                    "get_login_info 仍可能返回缓存资料，看着像 QQ 在线，但协议端拿不到网页会话；"
+                    "请先在 LLBot 窗口重新登录/恢复连接，再试一次。"
+                    "这不是缺 QQ 空间 Cookie，不用手动粘贴 Cookie。" % detail[:100])
+            if "请求失败" in detail:
+                return "", "", (
+                    "NO_WEB_COOKIE:连不上 LLBot 协议端（%s）。请先确认 LLBot 已启动并在运行，"
+                    "再试一次；不需要手动粘贴 Cookie。" % detail[:100])
+            return "", "", "NO_WEB_COOKIE:%s" % detail
         if not isinstance(data, dict):
             text = normalize_cookies(data)
             return (text, "", "") if text else ("", "", "NO_WEB_COOKIE:返回为空")

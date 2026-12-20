@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS msgs (
   at_ms  INTEGER NOT NULL DEFAULT 0,
   think  TEXT,
   secs   INTEGER,
-  hidden INTEGER NOT NULL DEFAULT 0
+  hidden INTEGER NOT NULL DEFAULT 0,
+  sticker TEXT,
+  image  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_msgs_at ON msgs(at_ms, seq);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
@@ -66,6 +68,34 @@ def _files_json(files):
         out.append({'name': name, 'path': path, 'kb': int(f.get('kb') or 0),
                     'kind': str(f.get('kind') or 'other')[:20]})
     return json.dumps(out, ensure_ascii=False) if out else None
+
+
+def _sticker_json(st):
+    """v240：表情包元数据跟消息一起落库，回看历史时不能只剩空文本。"""
+    if not isinstance(st, dict):
+        return None
+    sid = str(st.get('id') or '').strip()[:80]
+    name = str(st.get('name') or '').strip()[:40]
+    if not sid and not name:
+        return None
+    out = {
+        'id': sid,
+        'name': name or '表情包',
+        'mood': str(st.get('mood') or '')[:20],
+        'tags': [str(x)[:20] for x in (st.get('tags') or [])][:6],
+        'thumb': str(st.get('thumb') or '')[:180000],
+    }
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _image_json(im):
+    if not isinstance(im, dict):
+        return None
+    src = str(im.get('src') or im.get('url') or '').strip()[:180000]
+    if not src:
+        return None
+    return json.dumps({'src': src, 'caption': str(im.get('caption') or '')[:120]},
+                      ensure_ascii=False)
 
 
 def _at_ms(at):
@@ -118,6 +148,11 @@ class ChatStore:
                 # v184：附件的名字/路径跟着消息存一份，重开窗口和搜索都还能看到当时发了什么
                 if 'files' not in cols:
                     self._db.execute('ALTER TABLE msgs ADD COLUMN files TEXT')
+                # v240：表情包/图片消息落库，重开窗口按历史读回也还能显示图和占位
+                if 'sticker' not in cols:
+                    self._db.execute('ALTER TABLE msgs ADD COLUMN sticker TEXT')
+                if 'image' not in cols:
+                    self._db.execute('ALTER TABLE msgs ADD COLUMN image TEXT')
                 self._db.execute('CREATE INDEX IF NOT EXISTS idx_msgs_visible ON msgs(hidden, at_ms, seq)')
             except Exception:
                 pass
@@ -158,11 +193,13 @@ class ChatStore:
                         skipped += 1
                         continue
                     db.execute(
-                        'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,files) VALUES(?,?,?,?,?,?,?,?,?)',
+                        'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,files,sticker,image) '
+                        'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                         (mid, seq, role, text[:12000], at, _at_ms(at),
                          (str(m.get('think'))[:2000] if m.get('think') else None),
                          (int(m.get('secs') or 0) if m.get('secs') else None),
-                         _files_json(m.get('files'))))
+                         _files_json(m.get('files')), _sticker_json(m.get('sticker')),
+                         _image_json(m.get('image'))))
                     seq += 1
                     added += 1
                     rows.append(mid)
@@ -237,6 +274,13 @@ class ChatStore:
             files = None
         if files:
             out['files'] = files
+        for col in ('sticker', 'image'):
+            try:
+                val = json.loads(r[col]) if (col in r.keys() and r[col]) else None
+            except Exception:
+                val = None
+            if isinstance(val, dict) and val:
+                out[col] = val
         return out
 
     # ---------- 分支撤下（v167） ----------
@@ -297,7 +341,8 @@ class ChatStore:
         at = str(msg.get('at') or '')
         new_id = str(msg.get('id') or '') or _hash_id(role, at, text)
         receipt_key = 'branch_edit:' + new_id
-        request = [mid, role, at, text, msg.get('think'), msg.get('secs')]
+        request = [mid, role, at, text, msg.get('think'), msg.get('secs'),
+                   msg.get('files'), msg.get('sticker'), msg.get('image')]
         fingerprint = hashlib.sha256(
             json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         ).hexdigest()
@@ -332,12 +377,13 @@ class ChatStore:
                         (r['at_ms'], r['at_ms'], r['seq']))
                 seq = self._next_seq(db)
                 db.execute(
-                    'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,hidden,files) '
-                    'VALUES(?,?,?,?,?,?,?,?,0,?)',
+                    'INSERT INTO msgs(id,seq,role,text,at,at_ms,think,secs,hidden,files,sticker,image) '
+                    'VALUES(?,?,?,?,?,?,?,?,0,?,?,?)',
                     (new_id, seq, role, text[:12000], at, _at_ms(at),
                      (str(msg.get('think'))[:2000] if msg.get('think') else None),
                      (int(msg.get('secs') or 0) if msg.get('secs') else None),
-                     _files_json(msg.get('files'))))
+                     _files_json(msg.get('files')), _sticker_json(msg.get('sticker')),
+                     _image_json(msg.get('image'))))
                 result = {'ok': True, 'hidden': len(hidden_ids), 'hidden_ids': hidden_ids,
                           'added': 1, 'id': new_id}
                 db.execute('INSERT INTO meta(k,v) VALUES(?,?)', (
