@@ -99,14 +99,23 @@ def _workarea_for_point(cx, cy):
         pass
     try:
         import ctypes
+        from ctypes import wintypes
         u = ctypes.windll.user32
+        r = wintypes.RECT()
+        # SPI_GETWORKAREA = 0x0030，和 GetWindowRect 同一坐标系，不受 DPI 感知差异影响
+        if u.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
+            return (r.left, r.top, r.right, r.bottom)
         return (0, 0, int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1)))
     except Exception:
         return None
 
 
 def _diagonal_geometry(pet_rect, want_w=1180, want_h=840):
-    """按桌宠所在半屏把登录窗放到对角，并夹进工作区；任何异常返回 None 走系统居中。"""
+    """按桌宠所在半屏把登录窗放到对角，并夹进工作区；任何异常返回 None 走系统居中。
+
+    v239：高 DPI 缩放下工作区可能只有 780x520（逻辑坐标），这时绝不能让默认
+    1180x840 溢出屏幕。永远按工作区缩小，且 min_size 也跟着缩。
+    """
     try:
         if pet_rect:
             cx = (pet_rect[0] + pet_rect[2]) / 2.0
@@ -117,10 +126,12 @@ def _diagonal_geometry(pet_rect, want_w=1180, want_h=840):
         if not wa:
             return None
         l, t, r, b = wa
-        aw, ah = max(320, r - l), max(240, b - t)
-        w = min(int(want_w), aw - 24)
-        h = min(int(want_h), ah - 24)
-        if w < 320 or h < 240:
+        aw, ah = max(480, r - l), max(360, b - t)
+        w = max(480, min(int(want_w), aw - 32))
+        h = max(360, min(int(want_h), ah - 32))
+        w = min(w, aw - 16)
+        h = min(h, ah - 16)
+        if w < 480 or h < 360:
             return None
         if pet_rect:
             pcx = (pet_rect[0] + pet_rect[2]) / 2.0
@@ -137,6 +148,32 @@ def _diagonal_geometry(pet_rect, want_w=1180, want_h=840):
         return int(x), int(y), int(w), int(h)
     except Exception:
         return None
+
+
+def _force_window_geometry(title, geo):
+    """创建后把窗口强行夹回工作区，防 pywebview/WebView2 自己改位置（v239）。"""
+    def work():
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = 0
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                hwnd = u.FindWindowW(None, title)
+                if hwnd:
+                    break
+                time.sleep(0.25)
+            if not hwnd or not geo:
+                return
+            x, y, w, h = geo
+            SWP_NOZORDER = 0x0004
+            SWP_NOACTIVATE = 0x0010
+            u.SetWindowPos(hwnd, 0, int(x), int(y), int(w), int(h),
+                           SWP_NOZORDER | SWP_NOACTIVATE)
+        except Exception:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _flash_topmost(title, seconds=3.0):
@@ -188,17 +225,23 @@ def _jwgl_open_window():
                 geo = _diagonal_geometry(pet_rect)
             except Exception:
                 geo = None
+            if not geo:
+                # v239：拿不到桌宠矩形也按工作区居中缩小，不能再落到默认 1180x840
+                geo = _diagonal_geometry(None)
             kwargs = dict(width=1180, height=840, resizable=True, on_top=False,
                           background_color='#ffffff')
             if geo:
                 x, y, w, h = geo
                 kwargs.update(x=x, y=y, width=w, height=h)
-                if w >= 900 and h >= 620:
-                    kwargs['min_size'] = (900, 620)
+                # min_size 必须跟着工作区缩，否则高 DPI 小屏仍会被撑出屏幕
+                kwargs['min_size'] = (min(900, w), min(620, h))
             else:
-                kwargs['min_size'] = (900, 620)
+                kwargs.update(width=900, height=620)
+                kwargs['min_size'] = (600, 420)
             w = _wv.create_window(title, url=JWGL_HOME, **kwargs)
             box['w'] = w
+            if geo:
+                _force_window_geometry(title, geo)
             _flash_topmost(title)
 
             def _closed():
