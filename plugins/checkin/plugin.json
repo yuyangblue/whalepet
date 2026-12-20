@@ -1,0 +1,42 @@
+{
+  "id": "checkin",
+  "name": "AI 每日签到",
+  "version": "1.2",
+  "kind": "tool",
+  "defaultOn": true,
+  "desc": "内置 AI 签到助手：每天第一次打开桌宠时自动运行，读取本机已登录的 Trae CN、Qoder CN、WorkBuddy、豆包凭证，领取每日登录积分，并把签到结果和余额告诉你。也可以随时问桌宠“签到结果”或让它再跑一次。",
+  "config": [
+    {
+      "key": "autoRun",
+      "label": "每天第一次打开桌宠时自动运行",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "autoClaim",
+      "label": "自动领取每日积分（关闭则只查状态）",
+      "type": "bool",
+      "default": true,
+      "hint": "开启后启动时会自动领取待签到平台的每日奖励；关闭则只刷新状态和余额并汇报。"
+    },
+    {
+      "key": "restartDoubao",
+      "label": "运行前重启签到专用豆包窗口（触发每日签到弹窗）",
+      "type": "bool",
+      "default": true,
+      "hint": "只关闭使用专用数据目录的签到实例，不影响主豆包；这样每天首次运行都会重新进入豆包并出现当日签到领取入口。"
+    },
+    {
+      "key": "doubaoProfile",
+      "label": "豆包签到专用数据目录（可空）",
+      "default": "",
+      "hint": "留空使用桌宠数据目录 plugin_data/checkin/doubao-profile；已有 ai-checkin 的 .doubao-profile 可填它的完整路径来复用登录态。首次或登录失效时会弹出签到专用豆包窗口让你本人扫码，不影响主豆包。"
+    }
+  ],
+  "permissions": [
+    "tool",
+    "net",
+    "exec",
+    "notify"
+  ]
+}

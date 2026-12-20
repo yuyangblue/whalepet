@@ -58,6 +58,10 @@ a = Analysis(
         "whu_import",
         "pystray._win32",
         "PIL._tkinter_finder",
+        # v241：AI 每日签到插件运行时动态加载 Crypto / websocket
+        "Crypto.Cipher.AES",
+        "Crypto.Util.Padding",
+        "websocket",
         # Windows 宿主与标准库依赖，按本仓约定显式列全
         "ctypes", "ctypes.wintypes", "datetime", "functools", "hashlib",
         "html", "html.parser", "http.server", "json", "pathlib", "re",

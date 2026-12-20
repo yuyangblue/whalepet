@@ -11504,6 +11504,17 @@
   }
   window.__bridgeIn = function (p) {
     if (!p) return 0;
+    // v241：插件主动通知（如每日 AI 签到结果）——当作桌宠说的话，进聊天 + 气泡 + 系统通知
+    if (p.kind === 'notice') {
+      const text = stripToolXml(String(p.text || '')).trim();
+      if (!text) return 0;
+      pushMsg('pet', text);
+      chatRender();
+      const bubble = String(p.bubble || p.toast || text);
+      showBubble(bubble, Number(p.ms) > 0 ? Number(p.ms) : Math.max(7000, Math.min(30000, 2200 + text.length * 55)));
+      try { notify(String(p.title || '鲸鱼娘'), String(p.toast || text).slice(0, 120)); } catch (e) { /* ignore */ }
+      return 1;
+    }
     if (p.kind === 'sticker' && p.sticker) {
       const s = p.sticker || {};
       const label = '[表情包' + (s.name ? '：' + s.name : '') + ']';
@@ -14512,6 +14523,10 @@
       }
       // 先读文件版数据；等它就绪后再同步 pin/折叠，避免用旧 DB 覆盖
       loadNativeData();
+      // v241：页面已就绪，通知插件宿主触发 on_ready（每日首次打开运行 AI 签到）
+      if (a.plugin_ready) {
+        try { Promise.resolve(a.plugin_ready()).catch(() => {}); } catch (e) { /* ignore */ }
+      }
       if (a.get_pin) {
         Promise.resolve(a.get_pin()).then(v => {
           DB.pin = v !== false;

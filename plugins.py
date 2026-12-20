@@ -95,6 +95,8 @@ class PluginCtx:
         self.tools = {}
         self._reply = None
         self._servers = []
+        self._ready_hooks = []
+        self._ready_fired = False
         self.log = host.log
 
     # ---- 配置 ----
@@ -119,6 +121,24 @@ class PluginCtx:
 
     def on_reply(self, fn):
         self._reply = fn
+
+    # ---- 页面就绪（v241） ----
+    def on_ready(self, fn):
+        """页面加载完成、window.__bridgeIn 可用后回调一次。"""
+        if callable(fn):
+            self._ready_hooks.append(fn)
+            if getattr(self.host, "ui_ready", False):
+                self._fire_ready()
+
+    def _fire_ready(self):
+        if self._ready_fired:
+            return
+        self._ready_fired = True
+        for fn in list(self._ready_hooks):
+            try:
+                fn()
+            except Exception as e:      # noqa: BLE001
+                self.log("[%s] ready 回调失败 %r" % (self.id, e))
 
     def reply(self, to, text):
         if not self._reply:
@@ -222,6 +242,7 @@ class PluginHost:
         self.vision = vision
         self.meta = {}          # id -> manifest
         self.loaded = {}        # id -> ctx
+        self.ui_ready = False   # 前端主页面完成初始化后置真（v241）
         self._lock = threading.RLock()
 
     # ---- 配置读写 ----
@@ -369,6 +390,8 @@ class PluginHost:
                     raise RuntimeError("plugin.py 里没有 setup(ctx)")
                 setup(ctx)
                 self.loaded[pid] = ctx
+                if self.ui_ready:
+                    ctx._fire_ready()
                 self.log("[plugins] 已加载 %s（%d 个工具）" % (pid, len(ctx.tools)))
                 return ctx
             except Exception as e:      # noqa: BLE001
@@ -394,6 +417,15 @@ class PluginHost:
         for pid in list(self.meta):
             if self.enabled_of(pid):
                 self.load(pid)
+
+    def mark_ui_ready(self):
+        """前端主页面就绪（幂等）：依次触发所有已加载插件的 on_ready 回调。"""
+        with self._lock:
+            self.ui_ready = True
+            ctxs = list(self.loaded.values())
+        for ctx in ctxs:
+            ctx._fire_ready()
+        return len(ctxs)
 
     def apply_defaults(self):
         """第一次见到某个插件时，按 manifest 的 defaultOn 决定开不开。

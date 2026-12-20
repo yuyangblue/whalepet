@@ -514,7 +514,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v240'
+APP_VERSION = 'v241'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -7120,6 +7120,18 @@ class Api:
         PLUGIN_HOST.discover()
         PLUGIN_HOST.load_enabled()
         return PLUGIN_HOST.status()
+
+    def plugin_ready(self):
+        '''页面初始化完成信号（v241）：让插件跑每日首次启动任务。
+
+        幂等；插件 on_ready 回调应自行起后台线程，立刻返回，不卡页面。'''
+        if not PLUGIN_HOST:
+            return {'ok': False, 'err': '插件宿主没起来'}
+        try:
+            n = PLUGIN_HOST.mark_ui_ready()
+            return {'ok': True, 'notified': n}
+        except Exception as e:      # noqa: BLE001
+            return {'ok': False, 'err': str(e)[:160]}
 
     def plugin_call(self, name, args=None):
         '''调试口：直接调一个插件工具，不走模型。
