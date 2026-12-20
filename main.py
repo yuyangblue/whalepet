@@ -380,6 +380,71 @@ def _strip_textual_tool_calls(text):
     return cleaned
 
 
+# v242：对齐 Hermes Agent 对“preamble-then-stop”停顿的处理。
+# 弱模型只回一句“好的，我去查一下/让我看看”就以 finish_reason=stop 结束时，
+# 不能把空承诺直接显示给用户，也不能就此结束——要在同一次 Agent 循环里续推它真正调用工具。
+_TOOL_PROMISE_RE = re.compile(
+    r'^(?:稍等(?:一下)?|等一下|等我(?:一下)?|(?:让我|那我|我)?(?:先|再|这就|马上)?(?:去|来)?(?:帮你|给你|为你|帮我|给我)?)?'
+    r'(?:我)?(?:先|再|这就|马上|去|来)?(?:帮你|给你|为你|帮我|给我)?'
+    r'(?:查|看看|看一下|看下|看一眼|搜|找|打开|读|翻|确认|核实|处理|整理|记录|记一下|记下|改|写|设置|安排|发|检查|调用|试)'
+)
+_TOOL_PROMISE_DONE_RE = re.compile(
+    r'已经|查到了?|查过了?|看过了?|看完了?|搜到了?|找到了?|读完了?|确认了|结果是|显示|发现|完成了|搞定了|完毕|成功|'
+    r'没有找到|没找到|找不到|(?:查|看|搜|找|读|翻|试|检查|改|写|处理|确认|核实|记录|整理|发|安排|设置)'
+    r'(?:了|过|到|完|好|清楚|明白|妥)|完成'
+)
+_TOOL_PROMISE_CLARIFY_RE = re.compile(r'^(?:我)?确认(?:一下|下)(?:你|您|是不是|是否)')
+_TOOL_PROMISE_WAIT_RE = re.compile(
+    r'^(?:稍等(?:一下)?|等一下|等我(?:一下)?|马上回来|马上就好|马上来|很快|别急|一会儿|好了?告诉你|马上告诉你)$'
+)
+_TOOL_PROMISE_PUNCT_RE = re.compile(r'[\s，,。.!！、:：；;~～-]+')
+_TOOL_PROMISE_ACK_RE = re.compile(r'^(?:好的?|好嘞|嗯+|行|可以|没问题|收到|明白)[，,。.!！、:：\s]*')
+
+
+def _promise_clause(s):
+    p = _TOOL_PROMISE_ACK_RE.sub('', _TOOL_PROMISE_PUNCT_RE.sub('', str(s or '')))
+    if not p:
+        return False
+    if _TOOL_PROMISE_CLARIFY_RE.match(p) or _TOOL_PROMISE_DONE_RE.search(p):
+        return False
+    return bool(_TOOL_PROMISE_RE.match(p))
+
+
+def _looks_like_tool_promise(text):
+    raw = str(text or '').strip()
+    if not raw:
+        return False
+    t = _TOOL_PROMISE_ACK_RE.sub('', _TOOL_PROMISE_PUNCT_RE.sub('', raw))
+    if not t or len(t) > 120:
+        return False
+    if _TOOL_PROMISE_CLARIFY_RE.match(t) or _TOOL_PROMISE_DONE_RE.search(t):
+        return False
+    if not _TOOL_PROMISE_RE.match(t):
+        return False
+    # 多分句时，除承诺句外若还带正常结论（如“让我看看，你今天没课”），说明已有结果。
+    parts = [x.strip() for x in re.split(r'[，,。；;！!？?\n]+', raw) if x.strip()]
+    if len(parts) <= 1:
+        return True
+    for p in parts:
+        if _promise_clause(p):
+            continue
+        cp = _TOOL_PROMISE_PUNCT_RE.sub('', p)
+        if _TOOL_PROMISE_WAIT_RE.match(cp):
+            continue
+        c = _TOOL_PROMISE_ACK_RE.sub('', cp)
+        if not c:
+            continue
+        return False
+    return True
+
+
+def _tool_promise_nudge(progressive):
+    tail = '如果当前工具列表里没有该工具，先调用 tool_describe 获取参数说明，下一步立即调用。' if progressive else ''
+    return ('（系统校验，不是用户的新消息）你刚才只说了要去做，但没有发起任何工具调用。'
+            '不要只描述计划或让用户干等：现在立刻调用合适的工具完成它。' + tail +
+            '如果确实不需要工具，请直接给出完整最终答复。')
+
+
 def _domain_value_empty(name, value):
     """按域类型判断一次提交是不是「清空」：list/map 看长度，blob 看 None/空容器/空串。"""
     spec = DOMAIN_SPECS.get(name) if isinstance(DOMAIN_SPECS, dict) else None
@@ -514,7 +579,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v241'
+APP_VERSION = 'v242'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1003,6 +1068,33 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {}}}},
 ]
 
+# v242：补 memory_update（之前只有 schema 缺失，Python 域和前端实现其实都已存在）；
+# 换装/衣柜工具让桌宠可以自己换部件、换整体配色。
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'memory_update',
+        'description': '改写一条已经记下的长期记忆（旧说法过时、不准确或重复时）。先用 memory_list 找到原文，from 传旧原文中能唯一定位的一段，to 传改后的完整新句子。发现明显过期或无用的旧记忆时可以主动整理：能改就 memory_update，确定不要了才 memory_delete，别删还有用的信息。',
+        'parameters': {'type': 'object', 'properties': {
+            'from': {'type': 'string', 'description': '旧记忆里的原文片段，能唯一定位到一条'},
+            'to': {'type': 'string', 'description': '改后的完整新句子'},
+        }, 'required': ['from', 'to']}}},
+    {'type': 'function', 'function': {
+        'name': 'wardrobe_list',
+        'description': '看自己的衣柜：可选的衣服部件（眼镜/头饰/手持/场景）、当前穿着和可选配色主题。用户问你能换什么衣服/现在穿什么时用。',
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'pet_dress',
+        'description': '给自己换装或换配色。用户让你换衣服、打扮一下、换配色、戴眼镜/头饰、拿道具或换场景时用。一次只能改一个部位或换一个主题；value 必须是 wardrobe_list 里的选项；头饰可传数组同时戴两件；value 传空串表示取下该部位；clear=true 表示全部脱掉并恢复原色。换完用你自己的语气说一句结果。',
+        'parameters': {'type': 'object', 'properties': {
+            'part': {'type': 'string', 'enum': ['eye', 'head', 'hand', 'scene'],
+                     'description': '要换的部位：eye 眼镜 / head 头饰 / hand 手持 / scene 场景'},
+            'value': {'oneOf': [{'type': 'string'}, {'type': 'array', 'items': {'type': 'string'}}],
+                      'description': '具体款式名；头饰可传数组（最多两件）；空串表示取下'},
+            'theme': {'type': 'string', 'description': '整体配色主题名，如 原色/樱花/薄荷/夜空/紫藤/水墨/暖阳/雪白'},
+            'clear': {'type': 'boolean', 'description': 'true 表示全部脱掉并恢复原色'},
+        }}}},
+]
+
 UPD_DIR = _app_dir() / 'update'
 
 # v199 F5：工具子集裁剪。按意图标签只下发相关工具，降单轮 token；
@@ -1016,7 +1108,7 @@ TOOL_TAG_SUBSET = {
                 'mistake_quiz', 'mistake_delete', 'mistake_week', 'notify_user'],
     'week': ['week_digest', 'week_markdown', 'week_save', 'month_digest', 'month_markdown', 'notify_user'],
     'checkin': ['checkin_list', 'checkin_add', 'checkin_mark', 'day_brief', 'notify_user'],
-    'memory': ['memory_list', 'memory_add', 'memory_delete', 'persona_set', 'notify_user'],
+    'memory': ['memory_list', 'memory_add', 'memory_update', 'memory_delete', 'persona_set', 'notify_user'],
     'file': ['file_read', 'dir_list', 'file_write', 'note_append', 'pdf_text',
              'docx_text', 'xlsx_text', 'attach_list', 'notify_user'],
     'web': ['web_search', 'web_fetch', 'notify_user'],
@@ -1039,6 +1131,8 @@ TOOL_ALWAYS = {
     # v240：发表情/挑表情/存表情也是跨意图能力，不能被窄标签过滤掉；
     # 缺了 schema 弱模型会退化成输出 <tool name="chat_sticker"> 文本伪调用。
     'chat_sticker', 'sticker_list', 'sticker_save',
+    # v242：换装/衣柜随随口一句发生，记忆改写也不应受窄标签限制
+    'wardrobe_list', 'pet_dress', 'memory_update',
 }
 
 
@@ -3161,7 +3255,7 @@ class Api:
         'todo_add', 'todo_update', 'todo_done', 'todo_entry_add', 'todo_entry_toggle',
         'todo_entry_delete', 'checkin_add', 'checkin_mark', 'countdown_add',
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
-        'mistake_check', 'mistake_week', 'memory_delete',
+        'mistake_check', 'mistake_week', 'memory_delete', 'memory_update',
         'sprint_start', 'sprint_day', 'sprint_check',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
@@ -3481,6 +3575,9 @@ class Api:
                 return '记一条长期记忆：%s' % str(inner.get('text') or '')[:40]
             if name == 'memory_delete':
                 return '删掉一条长期记忆：%s' % str(inner.get('keyword') or inner.get('id') or '')[:40]
+            if name == 'memory_update':
+                return '改写一条长期记忆：%s -> %s' % (
+                    str(inner.get('from') or '')[:24], str(inner.get('to') or '')[:30])
             if name == 'goal_add':
                 return '记一个目标：%s' % str(inner.get('title') or '')[:40]
             if name == 'goal_update':
@@ -6642,6 +6739,7 @@ class Api:
         no_tools = False
         # v219：渐进披露已激活的工具名（仅本 worker 生命周期累积）。
         activated = set(tcatalog.CORE_AGENT) | TOOL_ALWAYS
+        promise_nudges = 0
         say = (lambda t: self._agent_bg_say(t, meta, target)) if bg else (lambda t: self._agent_say(t, target, req_id))
         ev = lambda e: self._agent_event(e, target)
         try:
@@ -6652,6 +6750,7 @@ class Api:
                     return
                 payload = {'model': model, 'messages': msgs, 'temperature': temp,
                            'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
+                extra = []
                 if not no_tools:
                     try:
                         extra = PLUGIN_HOST.tool_specs() if PLUGIN_HOST else []
@@ -6666,6 +6765,13 @@ class Api:
                     else:
                         payload['tools'] = list(base_filtered) + extra
                     payload['tool_choice'] = 'auto'
+                # 本轮实际允许调用的工具范围（含未激活但属于本标签子集的工具）：
+                # 文本伪调用即使没出现在渐进首轮 schema 里，只要是允许工具就照常执行并激活。
+                allowed_names = set()
+                for spec in list(base_filtered) + list(extra) + [tcatalog.describe_tool_spec()]:
+                    nm = ((spec or {}).get('function') or {}).get('name')
+                    if nm:
+                        allowed_names.add(str(nm))
                 try:
                     if bg:
                         _dbg('[agent] bg POST %s run=%s' % (url, (meta or {}).get('run_id')))
@@ -6688,24 +6794,27 @@ class Api:
                            % json.dumps(usage_today, ensure_ascii=False), target)
                 msg = (data.get('choices') or [{}])[0].get('message') or {}
                 calls = list(msg.get('tool_calls') or [])
+                # 兼容老式单函数调用格式（部分 OpenAI 兼容端点仍返回 function_call）。
+                if not calls and isinstance(msg.get('function_call'), dict):
+                    fc = msg.get('function_call') or {}
+                    if fc.get('name'):
+                        calls = [{'id': 'fc%d' % step, 'type': 'function',
+                                  'function': {'name': fc.get('name'),
+                                               'arguments': fc.get('arguments') or '{}'}}]
                 content = msg.get('content') or ''
                 if content and '<' in content:
                     content = _strip_textual_tool_calls(content)
                 if not calls and '<' in (msg.get('content') or ''):
                     # v240：模型把工具调用写成 <tool name="px_...">{...}</tool> 正文时，
-                    # 解析成真实调用继续跑；工具不在本轮可用清单或解析失败则至少剥掉标签。
+                    # 解析成真实调用继续跑；工具不在允许范围或解析失败则至少剥掉标签。
                     cleaned, pseudo = _textual_tool_calls(msg.get('content') or '')
                     if pseudo:
-                        avail = set()
-                        for spec in (payload.get('tools') or []):
-                            nm = ((spec or {}).get('function') or {}).get('name')
-                            if nm:
-                                avail.add(str(nm))
                         usable = [c for c in pseudo
-                                  if c.get('valid') and c.get('name') in avail]
+                                  if c.get('valid') and c.get('name') in allowed_names]
                         _dbg('[agent] textual tool calls %s usable=%d/%d' % (
                             ','.join(c.get('name', '') for c in pseudo),
                             len(usable), len(pseudo)))
+                        content = cleaned
                         if usable:
                             calls = [{
                                 'id': 'txt%d_%d' % (step, i), 'type': 'function',
@@ -6713,12 +6822,22 @@ class Api:
                                              'arguments': json.dumps(c.get('args') or {},
                                                                       ensure_ascii=False)}}
                                 for i, c in enumerate(usable)]
-                            content = cleaned
-                        else:
-                            say(cleaned or '这一步没调起来，我换个方式再试。')
-                            return
                 if not calls:
-                    say(content)
+                    # v242：只承诺“我去查/让我看看”却停住时，续推 1-2 轮要求真正调用工具。
+                    if content and _looks_like_tool_promise(content):
+                        if no_tools:
+                            say('这个模型这轮没法调用工具，我没法真的去查；可以在设置里换一个支持工具调用的模型再试。')
+                            return
+                        if promise_nudges < 2:
+                            promise_nudges += 1
+                            _dbg('[agent] promise without tool call, nudge %d: %r' % (
+                                promise_nudges, content[:80]))
+                            msgs.append({'role': 'assistant', 'content': content})
+                            msgs.append({'role': 'user', 'content': _tool_promise_nudge(progressive)})
+                            continue
+                        say('这一步我没真正调起工具，先不让你干等；可以再发一次，我马上重试。')
+                        return
+                    say(content or '这一步没调起来，我换个方式再试。')
                     return
                 msgs.append({'role': 'assistant', 'content': content,
                              'tool_calls': calls})

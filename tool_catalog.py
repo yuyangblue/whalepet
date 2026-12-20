@@ -24,7 +24,7 @@ TOOL_GROUPS: "OrderedDict[str, tuple]" = OrderedDict([
     ("目标与记忆", ("goal_", "memory_", "persona_")),
     ("联网与文档解析", ("web_", "pdf_", "docx_", "xlsx_", "attach_")),
     ("文件与笔记", ("file_", "dir_", "note_")),
-    ("系统、进程与插件", ("shell_", "proc_", "plugin_", "notify_", "pet_")),
+    ("系统、进程与插件", ("shell_", "proc_", "plugin_", "notify_", "pet_", "wardrobe_")),
 ])
 
 # 闲聊目录里直接点名的高频工具（名字 + 给用户看的极简中文用途）。
@@ -37,6 +37,8 @@ CHAT_PINNED: "OrderedDict[str, str]" = OrderedDict([
     ("focus_start", "开专注计时"),
     ("checkin_mark", "打卡"),
     ("memory_add", "记长期偏好"),
+    ("memory_update", "改写旧记忆"),
+    ("pet_dress", "给自己换装/换配色"),
     ("web_search", "联网搜索"),
 ])
 
@@ -49,7 +51,8 @@ CORE_AGENT = {
     "sprint_start", "sprint_day", "sprint_check", "sprint_report",
     "checkin_list", "checkin_mark", "focus_start", "focus_recall",
     "schedule_add", "schedule_list",
-    "memory_add", "memory_list",
+    "memory_add", "memory_list", "memory_update", "memory_delete",
+    "wardrobe_list", "pet_dress",
     "goal_add", "goal_list",
     "web_search", "web_fetch", "note_append",
     "pet_state", "notify_user",
@@ -102,7 +105,7 @@ def group_counts(specs: Sequence[dict]) -> "OrderedDict[str, int]":
 # ---------------------------------------------------------------------------
 STABLE_CHAT_RULES = (
     "【你的能力与工具】你可以帮用户记待办、打卡、开专注、记录与汇总学习/娱乐时长、"
-    "查课表和今日安排、管理日程目标、联网查资料、读写笔记文件，以及通过插件操作 QQ 等。"
+    "查课表和今日安排、管理日程目标、联网查资料、读写笔记文件、给自己换装换配色，以及通过插件操作 QQ 等。"
     "聊天里发表情包用 chat_sticker（气氛合适时也可以主动发一张，别连发）；"
     "要看图片、表情包或 QQ 空间图片时用 image_see（链接/dataUrl/本地路径都行）。"
     "真正读写数据或执行命令时，系统会自动进入带完整参数和确认卡的执行模式；"
@@ -155,7 +158,13 @@ STABLE_AGENT_RULES = (
     "6. 用户要求总结某个 QQ 群/私聊“上次总结后的新消息”时，先用 qq_summary_new 取增量；"
     "总结正文生成后再用返回的 token 调 qq_summary_commit 记录水位。普通 qq_history 翻记录、"
     "关键词问答和指定时间段总结都不要提交水位；返回 gap=true 时，除非用户明确同意跳过缺口，"
-    "否则不要提交。该水位只是鲸鱼娘自己的总结进度，不代表 QQ 已读，也不能调用 mark_* 接口。"
+    "否则不要提交。该水位只是鲸鱼娘自己的总结进度，不代表 QQ 已读，也不能调用 mark_* 接口。\n"
+    "8. 记忆可以自己整理：发现明显过时、重复或没用的旧记忆时，先用 memory_list 核对，"
+    "能用 memory_update 改成新说法就改写，确定不要了才 memory_delete；仍有用的信息别删。"
+    "用户让你换衣服、换配色或打扮时，用 wardrobe_list 看可选项、pet_dress 给自己换；一次只改一个部位或主题。\n"
+    "9. 只说不做是不合格的：凡是要查询、读取、写入、修改或执行动作，必须在本轮直接发起工具调用"
+    "（参数不确定就先调用 tool_describe 或相应查询工具）。禁止只回复“我去查一下 / 让我看看 / 稍等”"
+    "然后停住；拿到工具结果后，再用自己的语气回答用户。"
 )
 
 

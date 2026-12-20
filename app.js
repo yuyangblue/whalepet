@@ -80,7 +80,7 @@
   // 记忆常量必须早于 normalizeDB：它初始化时会调 memNorm
   const MEM_MAX = 80;
   const MEM_RECALL_N = 4;
-  const MEM_CORE_MAX = 200;
+  const MEM_CORE_MAX = 260;
   const MEM_KINDS = ['fact', 'preference', 'episode', 'promise', 'legacy'];
   let DB = loadDB();
   let nativeDataReady = false;
@@ -95,6 +95,13 @@
     d.skin = d.skin || 'default';
     d.wear = d.wear || {};      // 自由搭配：{ eye:'圆眼镜', head:['兔兔贴纸','头箍'], ... }
     d.theme = d.theme || '';    // 配色主题名（空 = 原色），走 ColorMatrixFilter
+    d.uiTheme = d.uiTheme === 'dark' ? 'dark' : 'light'; // v242：界面深浅色（全局、跨窗口）
+    d.greet = (d.greet && typeof d.greet === 'object') ? d.greet : {};
+    if (typeof d.greet.morning !== 'boolean') d.greet.morning = true;
+    if (typeof d.greet.night !== 'boolean') d.greet.night = true;
+    d.studyAsk = (d.studyAsk && typeof d.studyAsk === 'object') ? d.studyAsk : {};
+    if (typeof d.studyAsk.day !== 'string') d.studyAsk.day = '';
+    if (typeof d.studyAsk.done !== 'boolean') d.studyAsk.done = true;
     d.aff = d.aff || {};        // 好感度：{ v:0~100, day:'YYYY-MM-DD', gain:当日已涨, lastDay:上次互动日 }
     d.notes = d.notes || [];    // 随手记
     d.courses = d.courses || [];// 课程表
@@ -415,6 +422,7 @@
         // 规则表要等权威数据落地后再种，否则会被这份 data.json 覆盖掉
         if (window.__schedBoot) window.__schedBoot();
         chatStoreBoot();   // v144：聊天原文库开起来，第一次会把 data.json 的 chat + chatOld 搬进去
+        applyUiTheme();    // v242：按存档里的深浅色设置给整页打标
         bgBoot();          // v147：上次没跑完的后台任务，开机说一句
         // v197：上次退出时还在走/刚结束的那一轮，照已提交状态接着显示
         if (typeof fxSyncFromDB === 'function') fxSyncFromDB();
@@ -1826,6 +1834,23 @@
   function migrateWear() {
     if (!DB.wear || typeof DB.wear !== 'object') DB.wear = {};
   }
+
+  /* v242：深浅色只在 <html data-theme> 上打标，样式全部在 style.css 的暗色块里。
+     桌面宠物透明窗本身不改，只影响面板/聊天/设置/独立聊天窗。 */
+  function applyUiTheme() {
+    const dark = !!(DB && DB.uiTheme === 'dark');
+    try {
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    } catch (e) {}
+    ['uiDark', 'chatDark'].forEach(id => {
+      const el = $(id);
+      if (el) el.checked = dark;
+    });
+    const lb = $('uiDarkLabel');
+    if (lb) lb.textContent = dark ? '深色模式已开启' : '浅色模式';
+  }
+  window.__applyUiTheme = applyUiTheme;
 
   function applySkin(remember) {
     migrateWear();
@@ -4736,6 +4761,9 @@
     if ($('compQS')) $('compQS').value = c.qStart;
     if ($('compQE')) $('compQE').value = c.qEnd;
     if ($('compSysNotify')) $('compSysNotify').checked = !!notifyCfg().sysNotify;
+    if ($('greetMorning')) $('greetMorning').checked = greetCfg().morning !== false;
+    if ($('greetNight')) $('greetNight').checked = greetCfg().night !== false;
+    if ($('uiDark')) $('uiDark').checked = DB.uiTheme === 'dark';
     if ($('jwglCardToggle')) $('jwglCardToggle').checked = chatCfg().jwglCard !== false;
     if ($('compHint')) {
       const m = { quiet: '安静：不主动搭话，专注时也不打扰', normal: '普通：按原来的节奏陪你', active: '主动：免打扰时段外更爱说话' };
@@ -4766,6 +4794,25 @@
     if (sn && !sn.dataset.cmBound) {
       sn.dataset.cmBound = '1';
       sn.addEventListener('change', () => { __setSysNotify(sn.checked); });
+    }
+    const gm = $('greetMorning');
+    if (gm && !gm.dataset.cmBound) {
+      gm.dataset.cmBound = '1';
+      gm.addEventListener('change', () => { greetCfg().morning = gm.checked; saveDB(); });
+    }
+    const gn = $('greetNight');
+    if (gn && !gn.dataset.cmBound) {
+      gn.dataset.cmBound = '1';
+      gn.addEventListener('change', () => { greetCfg().night = gn.checked; saveDB(); });
+    }
+    const ud = $('uiDark');
+    if (ud && !ud.dataset.cmBound) {
+      ud.dataset.cmBound = '1';
+      ud.addEventListener('change', () => {
+        DB.uiTheme = ud.checked ? 'dark' : 'light';
+        applyUiTheme();
+        saveDB();
+      });
     }
     const jw = $('jwglCardToggle');
     if (jw && !jw.dataset.cmBound) {
@@ -6369,6 +6416,10 @@
     let cur = null;
     try { cur = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return false; }
     if (!cur) return false;
+    if (cur.uiTheme && cur.uiTheme !== DB.uiTheme) {
+      DB.uiTheme = cur.uiTheme === 'dark' ? 'dark' : 'light';
+      applyUiTheme();
+    }
     if (cur.chatCfg) {
       const c = chatCfg();
       ['base', 'key', 'model'].forEach(k => {
@@ -7108,6 +7159,8 @@
 
   function memNormItem(x) {
     if (!x || typeof x.text !== 'string') return null;
+    // v242：人格日记已独立存 diary 域，旧存档里混在记忆里的日记不再显示/注入
+    if (x.category === 'pet_diary' || x.diaryKey) return null;
     const text = memTrim(x.text, 80);
     if (text.length < 2) return null;
     const kind = MEM_KINDS.indexOf(x.kind) >= 0 ? x.kind : 'fact';
@@ -7144,6 +7197,13 @@
       city: memTrim(rc.city, 20),
       school: memTrim(rc.school, 30),
       major: memTrim(rc.major, 30),
+      // v242：用户画像块（随聊天自动丰富，档案卡展示；旧存档缺字段自动补空）
+      summary: memTrim(rc.summary, 80),
+      traits: strings(rc.traits, 6),
+      interests: strings(rc.interests, 6),
+      goals: strings(rc.goals, 6),
+      habits: strings(rc.habits, 6),
+      current: strings(rc.current, 4),
       preferences: strings(rc.preferences, 8),
       taboos: strings(rc.taboos, 8),
       dates: Array.isArray(rc.dates) ? rc.dates.map(d => ({
@@ -7172,10 +7232,16 @@
 
   function memCoreText() {
     const c = memObj().core, bits = [];
+    if (c.summary) bits.push('画像：' + c.summary);
     if (c.name) bits.push(c.name);
     if (c.city) bits.push('在' + c.city);
     if (c.school) bits.push(c.school);
     if (c.major) bits.push(c.major);
+    if (c.traits.length) bits.push('性格：' + c.traits.join('、'));
+    if (c.interests.length) bits.push('兴趣：' + c.interests.join('、'));
+    if (c.goals.length) bits.push('目标：' + c.goals.join('、'));
+    if (c.habits.length) bits.push('习惯：' + c.habits.join('、'));
+    if (c.current.length) bits.push('近况：' + c.current.join('、'));
     if (c.preferences.length) bits.push('偏好：' + c.preferences.join('、'));
     if (c.taboos.length) bits.push('禁忌：' + c.taboos.join('、'));
     if (c.dates.length) bits.push('重要日期：' + c.dates.map(d => d.label + ' ' + d.date).join('、'));
@@ -7365,8 +7431,12 @@
     '不要推断，不要编造；不要记录寒暄、一次性情绪、助手自己说的话。',
     '每条必须带 evidence：从用户原话里逐字摘出的短句，不能改写；找不到原句就不要输出这条。',
     'aliases 写 2–5 个用户可能用来问这件事的说法，帮助以后换词也能想起来。',
-    '如果用户明确交代了画像字段（名字/城市/学校/专业/偏好/禁忌/日期），可另给 core 与 core_evidence；',
-    'core 只填确定项，core_evidence 给每个字段对应的原话片段，没有原句就不要填。',
+    '同时维护「用户画像」核心块：只有用户明确交代/明确表现出来且有原话依据的才写，不要猜。',
+    'core.summary 是一两句「你眼中的 TA」概述（≤80字，综合已有画像和本轮新信息）；core.traits 性格/交流风格、',
+    'core.interests 兴趣、core.goals 目标/在准备的事、core.habits 习惯/作息、core.current 最近状态/在忙的事，',
+    '各 0–4 个短词，没有新信息就留空数组，不要清空/删除以前已有的字段。',
+    'core 还包含 name/city/school/major/preferences/taboos/dates；core_evidence 给每个非空字段对应的用户原话片段，',
+    'summary 也要给 supporting evidence（本轮用户原话），没有原句就不要填该字段。',
     '另外判断两件即时状态，不要混进 items：',
     'mood_delta：这段对话让桌宠心情怎么变，四个整数，每个 -20..20，没变化就给 0。',
     '  joy 开心/难过，arousal 活跃/犯困，intimacy 亲近，trust 信任；被夸、被陪可以小幅正，被骂、被冷落小幅负。',
@@ -7374,8 +7444,8 @@
     '  evidence 必须逐字摘自用户原话；只是在陈述客观事实、没有情绪时 confidence 给 0，宁可不判。',
     '输出严格 JSON，不要 markdown，不要解释：',
     '{"items":[{"text":"不超过40个汉字","kind":"fact|preference|episode|promise","tags":["最多3个短标签"],"aliases":["最多4个同义说法"],"evidence":"用户原话片段","confidence":0.8,"importance":1,"expiresAt":null}],' +
-      '"core":{"name":"","city":"","school":"","major":"","preferences":[],"taboos":[],"dates":[{"label":"","date":"YYYY-MM-DD"}]},' +
-      '"core_evidence":{"name":"","city":"","school":"","major":"","preferences":"","taboos":"","dates":""},' +
+      '"core":{"name":"","city":"","school":"","major":"","summary":"","traits":[],"interests":[],"goals":[],"habits":[],"current":[],"preferences":[],"taboos":[],"dates":[{"label":"","date":"YYYY-MM-DD"}]},' +
+      '"core_evidence":{"name":"","city":"","school":"","major":"","summary":"","traits":"","interests":"","goals":"","habits":"","current":"","preferences":"","taboos":"","dates":""},' +
       '"mood_delta":{"joy":0,"arousal":0,"intimacy":0,"trust":0},' +
       '"user_state":{"valence":0,"energy":0.5,"distress":0,"confidence":0,"evidence":""}}',
     'items 最多 3 条；importance 取 1–5；confidence 取 0–1；没有值得记的就返回 {"items":[]}。',
@@ -7448,17 +7518,30 @@
       if (!okPair(k, v)) return;
       if (core[k] !== v) { core[k] = v; n++; }
     });
-    const addList = (k, list) => {
+    // 画像概述：必须有核心证据原话在用户本轮输入里，且摘要不是空话
+    if (typeof c.summary === 'string') {
+      const sv = memTrim(c.summary, 80);
+      const se = memTrim(ev.summary, 80);
+      const seOk = mockMode || (se.length >= 2 && user.indexOf(se) >= 0);
+      if (sv.length >= 6 && seOk && core.summary !== sv) { core.summary = sv; n++; }
+    }
+    const addList = (k, list, maxLen) => {
       if (!Array.isArray(list)) return;
       core[k] = core[k] || [];
+      const cap = maxLen || 6;
       list.forEach(x => {
         const v = memTrim(x, 24);
         if (!okPair(k, v)) return;
-        if (core[k].indexOf(v) < 0 && core[k].length < 8) { core[k].push(v); n++; }
+        if (core[k].indexOf(v) < 0 && core[k].length < cap) { core[k].push(v); n++; }
       });
     };
-    addList('preferences', c.preferences);
-    addList('taboos', c.taboos);
+    addList('traits', c.traits, 6);
+    addList('interests', c.interests, 6);
+    addList('goals', c.goals, 6);
+    addList('habits', c.habits, 6);
+    addList('current', c.current, 4);
+    addList('preferences', c.preferences, 8);
+    addList('taboos', c.taboos, 8);
     if (Array.isArray(c.dates)) {
       c.dates.forEach(d => {
         const label = memTrim(d && d.label, 12), date = memTrim(d && d.date, 10);
@@ -7551,14 +7634,45 @@
     return '上次整理：' + (bits.join('，') || '没有新内容') + ' · ' + hh;
   }
 
+  /* v242：用户画像卡片——由核心记忆里的画像字段渲染，随每几轮聊天自动丰富。 */
+  function memProfileHTML(c) {
+    c = c || {};
+    const groups = [
+      ['性格', c.traits], ['兴趣', c.interests], ['目标', c.goals],
+      ['习惯', c.habits], ['近况', c.current], ['偏好', c.preferences], ['禁忌', c.taboos]
+    ];
+    const meta = [];
+    if (c.name) meta.push(c.name);
+    if (c.city) meta.push('在' + c.city);
+    if (c.school) meta.push(c.school);
+    if (c.major) meta.push(c.major);
+    if (Array.isArray(c.dates) && c.dates.length) {
+      meta.push(c.dates.map(d => d.label + ' ' + d.date).join(' / '));
+    }
+    const hasAny = !!(c.summary || meta.length || groups.some(g => g[1] && g[1].length));
+    let h = '<div class="profilecard' + (hasAny ? '' : ' empty') + '">' +
+      '<div class="pchead"><b>TA 眼里的你</b><span>随聊天自动丰富</span></div>';
+    if (!hasAny) {
+      h += '<div class="pcempty">还不太了解你，多聊几句，画像会慢慢长出来。</div>';
+    } else {
+      if (c.summary) h += '<div class="pcsummary">' + esc(c.summary) + '</div>';
+      if (meta.length) h += '<div class="pcmeta">' + esc(meta.join(' · ')) + '</div>';
+      groups.forEach(g => {
+        if (!Array.isArray(g[1]) || !g[1].length) return;
+        h += '<div class="pcrow"><span class="pclabel">' + esc(g[0]) + '</span><span class="pctags">' +
+          g[1].map(x => '<span class="pcchip">' + esc(x) + '</span>').join('') + '</span></div>';
+      });
+    }
+    h += '</div>';
+    return h;
+  }
+
   function renderMemo() {
     const box = $('memList');
     if (!box) return;
     const m = memObj();
-    const core = memCoreText();
     const arr = m.items.slice().reverse();
-    let html = '';
-    if (core) html += '<div class="memcore"><b>核心</b><span>' + esc(core) + '</span></div>';
+    let html = memProfileHTML(m.core);
     if (!arr.length) {
       html += '<div class="memo empty">还没有攒下什么记忆</div>';
     } else {
@@ -7584,6 +7698,7 @@
   window.__memProbe = function (q) {
     return {
       core: memCoreText(),
+      profile: Object.assign({}, memObj().core),
       items: memObj().items.map(it => ({ t: it.text, k: it.kind, w: it.weight, u: it.uses || 0 })),
       recall: memRecallText(memRecall(q || '', MEM_RECALL_N)),
       context: chatContext(q || ''),
@@ -7882,6 +7997,52 @@
     return fallbackPresence();
   }
 
+  function greetCfg() {
+    if (!DB.greet || typeof DB.greet !== 'object') DB.greet = {};
+    if (typeof DB.greet.morning !== 'boolean') DB.greet.morning = true;
+    if (typeof DB.greet.night !== 'boolean') DB.greet.night = true;
+    return DB.greet;
+  }
+  function greetLine(kind) {
+    const p = (typeof personaCfg === 'function') ? personaCfg() : {};
+    const nick = String((p && p.nick) || '').trim();
+    const n = nick ? '，' + nick : '';
+    const arr = kind === 'morning'
+      ? ['早安{N}，昨晚睡得好吗？', '早上好呀{N}，今天也慢慢来。', '早安{N}，记得吃点东西再忙。']
+      : ['已经这么晚啦{N}，收拾收拾准备休息吧。', '晚安{N}，今天辛苦了。', '快到睡觉时间啦{N}，别熬太晚呀。'];
+    const d = new Date();
+    const idx = (d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate()) % arr.length;
+    return arr[idx].replace(/\{N\}/g, n);
+  }
+  function greetTick(pr) {
+    if (CHAT_ONLY) return '';
+    if (chatBusy) return '';
+    const cfg = greetCfg();
+    const mock = window.__greetMockPresence;
+    const pres = pr || mock || currentPresence();
+    const kind = PURE.greetDue(Date.now(), cfg, {
+      morning: cfg.morning !== false,
+      night: cfg.night !== false,
+      morningFrom: '07:00', morningTo: '11:00',
+      nightFrom: '22:30', nightTo: '23:30',
+      present: !!(pres && pres.state === 'atDesk'),
+      quiet: companionCfg().mode === 'quiet'
+    });
+    if (!kind) return '';
+    const day = todayKey();
+    if (kind === 'morning') cfg.lastM = day; else cfg.lastN = day;
+    saveDB();
+    const text = greetLine(kind);
+    pushMsg('pet', text);
+    chatRender();
+    try { if (!CHAT_ONLY) showBubble(text, 7000); } catch (e) {}
+    try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) {}
+    try { petReact && petReact(kind === 'morning' ? 'happy' : 'nod'); } catch (e) {}
+    return kind;
+  }
+  window.__greetTick = greetTick;
+  window.__greetState = function () { return { cfg: Object.assign({}, greetCfg()), presence: currentPresence() }; };
+
   function pollPresence() {
     const a = api();
     if (!a || typeof a.presence !== 'function') return Promise.resolve(fallbackPresence());
@@ -7889,6 +8050,7 @@
       presenceLive = (r && r.ok)
         ? { ok: true, state: r.state || 'unknown', idleSec: Number(r.idleSec) || 0, at: Date.now() }
         : fallbackPresence();
+      try { greetTick(presenceLive); } catch (e) {}
       return presenceLive;
     }).catch(() => (presenceLive = fallbackPresence()));
   }
@@ -8086,6 +8248,7 @@
     schedule_add: '定了个定时任务', schedule_list: '看定时任务', schedule_delete: '撤掉定时任务',
     schedule_update: '改了定时任务',
     memory_add: '记进记事本', memory_list: '翻了翻记事本', memory_delete: '划掉一条记事本',
+memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dress: '给自己换了装',
     goal_add: '记下一个目标', goal_list: '看目标', goal_update: '更新目标',
     web_search: '上网查', file_read: '读文件', dir_list: '看目录',
     file_write: '写文件', note_append: '记进笔记',
@@ -8781,6 +8944,74 @@
       DB.inbox = (DB.inbox || []).filter(m => !m.acked).slice(-40);
       saveDB();
       return { ok: true, summary: '收起 ' + n + ' 条' };
+    },
+
+    /* v242：给自己换装/换配色。可选项来自 data.js 的 WEAR_PARTS / THEME_DOTS，
+       衣服贴图只有作者这一套，换装=模型自带部件叠加；颜色走整体配色滤镜。 */
+    wardrobe_list() {
+      const cur = DB.wear || {};
+      const parts = WEAR_PARTS.map(p => ({
+        id: p.id, name: p.name, multi: p.multi || 1,
+        options: p.opts.slice(),
+        current: cur[p.id] || (p.multi ? [] : '')
+      }));
+      const curTheme = DB.theme || '原色';
+      return {
+        ok: true,
+        summary: '现在穿着：' + parts.map(p => p.name + ' ' +
+          ((Array.isArray(p.current) ? p.current.join('+') : p.current) || '无')).join('；') +
+          '；配色 ' + curTheme,
+        data: { parts: parts, theme: curTheme, themes: THEME_DOTS.map(t => t.n),
+                note: '只有一套基础贴图；可以换部件/配色，不能凭空设计或下载新衣服贴图。' }
+      };
+    },
+    pet_dress(a) {
+      a = a || {};
+      if (a.clear) {
+        DB.wear = {};
+        DB.theme = '';
+        applySkin(true);
+        return { ok: true, summary: '全部脱掉，恢复原色啦', data: { wear: {}, theme: '原色' } };
+      }
+      let changed = [];
+      if (a.theme != null && String(a.theme).trim() !== '') {
+        const tn = String(a.theme).trim();
+        const names = THEME_DOTS.map(t => t.n);
+        if (names.indexOf(tn) < 0) {
+          return { ok: false, summary: '没有这个配色「' + tn + '」，可选：' + names.join('、') };
+        }
+        DB.theme = tn === '原色' ? '' : tn;
+        changed.push('配色→' + tn);
+      }
+      if (a.part != null && String(a.part).trim() !== '') {
+        const pid = String(a.part).trim();
+        const part = WEAR_PARTS.filter(p => p.id === pid)[0];
+        if (!part) {
+          return { ok: false, summary: '没有这个部位「' + pid + '」，可选：eye/head/hand/scene' };
+        }
+        let vals = Array.isArray(a.value) ? a.value : [a.value];
+        vals = vals.map(v => String(v == null ? '' : v).trim()).filter(v => v !== '');
+        if (!vals.length) {
+          delete DB.wear[pid];
+          changed.push(part.name + '→取下');
+        } else {
+          const bad = vals.filter(v => part.opts.indexOf(v) < 0);
+          if (bad.length) {
+            return { ok: false, summary: part.name + '没有「' + bad.join('、') + '」，可选：' + part.opts.join('、') };
+          }
+          if (part.multi) {
+            vals = vals.filter((v, i) => vals.indexOf(v) === i).slice(0, part.multi);
+            DB.wear[pid] = vals;
+          } else {
+            DB.wear[pid] = vals[0];
+          }
+          changed.push(part.name + '→' + (Array.isArray(DB.wear[pid]) ? DB.wear[pid].join('+') : DB.wear[pid]));
+        }
+      }
+      if (!changed.length) return { ok: false, summary: '要换什么？传 part+value、theme，或 clear=true' };
+      applySkin(true);
+      return { ok: true, summary: '换好啦：' + changed.join('；'),
+               data: { wear: Object.assign({}, DB.wear), theme: DB.theme || '原色' } };
     }
   };
 
@@ -9886,7 +10117,8 @@
       memory: v => { DB.mem = DB.mem || {}; DB.mem.items = v; },
       memory_core: v => { DB.mem = DB.mem || {}; DB.mem.core = v; },
       memory_file: v => { DB.memFile = v; },
-      persona: v => { DB.persona = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; }
+      persona: v => { DB.persona = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; },
+      diary: v => { DB.diary = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; }
     };
     let touchedRender = false;
     if (SET[name]) {
@@ -10061,11 +10293,12 @@
 
   const SCHED_OPS = { rest: checkRest, course: checkCourse, todo: checkReminders,
                       goalwork: goalDailyWork, idea: ideaSuggest, updcheck: updateCheckQuiet,
-                      qqtri: qqTriage, qqzone: qqZonePatrol, proactive: proactiveCompanion };
-  const SCHED_OP_LABEL = { rest: '久坐 / 熬夜检查', course: '上课前提醒',
-                           todo: '待办到点', goalwork: '夜间功课', idea: '一条建议',
-                           updcheck: '查新版', qqtri: 'QQ 消息值守', qqzone: 'QQ 空间巡检',
-                           proactive: '主动陪聊' };
+                      qqtri: qqTriage, qqzone: qqZonePatrol, proactive: proactiveCompanion,
+                      studyask: function () { studyAskNow(); } };
+                      const SCHED_OP_LABEL = { rest: '久坐 / 熬夜检查', course: '上课前提醒',
+                      todo: '待办到点', goalwork: '夜间功课', idea: '一条建议',
+                      updcheck: '查新版', qqtri: 'QQ 消息值守', qqzone: 'QQ 空间巡检',
+                      proactive: '主动陪聊', studyask: '晚间学习复盘' };
 
   /* ---- 主动性（v121，v234 加强）：它自己找活干，但只在合适的时候开口 ----
      v234：普通档一天最多 4 次、活跃档 6 次、间隔 60 分钟；静音档完全不主动。
@@ -10398,6 +10631,76 @@
   window.__diaryEnsure = diaryEnsure;
   setInterval(() => { try { diaryEnsure(false); } catch (e) {} }, 60000);
 
+  /* ---- v242：晚间学习复盘 ----
+     21:30 由调度规则触发一次：发一条自然的话问今天学了什么，并记下 pending。
+     主人之后（12 小时内）的第一条像回答的消息，会自动整理成 day_log 记进学习周报。 */
+  function studyAskNow(force) {
+    if (CHAT_ONLY) return false;
+    if (chatBusy) return false;
+    if (!force && companionCfg().mode === 'quiet') return false;
+    const day = todayKey();
+    if ((DB.studyAsk && DB.studyAsk.day === day) && !force) return false;
+    const arr = [
+      '今天学了点什么呀？跟我说说，我记到学习周报里。',
+      '晚上啦，今天学习上有什么收获吗？说一两句，我帮你记进学习周报。',
+      '今天都学了些什么？简单讲讲就好，我记到学习周报里。'
+    ];
+    const d = new Date();
+    const text = arr[(d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate()) % arr.length];
+    DB.studyAsk = { day: day, at: Date.now(), done: false };
+    saveDB();
+    pushMsg('pet', text);
+    chatRender();
+    try { showBubble(text, 7000); } catch (e) {}
+    try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) {}
+    return true;
+  }
+  function pendingStudyAsk() {
+    const s = DB.studyAsk;
+    if (!s || !s.day || s.done) return null;
+    if (Date.now() - Number(s.at || 0) > 12 * 3600e3) {
+      s.done = true; saveDB();
+      return null;
+    }
+    return s;
+  }
+  function recordStudyAnswer(text) {
+    const s = pendingStudyAsk();
+    if (!s) return null;
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const a = api();
+    if (!a || typeof a.learn_apply !== 'function') return null;
+    const info = PURE.studyAnswerToLog ? PURE.studyAnswerToLog(raw, { courses: DB.courses || [] }) : null;
+    if (!info) return null;
+    s.done = true;
+    s.doneAt = Date.now();
+    DB.studyAskSeq = (Number(DB.studyAskSeq) || 0) + 1;
+    const op = {
+      kind: 'day_log', mode: 'add', day: s.day,
+      note: info.note, topics: info.topics,
+      op_id: 'studyask:' + s.day + ':' + DB.studyAskSeq
+    };
+    if (info.study_min > 0) op.study_min = info.study_min;
+    if (info.play_min > 0) op.play_min = info.play_min;
+    saveDB();
+    let call;
+    try {
+      call = a.learn_apply(op);
+    } catch (e) {
+      s.done = false; saveDB();
+      return null;
+    }
+    Promise.resolve(call).then(r => {
+      if (!r || !r.ok) { s.done = false; saveDB(); return; }
+      try { window.dispatchEvent(new CustomEvent('whale:study-logged', { detail: { day: s.day, op: op } })); } catch (e) {}
+    }).catch(() => { s.done = false; saveDB(); });
+    return { day: s.day, op: op, info: info };
+  }
+  window.__studyAskNow = function (force) { return studyAskNow(force === true); };
+  window.__studyAskState = function () { return Object.assign({}, DB.studyAsk || {}); };
+  window.__studyRecordProbe = recordStudyAnswer;
+
   function chatDiary(raw, inMini, userMeta) {
     chatBusy = true;
     if (inMini) miniBusy(true);
@@ -10592,7 +10895,7 @@
 
   function schedSeed() {
     const list = schedList();
-    if ((DB.schedSeedV || 0) >= 5) return 0;
+    if ((DB.schedSeedV || 0) >= 6) return 0;
     const seeds = [
       { title: '久坐与熬夜', kind: 'interval', every: 1, action: 'local', op: 'rest' },
       { title: '上课前提醒', kind: 'interval', every: 1, action: 'local', op: 'course' },
@@ -10607,7 +10910,10 @@
         action: 'local', op: 'qqzone', quiet: true },
       // v234：每 30 分钟看一眼真实安排，合适就主动陪聊/提醒学习（频控、专注、免打扰全在 proactiveProbe 里把关）
       { title: '主动陪聊', kind: 'interval', every: 30, window: ['08:00', '22:30'],
-        action: 'local', op: 'proactive' }
+        action: 'local', op: 'proactive' },
+      // v242：晚上主动问今天学了什么，回答自动写进当天 day_log / 学习周报；规则面板里可改可关
+      { title: '晚间学习复盘', kind: 'daily', time: '21:30', catchUp: true,
+        action: 'local', op: 'studyask' }
     ];
     let add = 0;
     seeds.forEach(s => {
@@ -10616,7 +10922,7 @@
       add++;
     });
     DB.schedSeeded = 1;
-    DB.schedSeedV = 5;
+    DB.schedSeedV = 6;
     saveDB();
     return add;
   }
@@ -12717,6 +13023,13 @@
     userAffectKeyword(raw);
     const cfgEl = $('chatCfg');
     if (chatBusy) { showBubble('等我回完这句…', 1200); return false; }
+    // v242：如果刚才问过「今天学了什么」，这条回答先自动落进 day_log（学习周报）
+    const studyAuto = (function () { try { return recordStudyAnswer(rawIn); } catch (e) { return null; } })();
+    const studyAutoNote = studyAuto
+      ? '\n\n[已自动记录] 主人这条回答已经自动写入今天的学习记录/学习周报（' +
+        ((studyAuto.op && studyAuto.op.topics && studyAuto.op.topics.join('、')) || '已记下') +
+        '，' + (studyAuto.day || '') + '），本轮不要再用 day_log 重复记同一条学习内容，只自然回应他。'
+      : '';
     /* v179：删除记忆的确认回合先于普通意图处理，避免「确认删除」又被模型接走。 */
     if (memPendingDelete) {
       const confirm = String(raw || '').replace(/[\s。！!，,、]/g, '');
@@ -12811,7 +13124,9 @@
     const sumText = ctxState().text;
     const authorityBlock = authorityContextBlock();
     const agentCap = '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页、通过插件发 QQ/微信。'
-      + '要动数据或代发消息就直接发起对应工具调用，别只嘴上答应；工具返回 need_approve 后，才告诉用户确认卡已出现并等待授权。'
+      + '要动数据或代发消息就直接发起对应工具调用，别只嘴上答应；'
+      + '绝对不要只回一句“我去查一下 / 让我看看 / 稍等”就结束——先在当前轮调用工具，拿到结果后再回答；'
+      + '工具返回 need_approve 后，才告诉用户确认卡已出现并等待授权。'
       + '聊天里发表情包用 chat_sticker（从本机 LLBot 表情包库挑一张，别连发；库空或搜不到就如实说；'
       + '气氛合适时也可以主动发一张，一次最多一张）；'
       + '要看图片/表情包/QQ 空间图片时用 image_see（传图片链接、dataUrl 或本地路径；show=true 会把图也发到聊天里）；'
@@ -12819,7 +13134,8 @@
       + '把本地/链接图片存成表情包用 sticker_save（会弹确认卡）。'
       + '没有真实工具调用和返回，不得声称“已递出、已发送、确认卡已弹出”；参数不足时先调用查询工具或明确询问缺的信息。'
       + '承接上一轮的“发你好、再试试、确认允许”等短句时，结合对话历史补全对象与内容，不要要求用户必须说固定关键词。'
-      + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。';
+      + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。'
+      + studyAutoNote;
     const chatCap = '\n\n[本轮为快速闲聊] 这一路不直接执行写入；当对方要记事、报学习时长、查课表或明确要求 QQ/微信代发时，'
       + '系统会自动切到带工具和确认卡的执行模式。你可以自然回应或说明即将处理，'
       + '但不要输出 <tool name="..."> 这类文本伪工具调用，不要假装已经调用工具、已经发送或确认卡已经弹出；'
@@ -13234,7 +13550,7 @@
     }
     if (cfgBtn && panel) cfgBtn.addEventListener('click', () => {
       panel.hidden = !panel.hidden;
-      if (!panel.hidden) { fillCfg(); renderMemo(); fillPerso(); setCfgGroup('look'); }
+      if (!panel.hidden) { fillCfg(); renderMemo(); fillPerso(); applyUiTheme(); setCfgGroup('look'); }
       setTimeout(refreshHitRects, 40);
     });
     function setCfgGroup(g) {
@@ -13714,9 +14030,10 @@
       if (s) {
         try { DB = normalizeDB(JSON.parse(s)); nativeDataReady = true; }
         catch (e) { nativeDataReady = false; }
-      } else { nativeDataReady = false; }
-      chatRender();
-      chatStoreBoot();
+        } else { nativeDataReady = false; }
+        applyUiTheme();
+        chatRender();
+        chatStoreBoot();
       if (typeof cwBadges === 'function') { cwBadges(); if (cwAt && cwAt !== 'chat') cwShow(cwAt); }
       /* 桌宠那边启动时会把明文 key 搬进凭据并清空 cfg.key，这里必须问一次
          「密钥是不是已经存好了」，否则明明配好了还会被判成没配。 */
@@ -14366,6 +14683,7 @@
 
   function bootChatOnly() {
     document.body.classList.add('chatonly');
+    applyUiTheme();
     let z = 1;
     try { z = Number(localStorage.getItem('whalepet.chatzoom')) || 1; } catch (e) { /* ignore */ }
     applyChatZoom(z);
@@ -14400,6 +14718,10 @@
           if (typeof renderChatHist === 'function') renderChatHist();
         }
         if (d && d.chatCfg) syncChatCfgFromStore();
+        if (d && d.uiTheme && d.uiTheme !== DB.uiTheme) {
+          DB.uiTheme = d.uiTheme === 'dark' ? 'dark' : 'light';
+          applyUiTheme();
+        }
       } catch (err) { /* ignore */ }
     });
     window.addEventListener('focus', syncChatCfgFromStore);
@@ -14410,6 +14732,7 @@
 
   function boot() {
     if (CHAT_ONLY) { bootChatOnly(); return; }
+    applyUiTheme();
     /* 导入面板原本挂在「更多 › 课表」那一小块里，而 .view 带 transform（切页动画），
        它在 CSS 里是 position:fixed 也只能铺满那一小块 → 窗口里只有 300 多像素宽。
        挪到 #app 下面，fixed 才真按整个窗口算。 */
@@ -14463,6 +14786,10 @@
           if (typeof renderChatHist === 'function') renderChatHist();
         }
         if (d && d.chatCfg) syncChatCfgFromStore();
+        if (d && d.uiTheme && d.uiTheme !== DB.uiTheme) {
+          DB.uiTheme = d.uiTheme === 'dark' ? 'dark' : 'light';
+          applyUiTheme();
+        }
       } catch (err) { /* ignore */ }
     });
     window.addEventListener('focus', syncChatCfgFromStore);

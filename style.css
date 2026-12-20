@@ -4647,6 +4647,13 @@ body.chatonly #chatAttach,#chatBox #chatAttach{
 .perm-qbtn:hover:not(:disabled),.perm-qbtn.open{background:#fff;border-color:rgba(59,94,168,.38);box-shadow:0 2px 8px rgba(59,94,168,.12)}
 .perm-qbtn:disabled{opacity:.55;cursor:not-allowed}
 .perm-qbtn span{overflow:hidden;text-overflow:ellipsis}
+/* v242：权限从长胶囊收成和附件/表情同尺寸的小圆钮，点一下展开完整菜单 */
+#chatInputRow .perm-qbtn{width:34px;height:34px;min-width:34px;padding:0;gap:3px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center}
+#chatInputRow .perm-qbtn .perm-short{font-size:11.5px;line-height:1;font-weight:600;white-space:nowrap}
+#chatInputRow .perm-qbtn .perm-dot{width:6px;height:6px;flex:0 0 6px}
+#chatInputRow .perm-qbtn.off{opacity:.72;cursor:pointer}
+#chatInputRow .perm-qbtn.busy{opacity:.75;cursor:pointer}
 .perm-dot{width:6px;height:6px;border-radius:50%;background:#B7AD9F;flex:0 0 auto}
 .perm-caret{
   width:6px;height:6px;flex:0 0 auto;opacity:.55;
@@ -4889,3 +4896,688 @@ body.chatonly #chatStrip .cs-arrow{font-size:12px;opacity:.75;line-height:1}
   body.chatonly #chatStrip #chatStripText{font-size:12px}
   body.chatonly #chatStrip #chatStripBtn{height:28px;padding:0 10px;font-size:11px}
 }
+
+/* v242：用户画像卡（记忆面板顶部，随聊天自动丰富） */
+.profilecard{
+  margin:0 0 10px;padding:11px 12px 10px;border-radius:14px;
+  background:var(--paper-card,#FFFDF8);border:1px solid var(--c-line-soft,rgba(34,51,92,.10));
+  box-shadow:0 2px 10px -6px rgba(34,51,92,.22);
+}
+.profilecard.empty{opacity:.92}
+.pchead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}
+.pchead b{font-size:13px;color:var(--c-ink);font-weight:650}
+.pchead span{font-size:10px;color:var(--c-mute-3)}
+.pcsummary{font-size:12px;line-height:1.65;color:var(--c-ink-2);margin-bottom:5px}
+.pcmeta{font-size:11px;color:var(--c-mute);margin-bottom:5px}
+.pcempty{font-size:11.5px;color:var(--c-mute);line-height:1.6}
+.pcrow{display:flex;align-items:flex-start;gap:7px;margin-top:4px}
+.pclabel{flex:0 0 34px;font-size:10.5px;color:var(--c-mute);line-height:20px}
+.pctags{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.pcchip{
+  display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;
+  font-size:10.5px;line-height:1;color:var(--c-primary-d,#2B477E);
+  background:var(--c-primary-soft,#E9EFFA);border:1px solid rgba(59,94,168,.12);
+}
+
+/* ================= v242：统一暗色模式（html[data-theme=dark]） =================
+   桌面宠物透明窗不套底色；面板、聊天窗、独立聊天窗、设置、弹层统一用暗色 token。
+   其余零散写死的浅色块在下面按区域覆盖，改色只需要维护这一段。 */
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --card:rgba(21,27,39,.88);
+  --paper:#141A24; --card2:#1B2332;
+  --ink:#E8EEFA; --ink2:#C8D3E7; --mute:#96A4BE;
+  --line:rgba(255,255,255,.11); --line2:rgba(255,255,255,.18);
+  --blue:#8FB3EE; --blue-d:#B5CEF8; --pink:#F2A0AE; --soft:#22314D; --coral:#EC7B6C;
+  --c-primary:#8FB3EE; --c-primary-d:#B5CEF8; --c-accent:#F2A0AE; --c-sky:#7FB4D8;
+  --c-ok:#67C79D; --c-warn:#E9BC6C; --c-danger:#EB7B6B;
+  --c-bg-0:#0C1018; --c-bg-1:#131A25; --c-bg-2:#1A2231;
+  --c-ink:#E8EEFA; --c-ink-2:#C8D3E7; --c-mute:#96A4BE;
+  --c-line:rgba(255,255,255,.16); --c-line-soft:rgba(255,255,255,.08);
+  --c-primary-soft:#22314D;
+  --c-accent-deep:#F2A0AE;
+  --c-mute-3:#8A98B6;
+  --c-line-solid:#2A3548; --c-line-solid-2:#3B4964;
+  --paper-warm:#141A24; --paper-card:#1B2332;
+  --paper-line:rgba(255,255,255,.10); --paper-grid:rgba(255,255,255,.05);
+  --hl-pink:rgba(242,160,174,.22); --hl-yellow:rgba(240,214,110,.20); --hl-blue:rgba(126,170,224,.24);
+  --tape-pink:rgba(242,160,174,.32); --tape-blue:rgba(126,170,224,.34); --tape-yellow:rgba(240,214,110,.30);
+  --sh-s1:0 1px 2px rgba(0,0,0,.35);
+  --sh-s2:0 6px 18px -6px rgba(0,0,0,.55);
+  --sh-s3:0 16px 40px -12px rgba(0,0,0,.72);
+  --sh-inset:inset 0 1px 0 rgba(255,255,255,.06);
+}
+html[data-theme="dark"] body{color:var(--c-ink)}
+html[data-theme="dark"] #panel{
+  background:var(--card) !important;
+  border-color:rgba(255,255,255,.12) !important;
+  box-shadow:0 16px 42px -14px rgba(0,0,0,.72),0 2px 8px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06) !important;
+}
+html[data-theme="dark"] #panel .view,
+html[data-theme="dark"] #panel .tabpane,
+html[data-theme="dark"] #panel .subpage,
+html[data-theme="dark"] .subpanel,
+html[data-theme="dark"] .subbody{background:transparent;color:var(--c-ink)}
+html[data-theme="dark"] body.chatonly{background:#0F141E;color:#E7ECF7;--cw-bg:#0F141E;--cw-sub:#95A4BD}
+html[data-theme="dark"] body.chatonly #panel{background:#0F141E !important}
+html[data-theme="dark"] body.chatonly #cwNav{background:#0C1119;color:#B8C4D9;border-right-color:#222D40}
+html[data-theme="dark"] body.chatonly .cw-brand b{color:#EDF2FB}
+html[data-theme="dark"] body.chatonly .cw-av{background:#1B2433}
+html[data-theme="dark"] body.chatonly #chatHead,html[data-theme="dark"] body.chatonly #chatLog{background:transparent}
+html[data-theme="dark"] body.chatonly #chatStrip{background:#162033;border-color:#2A3A56;color:#CFE0F7}
+html[data-theme="dark"] body.chatonly #chatStrip #chatStripText{color:#C9D8F0}
+html[data-theme="dark"] body.chatonly #chatStrip #chatStripBtn{background:#1F2C43;border-color:#3A5278;color:#C8DBF8;box-shadow:none}
+html[data-theme="dark"] body.chatonly #chatStrip #chatStripBtn:hover{background:#263755}
+/* 通用卡片/弹层 */
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .memobox,
+html[data-theme="dark"] .morebox,
+html[data-theme="dark"] .subbox,
+html[data-theme="dark"] .panelbox,
+html[data-theme="dark"] .perm-pop,
+html[data-theme="dark"] .sticker-pop,
+html[data-theme="dark"] .popover,
+html[data-theme="dark"] .modal,
+html[data-theme="dark"] .rolemenu,
+html[data-theme="dark"] #chatCfg,
+html[data-theme="dark"] #chatCfg .cfg-body,
+html[data-theme="dark"] .cw-pop{background:#1A2231;border-color:#2D3B52;color:var(--c-ink)}
+/* 输入控件 */
+html[data-theme="dark"] input,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select{
+  background:#111824;color:#E8EEFA;border-color:#33425C;color-scheme:dark;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder{color:#73819B}
+html[data-theme="dark"] button{color:inherit}
+/* 聊天消息/输入区 */
+html[data-theme="dark"] #chatInputRow{background:transparent}
+html[data-theme="dark"] .chat-input-box,
+html[data-theme="dark"] .chat-composer,
+html[data-theme="dark"] .msg.pet .bubble,
+html[data-theme="dark"] .msg.pet .mtext{background:#1E293B;border-color:#30405A;color:#E8EEFA}
+html[data-theme="dark"] .msg.user .bubble,
+html[data-theme="dark"] .msg.user .mtext{background:#253C63;border-color:#36527D;color:#EAF2FF}
+html[data-theme="dark"] .perm-qbtn:not(.all){background:#182233;border-color:#34445F;color:#D8E3F7}
+html[data-theme="dark"] .perm-qbtn:not(.all):hover,html[data-theme="dark"] .perm-qbtn.open{background:#202E45;border-color:#4B6490}
+html[data-theme="dark"] .perm-qbtn.all{background:#3A2424;border-color:#7A4646;color:#F4C2BA}
+html[data-theme="dark"] .perm-opt{background:#141C2A;border-color:#30405A;color:#DCE6F7}
+html[data-theme="dark"] .perm-opt.on{background:#22375B;border-color:#4B6FA8;color:#F0F6FF}
+/* 记忆画像卡 */
+html[data-theme="dark"] .profilecard{background:#182132;border-color:#30415D}
+html[data-theme="dark"] .pchead b{color:#EAF1FC}
+html[data-theme="dark"] .pchead span{color:#8797B2}
+html[data-theme="dark"] .pcsummary{color:#D9E4F6}
+html[data-theme="dark"] .pcmeta{color:#94A5C0}
+html[data-theme="dark"] .pclabel{color:#8FA1BD}
+html[data-theme="dark"] .pcchip{background:#24344E;border-color:#3A4E6D;color:#D6E3F7}
+html[data-theme="dark"] .pcempty{color:#8B9BB6}
+/* 底部 tab 栏 / 顶栏按钮 */
+html[data-theme="dark"] #tabs,
+html[data-theme="dark"] #tabbar,
+html[data-theme="dark"] #chatChips{background:transparent}
+html[data-theme="dark"] .wb:hover{background:#22314A;color:#C7DBFB}
+/* 暗色模式开关说明 */
+html[data-theme="dark"] .cfgrow em,html[data-theme="dark"] .cfgsec-h em{color:#8FA0BC}
+html[data-theme="dark"] .cfgsec-h{color:#C5D2E8}
+html[data-theme="dark"] .cfgrow{color:#D6E1F3}
+/* 气泡 / 日程按钮 / 今日高亮 */
+html[data-theme="dark"] #bubble,
+html[data-theme="dark"] .bubble{
+  background:#1D2738 !important;color:#E8EEFA !important;border-color:#33445F !important;
+  box-shadow:0 10px 26px -12px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06) !important;
+}
+html[data-theme="dark"] #bubble::before,
+html[data-theme="dark"] #bubble::after{color:#E1EAF8}
+html[data-theme="dark"] #nuBtn,
+html[data-theme="dark"] .nu-btn{background:#223552 !important;color:#DCE8FB !important;border-color:#3A527B !important}
+html[data-theme="dark"] .day.today{background:#355A8F !important;color:#F4F8FF !important;box-shadow:0 4px 12px rgba(0,0,0,.35)}
+html[data-theme="dark"] .day:not(.mute):hover{background:#24334A}
+html[data-theme="dark"] #calGrid .day{color:#DCE5F5}
+html[data-theme="dark"] #calGrid .day.mute{color:#5E6E88}
+html[data-theme="dark"] #calTitle,html[data-theme="dark"] #clock,html[data-theme="dark"] #dateLine{color:#EDF3FD}
+/* ---- 暗色针对旧版写死浅色/渐变的高优先级覆盖 ---- */
+html[data-theme="dark"]{
+  --c-primary:#6B93D6; --c-primary-d:#A9C5F5; --blue:#7FA8E8; --blue-d:#B5CEF8;
+  --soft:#22314D;
+}
+/* 通用小按钮（返回/更多/附件/表情/重读等 ghost 样式） */
+html[data-theme="dark"] .subback,
+html[data-theme="dark"] .ghostb,
+html[data-theme="dark"] .mini,
+html[data-theme="dark"] .btn-mini,
+html[data-theme="dark"] .subtabs button,
+html[data-theme="dark"] .drz-row,
+html[data-theme="dark"] .pp-btn,
+html[data-theme="dark"] .pp-plus,
+html[data-theme="dark"] .pp-tab,
+html[data-theme="dark"] .pp-chip,
+html[data-theme="dark"] .wk-btn,
+html[data-theme="dark"] .wk-tab{
+  background:#1A2435 !important;border-color:#354660 !important;color:#C9D7EC !important;
+  box-shadow:none !important;text-shadow:none !important;
+}
+html[data-theme="dark"] .subback:hover,
+html[data-theme="dark"] .ghostb:hover,
+html[data-theme="dark"] .mini:hover,
+html[data-theme="dark"] .drz-row:hover,
+html[data-theme="dark"] .subtabs button:hover{background:#24344D !important;color:#EDF4FF !important;border-color:#4A638C !important}
+html[data-theme="dark"] .subtabs button.on,
+html[data-theme="dark"] .wk-tab.on{background:#2B446C !important;border-color:#5274AA !important;color:#F2F7FF !important}
+
+/* 聊天主视图头部/空态/建议/消息 */
+html[data-theme="dark"] #chatBox #chatHead,
+html[data-theme="dark"] body.chatonly #chatHead{
+  background:#131B27 !important;border-bottom-color:#273348 !important;color:#E8EEFA !important;
+  box-shadow:none !important;backdrop-filter:none !important;
+}
+html[data-theme="dark"] #chatHead .ch-av{background:#22314A !important;border-color:#374B6C !important}
+html[data-theme="dark"] #chatHead .ch-id b{color:#EDF3FC !important}
+html[data-theme="dark"] #chatHead .ch-state span{color:#93A5BF !important}
+html[data-theme="dark"] #chatHead .ch-acts button,
+html[data-theme="dark"] #chatHead #chatPop,
+html[data-theme="dark"] #chatHead #chatZoomOut,
+html[data-theme="dark"] #chatHead #chatZoomIn,
+html[data-theme="dark"] #chatHead #chatBackPet,
+html[data-theme="dark"] #chatHead #chatCfgBtn{
+  background:#1B2536 !important;border-color:#35455F !important;color:#C8D6EB !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatBox,
+html[data-theme="dark"] #chatWrap,
+html[data-theme="dark"] #chatLog{background:transparent !important}
+html[data-theme="dark"] #chatBox .chat-empty,
+html[data-theme="dark"] body.chatonly .chat-empty{background:transparent !important;color:#B9C7DC !important;box-shadow:none !important}
+html[data-theme="dark"] #chatBox .chat-empty b,
+html[data-theme="dark"] body.chatonly .chat-empty b{color:#E6EEFA !important}
+html[data-theme="dark"] #chatBox .chat-empty p,
+html[data-theme="dark"] body.chatonly .chat-empty p{color:#96A5BF !important}
+/* 聊天气泡（重要：避免白底浅字） */
+html[data-theme="dark"] #chatBox .msg,
+html[data-theme="dark"] #chatLog .msg{padding:7px 10px}
+html[data-theme="dark"] #chatBox .msg.pet,
+html[data-theme="dark"] #chatLog .msg.pet,
+html[data-theme="dark"] body.chatonly .msg.pet{
+  background:#1D283B !important;border-color:#33455F !important;color:#E7EEFA !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatBox .msg.me,
+html[data-theme="dark"] #chatLog .msg.me,
+html[data-theme="dark"] body.chatonly .msg.me{
+  background:linear-gradient(135deg,#355A90,#28466F) !important;
+  border-color:#42618F !important;color:#F3F8FF !important;box-shadow:none !important;
+}
+html[data-theme="dark"] #chatLog .msg.sys,
+html[data-theme="dark"] #chatLog .msg.act{color:#8E9FBA !important}
+html[data-theme="dark"] #chatLog .msg.err{background:#3A2327 !important;border-color:#6E3D46 !important;color:#F2B6BD !important}
+html[data-theme="dark"] #chatLog .msg.in{background:#2B2930 !important;border-color:#514A3E !important;color:#D9C9AE !important}
+html[data-theme="dark"] #chatLog .msg.approve{background:#2E2A22 !important;border-color:#5A4B32 !important;color:#E8D9BE !important}
+html[data-theme="dark"] #chatLog .msg.approve.ok{background:#1F3029 !important;border-color:#396054 !important}
+html[data-theme="dark"] #chatLog .msg.approve.no{background:#2C2828 !important;border-color:#514343 !important}
+html[data-theme="dark"] #chatLog .msg.approve.bad{background:#352426 !important;border-color:#633D42 !important}
+html[data-theme="dark"] #chatLog .msg.approve button{background:#1A2435 !important;border-color:#3D4F6C !important;color:#D7E3F5 !important}
+html[data-theme="dark"] #chatLog .msg.plan,
+html[data-theme="dark"] #chatLog .msg.note,
+html[data-theme="dark"] #chatLog .msg.card{background:#1C2739 !important;border-color:#34455F !important;color:#DCE6F6 !important}
+html[data-theme="dark"] #chatLog .msg .think{border-left-color:#425A7E !important}
+html[data-theme="dark"] #chatLog .msg .think b,
+html[data-theme="dark"] #chatLog .msg .think .thx{color:#93A6C2 !important}
+/* 课表卡片 */
+html[data-theme="dark"] .msg.jwgl{
+  background:#1A2537 !important;border-color:#354864 !important;color:#D8E3F5 !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] .msg.jwgl.st-error{border-color:#7A4348 !important}
+html[data-theme="dark"] .msg.jwgl .jw-head{background:linear-gradient(105deg,#22324B,#262D45) !important;border-color:#354864 !important;color:#EAF1FC !important}
+html[data-theme="dark"] .msg.jwgl .jw-head b{color:#EDF4FF !important}
+html[data-theme="dark"] .msg.jwgl .jw-term,
+html[data-theme="dark"] .msg.jwgl .jw-wait{color:#93A6C2 !important}
+html[data-theme="dark"] .msg.jwgl .jw-body{color:#C8D5E9 !important}
+html[data-theme="dark"] .msg.jwgl .jw-ghost{background:#22314A !important;border-color:#3B4F6F !important;color:#D3E0F4 !important}
+html[data-theme="dark"] .msg.jwgl .jw-primary{background:linear-gradient(135deg,#4F74B5,#365A94) !important;color:#F5F9FF !important}
+/* 建议 chips / 空态卡片 / 附件 / 表情按钮 */
+html[data-theme="dark"] #chatBox #chatChips .chip,
+html[data-theme="dark"] #chatLog #chatChips .chip,
+html[data-theme="dark"] body.chatonly #chatChips .chip{
+  background:#1B2638 !important;border-color:#34465F !important;color:#B9CDEC !important;box-shadow:none !important;
+}
+html[data-theme="dark"] #chatBox #chatChips .chip:hover,
+html[data-theme="dark"] body.chatonly #chatChips .chip:hover{background:#253754 !important;color:#EEF5FF !important}
+html[data-theme="dark"] #chatAttach,
+html[data-theme="dark"] #chatStickerBtn,
+html[data-theme="dark"] #chatStop,
+html[data-theme="dark"] .perm-qbtn,
+html[data-theme="dark"] #chatSend{
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatAttach,
+html[data-theme="dark"] #chatStickerBtn{
+  background:#1B2536 !important;border-color:#354660 !important;color:#C8D6EC !important;
+}
+html[data-theme="dark"] #chatAttach:hover,
+html[data-theme="dark"] #chatStickerBtn:hover,
+html[data-theme="dark"] #chatStickerBtn.open{background:#263A58 !important;border-color:#4C6895 !important;color:#EDF4FF !important}
+html[data-theme="dark"] #chatBox #chatInputRow,
+html[data-theme="dark"] body.chatonly #chatInputRow{background:transparent !important;border-color:transparent !important}
+html[data-theme="dark"] #chatBox #chatInput,
+html[data-theme="dark"] body.chatonly #chatInput{
+  background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important;
+}
+html[data-theme="dark"] #chatBox #chatInput::placeholder,
+html[data-theme="dark"] body.chatonly #chatInput::placeholder{color:#73829C !important}
+html[data-theme="dark"] #chatInputRow .perm-qbtn{background:#1B2638 !important;border-color:#354660 !important;color:#CDDBEF !important}
+html[data-theme="dark"] #chatInputRow .perm-qbtn.ask{background:#2A2638 !important;border-color:#51466F !important;color:#D7C8F0 !important}
+html[data-theme="dark"] #chatInputRow .perm-qbtn.daily{background:#1F302C !important;border-color:#3A6055 !important;color:#BDDFD2 !important}
+html[data-theme="dark"] #chatInputRow .perm-qbtn.all{background:#3A2626 !important;border-color:#77454A !important;color:#F3BCB6 !important}
+html[data-theme="dark"] #chatInputRow .perm-qbtn.custom{background:#302B20 !important;border-color:#5C4E35 !important;color:#E9D4AC !important}
+html[data-theme="dark"] #chatPermQuick.open{box-shadow:0 0 0 2px rgba(143,179,238,.28) !important}
+html[data-theme="dark"] .perm-pop{background:#182132 !important;border-color:#33455F !important;box-shadow:0 16px 34px -12px rgba(0,0,0,.75) !important;color:#DCE6F6 !important}
+html[data-theme="dark"] .perm-pop-h b{color:#EDF3FD !important}
+html[data-theme="dark"] .perm-pop-h em{color:#8FA1BD !important}
+html[data-theme="dark"] .perm-opt{background:#141C2A !important;border-color:#30415A !important;color:#D9E4F6 !important}
+html[data-theme="dark"] .perm-opt b{color:#E6EEFA !important}
+html[data-theme="dark"] .perm-opt em{color:#8D9EB9 !important}
+html[data-theme="dark"] .perm-opt.on{background:#22385C !important;border-color:#4E70A8 !important}
+html[data-theme="dark"] .perm-confirm{background:#29221D !important;border-color:#5B4833 !important;color:#E8D5B6 !important}
+html[data-theme="dark"] .perm-tip{color:#93A6C2 !important}
+html[data-theme="dark"] .sticker-pop{background:#182132 !important;border-color:#33455F !important;box-shadow:0 16px 34px -12px rgba(0,0,0,.75) !important}
+html[data-theme="dark"] .sticker-pop-h b{color:#EDF3FD !important}
+html[data-theme="dark"] .sticker-pop-h em,
+html[data-theme="dark"] .sticker-empty,
+html[data-theme="dark"] .sticker-foot{color:#8FA1BD !important}
+html[data-theme="dark"] .sticker-search{background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important}
+html[data-theme="dark"] .sticker-cell{background:#141C2A !important;border-color:#2E3E56 !important}
+html[data-theme="dark"] .sticker-add-btn,
+html[data-theme="dark"] .sticker-clear{background:#22324B !important;border-color:#3C5174 !important;color:#D6E3F7 !important}
+html[data-theme="dark"] .attach-chip,
+html[data-theme="dark"] .msg-file{background:#1E2D45 !important;border-color:#374D70 !important;color:#C7D9F3 !important}
+/* 设置浮层（#chatCfg）及表单控件 */
+html[data-theme="dark"] #chatCfg,
+html[data-theme="dark"] body.chatonly #chatCfg{
+  background:#131B29 !important;border-color:#2C3B52 !important;color:#DCE6F6 !important;
+  box-shadow:0 16px 36px -12px rgba(0,0,0,.78) !important;
+}
+html[data-theme="dark"] #chatCfg .cfgsec-h{color:#D2DEF2 !important;border-color:#27354A !important}
+html[data-theme="dark"] #chatCfg .cfgsec-h em,
+html[data-theme="dark"] #chatCfg .cfgrow,
+html[data-theme="dark"] #chatCfg .cfghint{color:#93A5BF !important}
+html[data-theme="dark"] #chatCfg .cfgrow em{color:#8293AE !important}
+html[data-theme="dark"] #chatCfg button,
+html[data-theme="dark"] .cfg-nav button,
+html[data-theme="dark"] .comprow button{
+  background:#1A2435 !important;border-color:#34455F !important;color:#C6D4EA !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatCfg button:hover,
+html[data-theme="dark"] .cfg-nav button:hover,
+html[data-theme="dark"] .comprow button:hover{background:#243651 !important;color:#EEF4FF !important}
+html[data-theme="dark"] #chatCfg button.on,
+html[data-theme="dark"] #chatCfg .on,
+html[data-theme="dark"] .cfg-nav button.on,
+html[data-theme="dark"] .comprow button.on{
+  background:#2E4A75 !important;border-color:#5478AD !important;color:#F3F8FF !important;
+}
+html[data-theme="dark"] #chatCfgSave{background:linear-gradient(135deg,#5177B8,#365B95) !important;color:#F5F9FF !important;border-color:transparent !important}
+html[data-theme="dark"] #chatCfg input:not([type=checkbox]):not([type=radio]),
+html[data-theme="dark"] #chatCfg textarea,
+html[data-theme="dark"] #chatCfg select,
+html[data-theme="dark"] .sub input:not([type=checkbox]):not([type=radio]),
+html[data-theme="dark"] .sub textarea,
+html[data-theme="dark"] .sub select,
+html[data-theme="dark"] .pop input:not([type=checkbox]):not([type=radio]),
+html[data-theme="dark"] .chat-pop input:not([type=checkbox]):not([type=radio]),
+html[data-theme="dark"] #chatPop input:not([type=checkbox]):not([type=radio]){background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important}
+html[data-theme="dark"] #chatCfg input::placeholder,
+html[data-theme="dark"] textarea::placeholder{color:#73829C !important}
+html[data-theme="dark"] input[type="checkbox"],
+html[data-theme="dark"] input[type="radio"]{accent-color:#6B93D6}
+/* 更多/手账/记忆/学习等子页 */
+html[data-theme="dark"] .subview,
+html[data-theme="dark"] .subbody,
+html[data-theme="dark"] #moreBody .sub,
+html[data-theme="dark"] #moreBody .sub > *{color:var(--c-ink)}
+html[data-theme="dark"] .memcore,
+html[data-theme="dark"] .memitem,
+html[data-theme="dark"] .memo,
+html[data-theme="dark"] .memaddrow input,
+html[data-theme="dark"] .memaddrow button,
+html[data-theme="dark"] .memadd,
+html[data-theme="dark"] .membtns button,
+html[data-theme="dark"] .csimportbtn{
+  background:#172132 !important;border-color:#2F3F57 !important;color:#C9D7EC !important;box-shadow:none !important;
+}
+html[data-theme="dark"] .memtag{background:#22354F !important;color:#B6D0F4 !important}
+html[data-theme="dark"] .memtxt{color:#D2DDEF !important}
+html[data-theme="dark"] .memdel{color:#8FA1BD !important}
+html[data-theme="dark"] .memdel:hover{color:#F0A0A6 !important}
+/* 独立聊天窗（?mode=chat） */
+html[data-theme="dark"] body.chatonly{
+  background:radial-gradient(1100px 620px at 88% -10%,rgba(52,78,122,.32),transparent 60%),
+    radial-gradient(900px 560px at -5% 100%,rgba(56,70,110,.28),transparent 60%),
+    linear-gradient(180deg,#0E141D,#121A26) !important;
+  color:#E7EEFA !important;
+}
+html[data-theme="dark"] body.chatonly #panel{
+  background:transparent !important;border-color:transparent !important;box-shadow:none !important;
+}
+html[data-theme="dark"] body.chatonly #cwNav{
+  background:linear-gradient(180deg,#111823,#171F2E) !important;color:#B8C6DB !important;
+  border-right-color:#253247 !important;box-shadow:10px 0 28px -14px rgba(0,0,0,.7) !important;
+}
+html[data-theme="dark"] body.chatonly .cw-brand b{color:#F0F4FC !important}
+html[data-theme="dark"] body.chatonly .cw-item{color:#B9C7DC !important}
+html[data-theme="dark"] body.chatonly .cw-item:hover{background:rgba(255,255,255,.05) !important;color:#E8F0FB !important}
+html[data-theme="dark"] body.chatonly .cw-item.on{background:rgba(143,179,238,.16) !important;color:#E4EEFB !important;box-shadow:inset 2px 0 0 #7FA8E8 !important}
+html[data-theme="dark"] body.chatonly .cw-item em{background:#24344D !important;color:#B6C8E2 !important}
+html[data-theme="dark"] body.chatonly .cw-item.on em{background:#3B5E97 !important;color:#F2F7FF !important}
+html[data-theme="dark"] body.chatonly .cw-now{background:#1A2638 !important;border-color:#304159 !important;color:#D5E0F2 !important}
+html[data-theme="dark"] body.chatonly .cw-fold{border-top-color:#2B394E !important}
+html[data-theme="dark"] body.chatonly .cw-fold summary{color:#AABBD5 !important}
+html[data-theme="dark"] body.chatonly .cw-fold .cw-item{color:#B6C4D9 !important}
+html[data-theme="dark"] body.chatonly #cwPages{background:transparent !important}
+html[data-theme="dark"] body.chatonly #cwAside{background:#101722 !important;border-left-color:#253247 !important;color:#CFDBEC !important}
+html[data-theme="dark"] #cwAside h2{color:#EDF3FD !important}
+html[data-theme="dark"] #cwAside>p,
+html[data-theme="dark"] #cwAside h3{color:#93A5BF !important}
+html[data-theme="dark"] .cw-course{background:#1A2639 !important;color:#C8D6EB !important}
+html[data-theme="dark"] .cw-course b{color:#E7EFFB !important}
+html[data-theme="dark"] .cw-course span{color:#93A5BF !important}
+html[data-theme="dark"] .cw-task{background:#162031 !important;border-color:#2E3E56 !important;color:#D3DFF1 !important}
+html[data-theme="dark"] .cw-task span{color:#93A5BF !important}
+html[data-theme="dark"] .cw-task.due span{color:#F0B9B1 !important;background:#3A2626 !important}
+html[data-theme="dark"] .cw-aside-foot button{background:#1A2435 !important;border-color:#354660 !important;color:#CBD9EE !important}
+html[data-theme="dark"] body.chatonly #chatStrip{background:#172236 !important;border-color:#2B3B55 !important;color:#CBDAF0 !important}
+html[data-theme="dark"] body.chatonly #chatStrip strong{color:#E8F0FB !important}
+html[data-theme="dark"] body.chatonly #chatStrip span{color:#A9BBD5 !important}
+html[data-theme="dark"] body.chatonly #chatStrip button{background:#22334E !important;border-color:#3B5276 !important;color:#D3E2F7 !important}
+html[data-theme="dark"] body.chatonly #chatInput{background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important}
+html[data-theme="dark"] body.chatonly #chatSend{background:linear-gradient(135deg,#5A82C2,#3A5E99) !important;color:#F6FAFF !important}
+html[data-theme="dark"] body.chatonly #chatStatus{border-top-color:#2A384E !important}
+html[data-theme="dark"] body.chatonly #chatStatus .stchip{background:#182233 !important;border-color:#33445F !important;color:#9FB1CC !important}
+html[data-theme="dark"] body.chatonly #chatStatus .stchip.on{background:#20344F !important;border-color:#43648F !important;color:#BFE0F2 !important}
+/* 暗色滚动条 */
+html[data-theme="dark"] *{scrollbar-color:#3B4C66 transparent}
+html[data-theme="dark"] ::-webkit-scrollbar-thumb{background:#3B4C66 !important;border-color:transparent !important}
+/* 高优先级补齐：覆盖 v233/纸感主题里带多个 id/class 的写死浅色 */
+html[data-theme="dark"] #chatBox #chatAttach,
+html[data-theme="dark"] #chatBox #chatStickerBtn,
+html[data-theme="dark"] body.chatonly #chatAttach,
+html[data-theme="dark"] body.chatonly #chatStickerBtn,
+html[data-theme="dark"] #chatBox #chatCfgBtn,
+html[data-theme="dark"] #chatHead #chatCfgBtn{
+  background:#1B2536 !important;border-color:#354660 !important;color:#C8D6EC !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatBox #chatAttach:hover,
+html[data-theme="dark"] #chatBox #chatStickerBtn:hover,
+html[data-theme="dark"] body.chatonly #chatAttach:hover,
+html[data-theme="dark"] body.chatonly #chatStickerBtn:hover{
+  background:#263A58 !important;border-color:#4C6895 !important;color:#EDF4FF !important;
+}
+html[data-theme="dark"] #chatCfg{background:#111826 !important;background-image:none !important}
+html[data-theme="dark"] #chatCfg .cfg-body{background:transparent !important;background-image:none !important}
+html[data-theme="dark"] #chatCfg .cfg-g,
+html[data-theme="dark"] #chatCfg .cfg-g.on{background:transparent !important;background-image:none !important}
+html[data-theme="dark"] #chatCfg .cfg-nav{
+  background:#0F1622 !important;background-image:none !important;border-color:#27354A !important;
+  box-shadow:none !important;
+}
+html[data-theme="dark"] #chatCfg .ghostb,
+html[data-theme="dark"] #chatCfg .cfgbtns button,
+html[data-theme="dark"] #chatCfg .cfgbtns .ghostb,
+html[data-theme="dark"] #chatCfg #persoUndo,
+html[data-theme="dark"] #chatCfg .cfg-nav button,
+html[data-theme="dark"] #chatCfg .comprow button{
+  background:#1A2435 !important;background-image:none !important;border-color:#34455F !important;
+  color:#C6D4EA !important;box-shadow:none !important;
+}
+html[data-theme="dark"] #chatCfg .ghostb:hover,
+html[data-theme="dark"] #chatCfg .cfgbtns button:hover,
+html[data-theme="dark"] #chatCfg .cfg-nav button:hover,
+html[data-theme="dark"] #chatCfg .comprow button:hover{
+  background:#243651 !important;border-color:#4A638C !important;color:#EEF4FF !important;
+}
+html[data-theme="dark"] #chatCfg .cfg-nav button.on,
+html[data-theme="dark"] #chatCfg .comprow button.on,
+html[data-theme="dark"] #chatCfg .on{
+  background:#2E4A75 !important;border-color:#5478AD !important;color:#F3F8FF !important;
+}
+html[data-theme="dark"] #chatCfg #chatCfgSave{background:linear-gradient(135deg,#5177B8,#365B95) !important;border-color:transparent !important;color:#F5F9FF !important}
+/* 审批卡 / 学习提示 / 日记说明等残留浅底 */
+html[data-theme="dark"] .approval-all{background:#2B2222 !important;border-color:#5A3D3D !important}
+html[data-theme="dark"] .approval-all b{color:#F0C9C4 !important}
+html[data-theme="dark"] .approval-all em{color:#C39A94 !important}
+html[data-theme="dark"] .approval-arm{background:#221D1D !important;border-color:#5C4141 !important}
+html[data-theme="dark"] .approval-arm span{color:#E0B8B2 !important}
+html[data-theme="dark"] .approval-arm-btns .ghostb{background:#1A2435 !important;border-color:#4A3A3A !important;color:#E0B8B2 !important}
+html[data-theme="dark"] .approval-warn{background:#2E2222 !important;border-color:#5A3C3C !important;color:#EDC0BA !important}
+html[data-theme="dark"] .drz-note{
+  background:repeating-linear-gradient(180deg,rgba(255,255,255,.035) 0 27px,rgba(255,255,255,.08) 27px 28px),#182132 !important;
+  border-color:#30415D !important;color:#C9D7EC !important;box-shadow:none !important;
+}
+html[data-theme="dark"] .drz-note b{color:#E8F0FB !important}
+html[data-theme="dark"] .drz-note-sub{color:#9AA9C1 !important}
+html[data-theme="dark"] .drz-note-tag{background:#263952 !important;color:#B9D0F2 !important}
+html[data-theme="dark"] .drz-pet{background:#22314A !important;color:#DCE8FB !important;box-shadow:0 0 0 4px rgba(143,179,238,.16) !important}
+/* 更多页：手账抽屉整页 + 纸张子页 */
+html[data-theme="dark"] #moreMenu.drawer{
+  background:linear-gradient(180deg,#1C2738 0%,#172131 48%,#131B28 100%) !important;
+  border-color:#2C3C54 !important;
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.06),inset 0 -3px 4px rgba(0,0,0,.35),
+    inset 0 0 0 1px rgba(255,255,255,.03),0 2px 3px rgba(0,0,0,.35),0 12px 24px -10px rgba(0,0,0,.75) !important;
+}
+html[data-theme="dark"] #moreMenu.drawer::before{
+  background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(0,0,0,.30)) !important;
+  box-shadow:0 1px 1px rgba(0,0,0,.4) !important;
+}
+html[data-theme="dark"] #moreMenu.drawer::after{
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(0,0,0,.22)) !important;
+  box-shadow:0 1px 2px rgba(0,0,0,.4) !important;
+}
+html[data-theme="dark"] .drz-note{
+  background:
+    repeating-linear-gradient(180deg,transparent 0 11px,rgba(255,255,255,.055) 11px 12px),
+    #1C293C !important;
+  border-left-color:#D98FA5 !important;
+  box-shadow:0 1px 1px rgba(0,0,0,.35),0 3px 6px -1px rgba(0,0,0,.5),0 10px 16px -8px rgba(0,0,0,.6) !important;
+}
+html[data-theme="dark"] .drz-note b{color:#EAF1FC !important;text-shadow:none !important}
+html[data-theme="dark"] .drz-note-sub{color:#9FB2CC !important}
+html[data-theme="dark"] .drz-note-tag{color:#F0B6C6 !important;background:rgba(242,160,174,.22) !important}
+html[data-theme="dark"] .drz-clip{background:linear-gradient(180deg,#596477,#343D4D) !important;box-shadow:0 1px 2px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.18) !important}
+html[data-theme="dark"] .drz-clip::after{background:#465061 !important}
+html[data-theme="dark"] .drz-card{
+  box-shadow:0 1px 1px rgba(0,0,0,.4),0 4px 7px -1px rgba(0,0,0,.5),0 11px 16px -10px rgba(0,0,0,.7) !important;
+  border:1px solid #31425B !important;
+}
+html[data-theme="dark"] .drz-card b{color:#E7EFFB !important}
+html[data-theme="dark"] .drz-card i{color:#9FB1CC !important}
+html[data-theme="dark"] .drz-fold{background:linear-gradient(315deg,#293850 0 50%,rgba(41,56,80,0) 50%) !important;box-shadow:inset 2px 2px 3px rgba(0,0,0,.45) !important}
+html[data-theme="dark"] .drz-course{
+  background:
+    repeating-linear-gradient(180deg,transparent 0 9px,rgba(143,179,238,.14) 9px 10px),
+    linear-gradient(160deg,#1E2D43,#162336) !important;
+}
+html[data-theme="dark"] .drz-mini-grid u{background:rgba(143,179,238,.45) !important}
+html[data-theme="dark"] .drz-due{background:linear-gradient(160deg,#33252E,#241B25) !important}
+html[data-theme="dark"] .drz-tape{
+  background:linear-gradient(180deg,rgba(96,108,130,.92),rgba(66,77,97,.78)) !important;
+  border-color:#4E607D !important;box-shadow:0 1px 2px rgba(0,0,0,.45) !important;
+}
+html[data-theme="dark"] .drz-note-card{background:linear-gradient(160deg,#212D40,#18202E) !important}
+html[data-theme="dark"] .drz-pen{background:linear-gradient(180deg,#7FA8D4,#4D739B 82%,#375777) !important}
+html[data-theme="dark"] .drz-pen::before{border-color:transparent transparent #2B4660 transparent !important}
+html[data-theme="dark"] .drz-pen u{background:linear-gradient(90deg,rgba(240,248,255,.65),rgba(180,202,228,.35)) !important}
+html[data-theme="dark"] .drz-row{
+  background:#1A2537 !important;border:1px solid #2D3D55 !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.35) !important;
+}
+html[data-theme="dark"] .drz-row:hover{background:#243651 !important;border-color:#40577A !important}
+html[data-theme="dark"] .drz-row span{color:#DCE7F7 !important}
+html[data-theme="dark"] .drz-row em{color:#93A6C2 !important}
+
+/* 纸感子页：课表（蓝格纸） */
+html[data-theme="dark"] .paper{
+  box-shadow:0 1px 1px rgba(0,0,0,.35),0 4px 8px -2px rgba(0,0,0,.5),0 14px 20px -12px rgba(0,0,0,.65) !important;
+  border:1px solid #2D3C53 !important;
+}
+html[data-theme="dark"] .paper::after{
+  background:linear-gradient(315deg,#29384E 0 50%,rgba(41,56,78,0) 50%) !important;
+  box-shadow:inset 2px 2px 3px rgba(0,0,0,.45) !important;
+}
+html[data-theme="dark"] .pp-head{border-bottom-color:#31425C !important}
+html[data-theme="dark"] .pp-head b{color:#E8F0FB !important}
+html[data-theme="dark"] .pp-tag{background:#203047 !important;border-color:#3B4F6C !important;color:#A9BCD8 !important}
+html[data-theme="dark"] .pp-hint{color:#8FA2BE !important}
+html[data-theme="dark"] .paper-cs{
+  background:
+    repeating-linear-gradient(180deg,transparent 0 19px,rgba(143,179,238,.14) 19px 20px),
+    repeating-linear-gradient(90deg,transparent 0 19px,rgba(143,179,238,.10) 19px 20px),
+    linear-gradient(165deg,#162235,#101823) !important;
+}
+html[data-theme="dark"] .cs-todaytag{background:#2A3548 !important;border-color:#475A77 !important;color:#C3D2E8 !important;box-shadow:none !important}
+html[data-theme="dark"] .cs-todaytag.dim{background:#1D2737 !important;border-color:#34445C !important;color:#8495B0 !important}
+html[data-theme="dark"] .csweekbar .cswb-nav,
+html[data-theme="dark"] .csweekbar .cswb-lab,
+html[data-theme="dark"] .csweekbar .cswb-all{background:#1B2739 !important;border-color:#394D6A !important;color:#C0D4F0 !important;box-shadow:none !important}
+html[data-theme="dark"] .csweekbar .cswb-hint{color:#93A6C2 !important}
+html[data-theme="dark"] .csbox{background:#1D2C41 !important;border-color:#365170 !important;border-left-color:#5C9CC4 !important;color:#C9D8EC !important;box-shadow:none !important}
+html[data-theme="dark"] .csbox b{color:#DDEBFC !important}
+html[data-theme="dark"] .csbox .cscp{color:#9BB0CA !important}
+html[data-theme="dark"] .csbox .cschip{background:rgba(120,170,214,.24) !important;color:#B9DAF4 !important}
+html[data-theme="dark"] .csday{color:#9FB2CC !important}
+html[data-theme="dark"] .csday.today{color:#E5B678 !important}
+html[data-theme="dark"] .ptab{background:#253247 !important;color:#C7B08A !important;border-color:#4C5F7D !important;box-shadow:none !important}
+html[data-theme="dark"] .ptab.today{background:#3B3121 !important;color:#F0C888 !important;border-color:#695234 !important}
+html[data-theme="dark"] .csrow{background:rgba(28,42,62,.92) !important;border-color:#334963 !important}
+html[data-theme="dark"] .csrow:hover{border-color:#4E6B91 !important;box-shadow:none !important}
+html[data-theme="dark"] .csrow::before{background:rgba(120,160,210,.45) !important}
+html[data-theme="dark"] .csrow .cst{color:#8CC4EC !important}
+html[data-theme="dark"] .csrow .csn{color:#E2EBF8 !important}
+html[data-theme="dark"] .csrow .csn small{color:#93A6C2 !important}
+html[data-theme="dark"] .csrow .csp{color:#8FA6BF !important}
+html[data-theme="dark"] .csrow .csx{color:#7E91AC !important}
+html[data-theme="dark"] .csrow.now{background:rgba(38,77,108,.55) !important}
+html[data-theme="dark"] .csrow.now .cst{color:#9DDDFF !important}
+html[data-theme="dark"] .csrow.next{background:rgba(74,56,30,.55) !important}
+html[data-theme="dark"] .csrow.next .cst{color:#F2C17B !important}
+html[data-theme="dark"] .csrow .csnx{background:rgba(224,150,46,.22) !important;color:#F2C17B !important}
+html[data-theme="dark"] .csrow.tba{background:rgba(29,37,49,.9) !important;border-left-color:#66758A !important}
+html[data-theme="dark"] .csrow.tba .cst{color:#93A3B8 !important}
+html[data-theme="dark"] .csundo{background:#2C261C !important;border-color:#5A4A32 !important;border-left-color:#C08B44 !important;color:#D9BE91 !important;box-shadow:none !important}
+html[data-theme="dark"] .csundo .csundo-t b{color:#F0C48A !important}
+html[data-theme="dark"] .csundo .csundo-x{color:#B59B73 !important}
+html[data-theme="dark"] .csdetail{background:linear-gradient(180deg,#1B2839,#15202F) !important;border-color:#3B4F6B !important;box-shadow:0 10px 26px -10px rgba(0,0,0,.75) !important}
+html[data-theme="dark"] .csd-head{border-bottom-color:#344761 !important}
+html[data-theme="dark"] .csd-head b{color:#D8C3A2 !important}
+html[data-theme="dark"] .csd-head button{color:#B8A382 !important}
+html[data-theme="dark"] .csd-name{color:#E9F1FC !important}
+html[data-theme="dark"] .csd-row em{color:#B4A180 !important}
+html[data-theme="dark"] .csd-row span{color:#D1DDEE !important}
+html[data-theme="dark"] .csd-actions{border-top-color:#33455E !important}
+html[data-theme="dark"] .csd-clock{background:#1D2A3C !important;border-color:#3E536F !important;color:#B8D2EC !important}
+html[data-theme="dark"] .csd-del{background:#2B2324 !important;border-color:#6C4646 !important;color:#E4B0AC !important}
+html[data-theme="dark"] .pp-form{background:linear-gradient(180deg,#1C2839,#172131) !important;border-color:#3E506A !important;box-shadow:0 6px 16px rgba(0,0,0,.6) !important}
+html[data-theme="dark"] .csaddcancel{background:#1D2A3C !important;border-color:#3B4E69 !important;color:#B7CBE6 !important}
+html[data-theme="dark"] .csr-nums span,
+html[data-theme="dark"] .csr-count,
+html[data-theme="dark"] .csr-src,
+html[data-theme="dark"] .csr-state,
+html[data-theme="dark"] .csr-flag{background:#1A2638 !important;border-color:#354963 !important;color:#B6CAE4 !important}
+html[data-theme="dark"] .csr-nums b,
+html[data-theme="dark"] .csr-count b,
+html[data-theme="dark"] .csr-src b{color:#DDEBFC !important}
+html[data-theme="dark"] .csr-diff i{background:#1A2638 !important;border-color:#354963 !important;color:#B6CAE4 !important}
+html[data-theme="dark"] .csr-diff i.k-add{background:#1D322B !important;border-color:#3A604F !important;color:#9AD5B7 !important}
+html[data-theme="dark"] .csr-diff i.k-chg{background:#332B1F !important;border-color:#635035 !important;color:#E5C188 !important}
+html[data-theme="dark"] .csr-diff i.k-del{background:#332325 !important;border-color:#644146 !important;color:#E5ADAA !important}
+html[data-theme="dark"] .csfile{background:#1B283A !important;border-color:#3C4F6B !important;color:#B8D3EE !important}
+html[data-theme="dark"] .csr-s{color:#C7D5E8 !important}
+html[data-theme="dark"] .csr-s b{color:#8CC4EC !important}
+html[data-theme="dark"] .csr-s i,
+html[data-theme="dark"] .csr-note,
+html[data-theme="dark"] .csr-more{color:#8FA2BE !important}
+html[data-theme="dark"] .csr-bad{background:#30241F !important;border-color:#5E4035 !important;color:#E0B59A !important}
+html[data-theme="dark"] .csr-bad b{color:#E8B9A0 !important}
+/* 纸感子页：随手记（暖横线纸） */
+html[data-theme="dark"] .paper-note{
+  background:
+    repeating-linear-gradient(180deg,transparent 0 21px,rgba(143,179,238,.13) 21px 22px),
+    linear-gradient(165deg,#172233,#111927) !important;
+  border-color:#2E3E55 !important;
+}
+html[data-theme="dark"] .paper-note::before{background:rgba(242,160,174,.45) !important}
+html[data-theme="dark"] .note-editor{background:#131C2A !important;border-color:#475B79 !important;box-shadow:0 0 0 3px rgba(143,179,238,.12) !important}
+html[data-theme="dark"] .note-editor input{color:#E8EEFA !important;border-bottom-color:#3A4D69 !important;background:transparent !important}
+html[data-theme="dark"] .note-editor input::placeholder{color:#7D8EA9 !important}
+html[data-theme="dark"] .note-editor .notebtn{background:linear-gradient(180deg,#6B8FC8,#496CA5) !important;color:#F5F9FF !important;box-shadow:none !important}
+html[data-theme="dark"] .note{background:transparent !important;border-bottom-color:#2F3F56 !important}
+html[data-theme="dark"] .note span{color:#D7E2F2 !important}
+html[data-theme="dark"] .note em{color:#8FA1BC !important}
+/* 其他子页：开关 / 设置 / 更新 / 倒数 / 错题 / 周报 / 任务 */
+html[data-theme="dark"] .swrow{background:#182233 !important;border-color:#30415A !important}
+html[data-theme="dark"] .swrow span{color:#E2EBF8 !important}
+html[data-theme="dark"] .swrow em{color:#93A6C2 !important}
+html[data-theme="dark"] .swrow input{outline-color:#4D6C99 !important;accent-color:#6B93D6 !important}
+html[data-theme="dark"] #autoTip{color:#A9BAD3 !important}
+html[data-theme="dark"] .setin,
+html[data-theme="dark"] .setta,
+html[data-theme="dark"] .mind-ta{background:#111926 !important;border-color:#33445E !important;color:#E8EEFA !important}
+html[data-theme="dark"] .setlab{color:#D2DEF1 !important}
+html[data-theme="dark"] .updhead,
+html[data-theme="dark"] .updrow,
+html[data-theme="dark"] .updman,
+html[data-theme="dark"] .updcard{background:#172233 !important;border-color:#30415A !important;color:#D6E2F3 !important;box-shadow:none !important}
+html[data-theme="dark"] .updhead b,
+html[data-theme="dark"] .updline b{color:#E8F0FB !important}
+html[data-theme="dark"] .updwhere,
+html[data-theme="dark"] .updline span{color:#93A6C2 !important}
+html[data-theme="dark"] .updrow button{background:#1E2E47 !important;border-color:#3C5273 !important;color:#D3E2F7 !important;box-shadow:none !important}
+html[data-theme="dark"] .updrow button#updOne,
+html[data-theme="dark"] .updrow button#updApply{background:linear-gradient(135deg,#5177B8,#365B95) !important;color:#F5F9FF !important;border-color:transparent !important}
+html[data-theme="dark"] .due,
+html[data-theme="dark"] .mk,
+html[data-theme="dark"] .mkit,
+html[data-theme="dark"] .wkitem,
+html[data-theme="dark"] .task,
+html[data-theme="dark"] #taskList > *,
+html[data-theme="dark"] #apList > *{background:#182334 !important;border-color:#2F4059 !important;color:#D5E1F3 !important;box-shadow:none !important}
+html[data-theme="dark"] .due b,
+html[data-theme="dark"] .mk b,
+html[data-theme="dark"] .task b{color:#E8F0FB !important}
+html[data-theme="dark"] .wk-mode button,
+html[data-theme="dark"] .wk-nav button,
+html[data-theme="dark"] .wk-tools button{background:#182334 !important;border-color:#33455F !important;color:#C5D5EB !important;box-shadow:none !important}
+html[data-theme="dark"] .wk-mode button.on{background:#2E4A75 !important;border-color:#5478AD !important;color:#F3F8FF !important}
+html[data-theme="dark"] .wk-tools button:hover{background:#243651 !important}
+html[data-theme="dark"] .wkb i{background:linear-gradient(180deg,#7FA6E0,#4F74B5) !important}
+html[data-theme="dark"] .wkb.today i{background:linear-gradient(180deg,#F2A7B8,#D97E96) !important}
+html[data-theme="dark"] .chips .chip,
+html[data-theme="dark"] .chips button{background:#1B2638 !important;border-color:#34465F !important;color:#B9CDEC !important}
+html[data-theme="dark"] #moreBody>.sub[data-sub="course"],
+html[data-theme="dark"] #moreBody>.sub[data-sub="note"]{
+  background:linear-gradient(180deg,#1B2536,#141C29) !important;
+  border:1px solid #2C3B52 !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),inset 0 -2px 5px rgba(0,0,0,.4) !important;
+}
+html[data-theme="dark"] #moreBody>.sub[data-sub="course"] .subback,
+html[data-theme="dark"] #moreBody>.sub[data-sub="note"] .subback{color:#B9C8DD !important}
+html[data-theme="dark"] #moreBody .empty{background:#182334 !important;border-color:#30415B !important;color:#96A7C2 !important;box-shadow:none !important}
+html[data-theme="dark"] .wk-mode{background:transparent !important}
+html[data-theme="dark"] .plug-group{background:#172233 !important;border-color:#30415A !important;color:#C8D7EC !important;box-shadow:none !important}
+html[data-theme="dark"] .plug-group em{background:#22344E !important;border-color:#3A4F6E !important;color:#BBD0EC !important}
+html[data-theme="dark"] [data-mact]{background:#1A2435 !important;border-color:#354660 !important;color:#C9D7EC !important;box-shadow:none !important}
+html[data-theme="dark"] .plug-top b{color:#E8F0FB !important}
+html[data-theme="dark"] .plug-top em{color:#93A6C2 !important}
+html[data-theme="dark"] .plug-desc{color:#A7B6CC !important}
+html[data-theme="dark"] .plug-hint{color:#8798B3 !important}
+html[data-theme="dark"] .plug-state{color:#84BFD8 !important}
+html[data-theme="dark"] .plugline{color:#C2D0E5 !important}
+html[data-theme="dark"] .task-h b{color:#E6EEFB !important}
+html[data-theme="dark"] .task-h em{color:#8FB3EE !important}
+html[data-theme="dark"] .task-m{color:#A7B6CC !important}
+html[data-theme="dark"] .task-b button{background:#263A58 !important;color:#CFE0F5 !important}
+html[data-theme="dark"] #miniChat input{background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important}
+html[data-theme="dark"] #miniSay{background:#1D2738 !important;color:#E7EEFA !important;border-color:#33445F !important;box-shadow:0 8px 22px -10px rgba(0,0,0,.65) !important}
+/* v242 dark end */

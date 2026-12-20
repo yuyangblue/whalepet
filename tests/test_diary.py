@@ -60,17 +60,35 @@ def test_diary_save_idempotent_companion_episode(domain_service):
     second = domain_service.apply(make_op("diary_save", day=day, messages=_chat()))
     assert second["ok"] is True
     assert second.get("already") is True
-    assert len(_active_memory(domain_service)) == 1
+    # v242：人格日记独立存 diary 域，不再写进长期记忆/memory.md，避免被当普通 episode 召回
+    assert _active_memory(domain_service) == []
+    assert "图论" not in domain_service._mem_file()
+    rec = domain_service._map("diary")[day]
+    assert rec["kind"] == "companion"
+    assert rec["diaryKey"] == "pet-diary:" + day
+    assert rec["day"] == day
+    assert "图论" in rec["text"]
+    assert rec["facts"].get("can_compose") is True
 
-    item = _active_memory(domain_service)[0]
-    assert item["kind"] == "episode"
-    assert item["diaryKind"] == "companion"
-    assert item["weight"] == 2
-    assert item["confidence"] == 0.72
-    assert "pet-diary" in item["tags"] and "companion" in item["tags"] and day in item["tags"]
-    assert item["diaryKey"] == "pet-diary:" + day
-    assert "图论" in item["text"]
-    assert "图论" in domain_service._mem_file()
+
+def test_legacy_memory_diary_migrates_to_diary_domain(domain_store, memory_files):
+    legacy = {
+        "id": "m_old_diary", "text": "今天图论作业写得有点累，不过最短路终于搞懂了，晚上聊了很多。",
+        "kind": "episode", "weight": 2, "confidence": 0.72,
+        "category": "pet_diary", "tags": ["pet-diary", "companion", "2026-12-20"],
+        "diaryKey": "pet-diary:2026-12-20", "diaryKind": "companion",
+        "diaryDay": "2026-12-20", "facts": {"can_compose": True}, "createdAt": "2026-12-20T22:00:00",
+    }
+    domain_store.replace_domain("memory", [legacy], source="test", bump=True)
+    domain_store.replace_domain("memory_file", "- " + legacy["text"], source="test", bump=True)
+    svc = DomainService(domain_store, mem_writer=lambda t: memory_files.append(t))
+    mem = svc._list("memory")
+    assert len(mem) == 1 and mem[0].get("deleted") is True
+    assert _active_memory(svc) == []
+    rec = svc._map("diary")["2026-12-20"]
+    assert rec["id"] == "m_old_diary" and rec["text"] == legacy["text"]
+    assert "图论" not in svc._mem_file()
+    assert all("图论" not in x for x in memory_files)
 
 
 def test_empty_chat_day_does_not_generate(domain_service):

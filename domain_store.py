@@ -184,6 +184,9 @@ DOMAINS = (
     # v192：性格四件套以前只在 data.json 里，谁后写谁赢；现在当正式域，
     # 由 `domain_service.persona_set` 在事务里改，独立窗和桌宠不会再互相盖掉。
     DomainSpec("persona", ("persona",), "blob"),
+    # v242：人格日记独立存 diary 域（key=YYYY-MM-DD），不再混进长期记忆/memory.md。
+    # 这样「它记得的事」只放长期事实，睡前日记不会被当成 episode 召回。
+    DomainSpec("diary", ("diary",), "map"),
 )
 SPECS = {s.name: s for s in DOMAINS}
 

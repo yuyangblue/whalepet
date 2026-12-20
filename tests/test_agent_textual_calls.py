@@ -102,3 +102,118 @@ def test_notools_brief_does_not_list_plugin_tool_names(monkeypatch):
     assert '没有挂任何可调用工具' in brief
     agent_brief = api._plugin_briefing()
     assert 'px_qq_qzone' in agent_brief  # 带工具的 Agent 轮仍能拿到工具名
+
+
+def _agent_api(monkeypatch, tool_runner):
+    class FakeHost:
+        def tool_specs(self):
+            return []
+
+    api = main.Api.__new__(main.Api)
+    api._agent_cancel = False
+    api._agent_busy = False
+    api._emit = lambda *a, **k: None
+    api._inject_system_prefix = lambda *a: None
+    api._inject_system_block = lambda *a: None
+    api._plugin_briefing = lambda: ''
+    api._agent_event = lambda e, target=None: None
+    api._run_tool = tool_runner
+    monkeypatch.setattr(main, 'PLUGIN_HOST', FakeHost())
+    monkeypatch.setattr(main, '_usage_record', lambda usage, model: {})
+    return api
+
+
+def test_looks_like_tool_promise_distinguishes_preamble_and_results():
+    for s in ('好的，我去查一下课表。', '稍等，我帮你看看。', '让我先看看你的记忆',
+              '我这就去帮你查一下', '我先查一下', '帮我看一下', '我确认一下课表',
+              '我去查一下，马上回来', '我查一下，好了告诉你'):
+        assert main._looks_like_tool_promise(s) is True, s
+    for s in ('我去休息了', '我看了你的记忆，里面写着高数', '我已经查到了，明天没课',
+              '我查了一下，明天没课', '今天天气不错', '我看了一下代码',
+              '我帮你找到了', '我确认一下，你是说明天吗？',
+              '让我看看，你今天没有待办。', '查好了，一切正常。'):
+        assert main._looks_like_tool_promise(s) is False, s
+
+
+def test_agent_worker_nudges_promise_then_executes_tool(monkeypatch):
+    seen = []
+    said = []
+
+    def fake_run_tool(name, args, target=None):
+        seen.append((name, args))
+        return {'ok': True, 'summary': 'TOOL:' + name}
+
+    api = _agent_api(monkeypatch, fake_run_tool)
+    api._agent_say = lambda text, target=None, req_id='': said.append(text)
+    calls = []
+
+    def fake_post(url, key, payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            return {'choices': [{'finish_reason': 'stop', 'message': {
+                'role': 'assistant', 'content': '好的，我去查一下你的待办。'}}]}
+        if len(calls) == 2:
+            return {'choices': [{'finish_reason': 'tool_calls', 'message': {
+                'role': 'assistant', 'content': '',
+                'tool_calls': [{'id': 'call1', 'type': 'function',
+                                'function': {'name': 'todo_list', 'arguments': '{}'}}]}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': '看完了，今天没有待办。'}}]}
+
+    api._post_chat = fake_post
+    api._agent_worker([{'role': 'user', 'content': '帮我看看待办'}], 'http://x/v1', 'k', 'm', {})
+    assert len(calls) == 3
+    second_msgs = calls[1]['messages']
+    assert any(m.get('role') == 'user' and '系统校验' in m.get('content', '')
+               for m in second_msgs)
+    third_msgs = calls[2]['messages']
+    assert any(m.get('role') == 'tool' and 'TOOL:todo_list' in m.get('content', '')
+               for m in third_msgs)
+    assert seen == [('todo_list', {})]
+    assert said == ['看完了，今天没有待办。']
+
+
+def test_agent_worker_stops_after_repeated_promises(monkeypatch):
+    said = []
+    api = _agent_api(monkeypatch, lambda name, args, target=None: {'ok': True, 'summary': 'ok'})
+    api._agent_say = lambda text, target=None, req_id='': said.append(text)
+    calls = []
+
+    def fake_post(url, key, payload):
+        calls.append(payload)
+        return {'choices': [{'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': '我先去查一下。'}}]}
+
+    api._post_chat = fake_post
+    api._agent_worker([{'role': 'user', 'content': '帮我看看'}], 'http://x/v1', 'k', 'm', {})
+    assert len(calls) == 3  # 首轮 + 最多 2 次续推，不无限循环
+    assert said and '没真正调起工具' in said[-1]
+
+
+def test_agent_worker_executes_textual_allowed_tool_outside_first_progressive_round(monkeypatch):
+    seen = []
+    said = []
+
+    def fake_run_tool(name, args, target=None):
+        seen.append((name, args))
+        return {'ok': True, 'summary': 'deleted'}
+
+    api = _agent_api(monkeypatch, fake_run_tool)
+    api._agent_say = lambda text, target=None, req_id='': said.append(text)
+    calls = []
+
+    def fake_post(url, key, payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            return {'choices': [{'finish_reason': 'stop', 'message': {
+                'role': 'assistant',
+                'content': '<tool name="todo_delete">{"keyword":"旧任务"}</tool>'}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': '删掉了。'}}]}
+
+    api._post_chat = fake_post
+    api._agent_worker([{'role': 'user', 'content': '删掉旧任务'}], 'http://x/v1', 'k', 'm', {})
+    first_tools = {((t.get('function') or {}).get('name')) for t in calls[0].get('tools') or []}
+    assert 'todo_delete' not in first_tools  # 渐进首轮没展开 schema，但标签子集允许调用
+    assert seen == [('todo_delete', {'keyword': '旧任务'})]
+    assert said == ['删掉了。']

@@ -43,7 +43,7 @@ UI_CONFIRM = {
     "persona_set", "todo_delete", "week_save", "mistake_add", "mistake_delete",
     "due_update", "due_delete", "course_add", "course_update", "course_delete",
     "due_add", "checkin_mark", "checkin_add", "schedule_add", "schedule_update",
-    "schedule_delete", "memory_add", "memory_delete", "goal_add", "goal_update",
+    "schedule_delete", "memory_add", "memory_delete", "memory_update", "goal_add", "goal_update",
     # v214：inbox_ack 只是本地已读收尾，不再弹确认卡；且值守已改为前端自动收尾。
 }
 

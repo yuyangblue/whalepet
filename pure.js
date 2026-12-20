@@ -8,8 +8,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  /* 只有真要动手的话才进 Agent 循环。 */
-  var TOOL_INTENT = /待办|任务|提醒|记下|记一下|记到|帮我记|打卡|打上卡?|帮我打卡|点一下卡|专注|倒数|日程|课表|加一条|加个|添加.{0,12}(?:任务|待办)|新建.{0,8}(?:任务|待办)|删掉|搜一下|搜搜|搜索|帮我查|查一下|读一下|读读|读给|念一遍|写个|写一个|写进|写到|记进|笔记|打开|列一下|目录|文件|目标|进度|定个|每天早上|每天晚上|每周|几点|有哪些|都有哪些/;
+  /* 只有真要动手的话才进 Agent 循环。v242：补上“看看/查查/整理/画像/换装”等自然说法，
+     否则会被纯流式闲聊接住，模型只能口头说“我去查一下”，没有工具循环下文。 */
+  var TOOL_INTENT = /待办|任务|提醒|记下|记一下|记到|帮我记|打卡|打上卡?|帮我打卡|点一下卡|专注|倒数|日程|安排|课表|课程|有(?:什么|哪些)课|下一?节|加一条|加个|添加.{0,12}(?:任务|待办)|新建.{0,8}(?:任务|待办)|删掉|删了|改掉|换掉|搜一下|搜下|搜搜|搜索|搜一搜|查一下|查查|查下|帮我查|帮我看|帮我看看|帮我找|看一下|看下|找一下|找找|检查一下|检查下|读一下|读读|读给|念一遍|联网|查资料|写个|写一个|写进|写到|记进|笔记|打开|列一下|目录|文件|目标|进度|定个|每天早上|每天晚上|每周|几点|多久|多少分钟|多少小时|多少个|有哪些|都有哪些|什么时候|总结|整理|统计|记录|复盘|周报|错题|刷题|换装|换衣服|衣服|穿搭|配色|画像|印象|记忆|了解我|学习报告|学习情况|学了什么|学了多久|干了什么|做了什么|记得我|还记得|(?:今天|现在|接下来|等会|待会|今晚).{0,8}(?:做什么|干什么|干嘛|做点啥|干点啥)|还有什么没做|还有哪些没做|还有啥没做|还有什么要做/;
 
   /* v161：本地意图。先排否定和情绪，再认明确的读写动作；
      读写之外的复杂说法仍交给 wantsTools / 模型。 */
@@ -516,11 +517,11 @@
     mistake: /错题|刷题|这道题|复习题|小测/,
     week: /这周|本周|上周|复盘|周报/,
     checkin: /打卡/,
-    memory: /长期记忆|记住我|偏好|习惯|我喜欢|我讨厌/,
+    memory: /长期记忆|记住我|偏好|习惯|我喜欢|我讨厌|记忆|画像|印象|了解我|日记/,
     file: /文件|笔记|打开文件|读一下文件|目录|pdf|word|excel|附件|文档|文件夹/,
     web: /搜|查资料|网页|链接|最新|新闻|搜一下|搜搜/,
     schedule: /定时|提醒规则|几点提醒我|每周提醒/,
-    course: /课表|组会|实验课|哪节课|下一节|排课/
+    course: /课表|课程|组会|实验课|哪节课|有什么课|有哪些课|下一节|排课/
   };
   function toolIntentTag(text) {
     var t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
@@ -547,13 +548,54 @@
     /只能先存着/, /先存着/, /等能用了(再|给你补)/, /补进今天/, /读不到课表/, /看不见课表/,
     /看不到课表/, /无法(读取|获取|访问|看到).{0,8}(课表|数据|记录|工具)/, /没有(学习|记录|课表|day_log|day_brief)工具/
   ];
+  /* v242：对齐 Hermes Agent 的 preamble-then-stop 处理。
+     弱模型常只回一句“好的，我去查一下/让我看看”就结束，既没调用工具也没下文。
+     识别这种“只承诺不动手”的短回复：流式轮升级到 Agent，Agent 轮则由后端续推重试。 */
+  var TOOL_PROMISE_RE = /^(?:稍等(?:一下)?|等一下|等我(?:一下)?|(?:让我|那我|我)?(?:先|再|这就|马上)?(?:去|来)?(?:帮你|给你|为你|帮我|给我)?)?(?:我)?(?:先|再|这就|马上|去|来)?(?:帮你|给你|为你|帮我|给我)?(?:查|看看|看一下|看下|看一眼|搜|找|打开|读|翻|确认|核实|处理|整理|记录|记一下|记下|改|写|设置|安排|发|检查|调用|试)/;
+  var TOOL_PROMISE_DONE_RE = /已经|查到了?|查过了?|看过了?|看完了?|搜到了?|找到了?|读完了?|确认了|结果是|显示|发现|完成了|搞定了|完毕|成功|没有找到|没找到|找不到|(?:查|看|搜|找|读|翻|试|检查|改|写|处理|确认|核实|记录|整理|发|安排|设置)(?:了|过|到|完|好|清楚|明白|妥)|完成/;
+  var TOOL_PROMISE_CLARIFY_RE = /^(?:我)?确认(?:一下|下)(?:你|您|是不是|是否)/;
+  var TOOL_PROMISE_WAIT_RE = /^(?:稍等(?:一下)?|等一下|等我(?:一下)?|马上回来|马上就好|马上来|很快|别急|一会儿|好了?告诉你|马上告诉你)$/;
+  function _promiseStripPunct(s) {
+    return String(s == null ? '' : s).replace(/[\s，,。.!！、:：；;~～-]+/g, '');
+  }
+  function _promiseStripAck(s) {
+    return String(s || '').replace(/^(?:好的?|好嘞|嗯+|行|可以|没问题|收到|明白)[，,。.!！、:：\s]*/, '');
+  }
+  function _promiseClause(s) {
+    var p = _promiseStripAck(_promiseStripPunct(s));
+    if (!p) return false;
+    if (TOOL_PROMISE_CLARIFY_RE.test(p) || TOOL_PROMISE_DONE_RE.test(p)) return false;
+    return TOOL_PROMISE_RE.test(p);
+  }
+  function looksLikeToolPromise(text) {
+    var raw = String(text == null ? '' : text).trim();
+    if (!raw) return false;
+    var t = _promiseStripAck(_promiseStripPunct(raw));
+    if (!t || t.length > 120) return false;
+    if (TOOL_PROMISE_CLARIFY_RE.test(t) || TOOL_PROMISE_DONE_RE.test(t)) return false;
+    if (!TOOL_PROMISE_RE.test(t)) return false;
+    // 多分句时，除了“承诺句”外如果还夹着正常结论（如“让我看看，你今天没课”），
+    // 就说明模型已经给了结果，不按空承诺处理。
+    var parts = raw.split(/[，,。；;！!？?\n]+/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return !!x; });
+    if (parts.length <= 1) return true;
+    for (var i = 0; i < parts.length; i++) {
+      if (_promiseClause(parts[i])) continue;
+      var cp = _promiseStripPunct(parts[i]);
+      if (TOOL_PROMISE_WAIT_RE.test(cp)) continue;
+      var c = _promiseStripAck(cp);
+      if (!c) continue;
+      return false;
+    }
+    return true;
+  }
   function escalateOnReply(text) {
     var t = String(text == null ? '' : text);
     if (!t) return false;
     for (var i = 0; i < REFUSE_PATTERNS.length; i++) {
       if (REFUSE_PATTERNS[i].test(t)) return true;
     }
-    return false;
+    return looksLikeToolPromise(t);
   }
 
   /* v199 F5：读类问句归类——代码层先跑对应本地读工具，把权威数字塞进上下文，
@@ -1349,8 +1391,108 @@
     return null;
   }
 
+  /* v242：早安/晚安触发判定。pure 层只算「该不该发」，不碰 DB。
+     opts: { morning, night, morningFrom, morningTo, nightFrom, nightTo, present, quiet, dayKey } */
+  function greetHm(s, fallback) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(s == null ? '' : s).trim());
+    if (!m) return fallback;
+    var h = Number(m[1]), mi = Number(m[2]);
+    if (!isFinite(h) || !isFinite(mi) || h < 0 || h > 23 || mi < 0 || mi > 59) return fallback;
+    return h * 60 + mi;
+  }
+  function greetDayKey(now) {
+    var d = now instanceof Date ? now : new Date(now);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function greetDue(now, state, opts) {
+    var o = opts || {};
+    if (o.quiet || !o.present) return '';
+    var d = now instanceof Date ? now : new Date(now);
+    var minutes = d.getHours() * 60 + d.getMinutes();
+    var day = o.dayKey || greetDayKey(d);
+    var st = state && typeof state === 'object' ? state : {};
+    if (o.morning !== false && st.m !== day) {
+      var mf = greetHm(o.morningFrom, 7 * 60), mt = greetHm(o.morningTo, 11 * 60);
+      if (minutes >= mf && minutes < mt) return 'morning';
+    }
+    if (o.night !== false && st.n !== day) {
+      var nf = greetHm(o.nightFrom, 22 * 60 + 30), nt = greetHm(o.nightTo, 23 * 60 + 30);
+      var inNight = nt > nf ? (minutes >= nf && minutes < nt) : (minutes >= nf || minutes < nt);
+      if (inNight) return 'night';
+    }
+    return '';
+  }
+
+  /* v242：把用户回答「今天学了什么」整理成 day_log 参数；识别常见时长说法与课程名。
+     返回 null 表示这条更像指令/无关话，不自动记。 */
+  function studyCnNumber(s) {
+    var map = { '半': 0.5, '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+    if (!s) return 0;
+    if (s.length === 1) return map[s] || 0;
+    if (s === '十') return 10;
+    if (s[0] === '十') return 10 + (map[s[1]] || 0);
+    if (s[s.length - 1] === '十') return (map[s[0]] || 0) * 10;
+    if (s.length >= 2 && s[1] === '十') return (map[s[0]] || 0) * 10 + (map[s[2]] || 0);
+    return 0;
+  }
+  function studyAnswerToLog(text, opts) {
+    var raw = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (raw.length < 2) return null;
+    if (/^(帮我|请|麻烦|把|打开|查一下|查查|提醒|记一下待办|定个|取消)/.test(raw)
+        && !/(学了|复习了|看了|做了|写了|背了|刷了|练了|读了|上课|作业|论文|实验)/.test(raw)) return null;
+    if (raw.length > 160) raw = raw.slice(0, 160);
+    var note = raw.length > 60 ? raw.slice(0, 60) : raw;
+    var mins = 0;
+    var hr = raw.match(/(\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|钟头|h\b|hr)/i);
+    if (hr) mins += Math.round(parseFloat(hr[1]) * 60);
+    var cnHr = raw.match(/([一二两三四五六七八九十]+)?\s*(?:个)?\s*(半)?\s*(?:小时|钟头)/);
+    if (!hr && cnHr && (cnHr[1] || cnHr[2])) {
+      mins += Math.round(((cnHr[1] ? studyCnNumber(cnHr[1]) : 0) + (cnHr[2] ? 0.5 : 0)) * 60);
+    }
+    var mi = raw.match(/(\d+)\s*(?:分钟|min\b)/i);
+    if (mi) mins += parseInt(mi[1], 10);
+    var cnMi = raw.match(/([一二两三四五六七八九十]+)\s*分钟/);
+    if (!mi && cnMi) mins += Math.round(studyCnNumber(cnMi[1]) * 60);
+
+    var body = raw.replace(/\d+(?:\.\d+)?\s*(?:个)?\s*(?:小时|钟头|分钟|h\b|hr\b|min\b)/gi, ' ')
+      .replace(/(?:[一二两三四五六七八九十]+\s*)?(?:个)?\s*(?:半)?\s*(?:小时|钟头)/g, ' ')
+      .replace(/[一二两三四五六七八九十]+\s*分钟/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (/(今天|今晚|白天|下午|晚上)?\s*(没怎么学|没有学|没学习|没学|没看|没写|摸鱼|摆烂)/.test(raw)
+        && !/(写完|做完|复习完|背完|刷完|练完)/.test(raw)) {
+      return { note: note, topics: [] };
+    }
+    var topics = [];
+    var courses = Array.isArray(opts && opts.courses) ? opts.courses : [];
+    courses.forEach(function (c) {
+      var name = String((c && c.name) || '').trim();
+      if (name.length >= 2 && raw.indexOf(name) >= 0 && topics.indexOf(name) < 0 && topics.length < 6) {
+        topics.push(name.slice(0, 12));
+      }
+    });
+    var lead = /^(今天|今晚|昨天|白天|上午|下午|晚上|我|刚才|刚刚|自习|学习|复习|预习|做了|写了|看了|学了|背了|刷了|练了|读了|上了|一点|一些|会儿|了|还|又|学|看|做|写|背|刷|练|读)+/;
+    var tail = /(了|一点|一些|一会儿|会儿|一阵|很久|挺久|来着|左右|吧|呀|啊|呢|。|，|,)+$/;
+    var stops = { '大概': 1, '大约': 1, '差不多': 1, '左右': 1, '可能': 1, '应该': 1, '然后': 1, '今天': 1, '晚上': 1 };
+    if (!topics.length) {
+      body.split(/[，,。；;、\n]|然后|还有|以及|顺便|和|跟|加/).forEach(function (part) {
+        part = String(part || '').replace(lead, '').replace(tail, '').trim();
+        if (part.length < 2 || part.length > 14 || stops[part]) return;
+        if (/^(没|没有|不|忘|不知道|玩|休息|摸鱼|摆烂|打游戏|刷视频)/.test(part)) return;
+        if (topics.indexOf(part) < 0 && topics.length < 6) topics.push(part);
+      });
+    }
+    if (!topics.length && !mins) {
+      if (!/(学|复习|看|做|写|背|刷|练|读|课|作业|论文|实验|英语|数学|编程|考试|没|忘|玩|休息|摆烂|摸鱼)/.test(raw)) return null;
+    }
+    var out = { note: note, topics: topics };
+    if (mins > 0) out.study_min = mins;
+    return out;
+  }
+
   return {
     RHYTHM: RHYTHM,
+    greetDue: greetDue,
+    studyAnswerToLog: studyAnswerToLog,
     proactivePick: proactivePick,
     rhythmState: rhythmState,
     rhythmDayKey: rhythmDayKey,
@@ -1385,7 +1527,7 @@
     mistakeReview: mistakeReview, mistakeDue: mistakeDue, mistakeStats: mistakeStats,
     notifySrcTag: notifySrcTag, notifyUnread: notifyUnread, notifyMerge: notifyMerge,
     notifyBubble: notifyBubble, notifyMissedSummary: notifyMissedSummary,
-    toolIntentTag: toolIntentTag, escalateOnReply: escalateOnReply, readQueryTag: readQueryTag,
+    toolIntentTag: toolIntentTag, escalateOnReply: escalateOnReply, looksLikeToolPromise: looksLikeToolPromise, readQueryTag: readQueryTag,
     patCooldown: patCooldown,
     courseReminder: courseReminder, jwglCard: jwglCard, jwglHeartbeat: jwglHeartbeat,
     qqFingerprint: qqFingerprint, qqWatermark: qqWatermark, qqTriage: qqTriage,

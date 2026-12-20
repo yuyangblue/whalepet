@@ -743,6 +743,50 @@ class DomainService:
         self._mem_writer = mem_writer
         # v191：目标写入要同步 goals.json 镜像
         self._goal_writer = goal_writer
+        # v242：旧版把人格日记放在 memory 域（category=pet_diary），启动时一次性迁到 diary 域
+        try:
+            self._migrate_legacy_diaries()
+        except Exception:
+            pass
+
+    def _migrate_legacy_diaries(self):
+        items = self._list('memory')
+        legacy = [it for it in items if isinstance(it, dict)
+                  and (it.get('category') == 'pet_diary' or it.get('diaryKey'))]
+        if not legacy:
+            return 0
+        days = self._map('diary')
+        moved = 0
+        for it in legacy:
+            day = str(it.get('diaryDay') or '')[:10]
+            dk = str(it.get('diaryKey') or '')
+            if not day and dk.startswith('pet-diary:'):
+                day = dk[len('pet-diary:'):len('pet-diary:') + 10]
+            if parse_day(day) is None:
+                day = today_key()
+            if day not in days:
+                days[day] = {
+                    'id': str(it.get('id') or new_id('diary')),
+                    'day': day,
+                    'diaryKey': dk or ('pet-diary:' + day),
+                    'kind': 'companion',
+                    'text': str(it.get('text') or ''),
+                    'facts': it.get('facts') if isinstance(it.get('facts'), dict) else {},
+                    'at': str(it.get('createdAt') or datetime.now().isoformat()),
+                }
+            if not it.get('deleted'):
+                it['deleted'] = True
+                it['deletedAt'] = datetime.now().isoformat()
+                moved += 1
+        if moved:
+            mem_file = mem_norm_text(mem_strip_deleted(self._mem_file(), items))
+            self.store.replace_domain('memory', items, source='migrate',
+                                      action='diary_separate', bump=True)
+            self.store.replace_domain('memory_file', mem_file, source='migrate',
+                                      action='diary_separate', bump=True)
+            self.store.replace_domain('diary', days, source='migrate',
+                                      action='diary_separate', bump=True)
+        return moved
 
     # ---------- 读域 ----------
     def _list(self, name):
@@ -2664,14 +2708,15 @@ class DomainService:
         day = str(op.get('day') or '')[:10]
         if parse_day(day) is None:
             day = today_key()
-        # v222：人格日记与“总结今天”分离；使用独立 key，避免覆盖旧的事务性日结。
+        # v222：人格日记与“总结今天”分离；v242 起直接存独立 diary 域，不再写进长期记忆。
         diary_key = 'pet-diary:' + day
-        items = self._list('memory')
-        for it in mem_active(items):
-            if str(it.get('diaryKey') or '') == diary_key:
-                return {'ok': True, 'already': True, 'id': it.get('id'),
-                        'summary': '今天的睡前日记已经留过了',
-                        'data': {'id': it.get('id'), 'diaryKey': diary_key, 'text': it.get('text')}}
+        days = self._map('diary')
+        old = days.get(day)
+        if isinstance(old, dict):
+            return {'ok': True, 'already': True, 'id': old.get('id'),
+                    'diaryKey': diary_key,
+                    'summary': '今天的睡前日记已经留过了',
+                    'data': {'id': old.get('id'), 'diaryKey': diary_key, 'text': old.get('text')}}
 
         facts_in = op.get('facts') if isinstance(op.get('facts'), dict) else {}
         messages = op.get('messages') if isinstance(op.get('messages'), list) else op.get('chat')
@@ -2684,34 +2729,19 @@ class DomainService:
             return {'ok': False, 'code': 'E_EMPTY_CHAT_DAY',
                     'err': '今天还没有足够的真实对话可写人格日记；事务总结请用“总结今天”'}
 
-        attrs = {
-            'kind': 'episode', 'weight': 2, 'confidence': 0.72,
-            'category': 'pet_diary',
-            'tags': ['pet-diary', 'companion', day], 'diaryKey': diary_key,
-            'diaryKind': 'companion', 'diaryDay': day, 'facts': facts,
+        rec = {
+            'id': new_id('diary'), 'day': day, 'diaryKey': diary_key,
+            'kind': 'companion', 'text': text, 'facts': facts,
+            'at': datetime.now().isoformat(),
         }
-        it = mem_add_item(items, text, 'pet_diary', attrs)
-        if it is None:
-            return {'ok': False, 'err': '日记没写进去'}
-        # 同名旧文本若已作为普通记忆存在，mem_add_item 会合并；这里强制保留 episode 语义。
-        it['kind'] = 'episode'
-        it['weight'] = 2
-        it['confidence'] = 0.72
-        it['category'] = 'pet_diary'
-        tags = it.get('tags') if isinstance(it.get('tags'), list) else []
-        it['tags'] = list(dict.fromkeys([str(x) for x in tags + ['pet-diary', 'companion', day]]))
-        it['diaryKey'] = diary_key
-        it['diaryKind'] = 'companion'
-        it['diaryDay'] = day
-        it['facts'] = facts
-
-        mem_file = self._mem_file()
-        line = mem_key(it.get('text'))
-        if line not in mem_lines(mem_file):
-            mem_file = re.sub(r'\s+$', '', mem_norm_text(mem_file)) + '\n- ' + line + '\n'
-        sync = self._save_memory(items, mem_file, 'diary_save', op.get('op_id'))
-        return {'ok': True, 'id': it.get('id'), 'diaryKey': diary_key,
-                'summary': text, 'data': {'id': it.get('id'), 'text': text, 'facts': facts},
+        days[day] = rec
+        saved = self.store.replace_domain('diary', days, source='learn_apply',
+                                          action='diary_save', note=str(op.get('op_id') or '')[:40],
+                                          bump=True)
+        sync = {'domain': 'diary', 'items': days, 'rev': int(saved.get('version') or 0),
+                'touched': [], 'kind': 'diary_save'}
+        return {'ok': True, 'id': rec['id'], 'diaryKey': diary_key,
+                'summary': text, 'data': {'id': rec['id'], 'text': text, 'facts': facts},
                 'sync': sync}
 
     @staticmethod

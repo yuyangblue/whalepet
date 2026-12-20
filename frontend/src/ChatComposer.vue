@@ -15,10 +15,10 @@
   <form id="chatInputRow" @submit.prevent="submit" @dragover.prevent="over = true" @dragleave="over = false"
     @drop.prevent="onDrop">
     <div ref="permRoot" class="perm-quick">
-      <button id="chatPermQuick" type="button" class="perm-qbtn" :class="[permMode, { open: permOpen }]"
-        :disabled="busy || permUnavailable" :title="permTitle" aria-haspopup="menu"
+      <button id="chatPermQuick" type="button" class="perm-qbtn" :class="[permMode, { open: permOpen, busy: busy, off: permUnavailable }]"
+        :title="permTitle" :aria-label="permTitle" aria-haspopup="menu"
         :aria-expanded="permOpen ? 'true' : 'false'" @click.stop="togglePermMenu">
-        <i class="perm-dot"></i><span>{{ permLabel }}</span><i class="perm-caret" aria-hidden="true"></i>
+        <i class="perm-dot"></i><span class="perm-short">{{ permShort }}</span>
       </button>
       <div v-if="permOpen" class="perm-pop" role="dialog" aria-label="快捷权限设置">
         <div class="perm-pop-h">
@@ -175,6 +175,13 @@ const permLabel = computed(() => ({
   custom: '部分免确认',
   all: '全部放行'
 }[permMode.value]))
+const permShort = computed(() => ({
+  loading: '…',
+  ask: '问',
+  daily: '免',
+  custom: '选',
+  all: '全'
+}[permMode.value]))
 const permTitle = computed(() => '点击选择桌宠权限（当前：' + permLabel.value + '）')
 const permHint = computed(() => ({
   loading: '读取当前策略',
@@ -193,8 +200,8 @@ async function refreshPermPolicy() {
   const api = approvalApi()
   if (!api?.approval_policy_get) {
     permUnavailable.value = true
-    // 页面挂载可能早于 pywebview 注入 api，稍后重试；就绪后会把按钮恢复可点。
-    if (permRetry++ < 8) setTimeout(refreshPermPolicy, 400)
+    // 页面挂载可能早于 pywebview 注入 api，持续退避重试；按钮本身仍可点开菜单。
+    if (permRetry++ < 80) setTimeout(refreshPermPolicy, Math.min(2500, 400 + permRetry * 80))
     return
   }
   permUnavailable.value = false
@@ -384,7 +391,10 @@ function togglePermMenu() {
   permOpen.value = !permOpen.value
   permConfirmAll.value = false
   permTip.value = ''
-  if (permOpen.value) void refreshPermPolicy()
+  if (permOpen.value) {
+    if (permUnavailable.value) permRetry = 0
+    void refreshPermPolicy()
+  }
 }
 
 function closePermMenu() {
