@@ -32,9 +32,12 @@ UI = "ui"
 PLUGIN_CONFIRM = {
     "app_open", "clip_set", "code_run", "fs_write", "fs_trash",
     "qq_send", "wx_send",
+    # v234：QQ 表情包发送/存表情包也要过确认卡
+    "qq_sticker_send", "qq_sticker_add",
     # 插件宿主对外暴露的是带 px_ 前缀的名字；两套都收，避免不同入口漏审批。
     "px_app_open", "px_clip_set", "px_code_run", "px_fs_write", "px_fs_trash",
     "px_qq_send", "px_wx_send",
+    "px_qq_sticker_send", "px_qq_sticker_add",
 }
 UI_CONFIRM = {
     "persona_set", "todo_delete", "week_save", "mistake_add", "mistake_delete",

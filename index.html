@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘</title>
-<link rel="stylesheet" href="style.css?b=301"><link rel="icon" href="assets/icon-whale.png?b=3">
+<link rel="stylesheet" href="style.css?b=306"><link rel="icon" href="assets/icon-whale.png?b=3">
 </head>
 <body>
 
@@ -83,12 +83,14 @@
         <div class="wx" id="wxBox" hidden><span id="wxIcon">·</span><span id="wxText">—</span></div>
       </div>
       <div id="wbtns">
-        <button class="wb" id="btnRole" title="角色：缩放 / 动作 / 换装" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        <!-- v235：换装 / 动作 / 消费记录从「⋯」里拿出来，常驻面板右上角 -->
+        <button class="wb" id="btnUsage" title="消费记录" aria-label="消费记录">¥</button>
+        <button class="wb" id="btnAct" title="让它做动作" aria-label="动作">▶</button>
+        <button class="wb" id="btnSkin" title="换皮肤" aria-label="换装">✿</button>
+        <button class="wb" id="btnRole" title="角色：缩放" aria-haspopup="menu" aria-expanded="false">⋯</button>
         <div id="roleMenu" role="menu" aria-label="角色" hidden>
           <button class="wb" id="btnZoomOut" role="menuitem" title="缩小角色">－</button>
           <button class="wb" id="btnZoomIn" role="menuitem" title="放大角色">＋</button>
-          <button class="wb" id="btnAct" role="menuitem" title="让它做动作">▶</button>
-          <button class="wb" id="btnSkin" role="menuitem" title="换皮肤">✿</button>
         </div>
         <button class="wb" id="btnPin" title="置顶">◎</button>
         <button class="wb" id="btnFold" title="收起面板">‹</button>
@@ -102,7 +104,7 @@
       <button class="tab" data-tab="focus"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-focus"></use></svg><span class="tab-tx">专注</span></button>
       <button class="tab" data-tab="todo"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-todo"></use></svg><span class="tab-tx">待办</span><span id="badge" hidden>0</span></button>
       <button class="tab" data-tab="more"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-more"></use></svg><span class="tab-tx">更多</span></button>
-      <button class="tab" data-tab="chat"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-chat"></use></svg><span class="tab-tx">聊天</span></button>
+      <button class="tab" data-tab="chat"><svg class="tab-ic" aria-hidden="true"><use href="#wp-i-chat"></use></svg><span class="tab-tx">聊天</span><span id="chatTabDot" class="tab-dot" hidden aria-label="有未读消息"></span></button>
     </nav>
 
     <div id="views">
@@ -596,8 +598,8 @@
             </div>
           </div>
           <div id="chatStrip">
-            <div><strong>下一步</strong> <span id="chatStripText">—</span></div>
-            <button id="chatStripBtn" type="button">查看今天</button>
+            <div class="cs-main"><strong class="cs-tag">下一步</strong><span id="chatStripText">—</span></div>
+            <button id="chatStripBtn" type="button">查看今天<span class="cs-arrow" aria-hidden="true">→</span></button>
           </div>
           <div id="chatMount"></div>
           <div id="chatCfg" hidden>
@@ -836,6 +838,7 @@
     <!-- 小窗底栏：左边一个消息气泡，右边时间框；点气泡才展开成输入行 -->
     <div id="miniBar" hidden>
       <div id="miniChat" class="on">
+        <span id="miniUnreadDot" class="mini-unread-dot" hidden aria-label="有未读消息"></span>
         <button id="miniSay" title="说一句"><i>✎</i><span>说一句…</span></button>
         <div class="row">
           <input id="miniInput" placeholder="说一句…" maxlength="200">
@@ -929,9 +932,10 @@
 <script src="assets/vendor/lunar.js"></script>
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
-<script src="pure.js?b=24"></script>
-<script src="webui/chat-view.js?b=25"></script>
-<script src="app.js?b=310"></script>
+<script src="pure.js?b=26"></script>
+<script src="webui/chat-view.js?b=28"></script>
+<script src="data.js?b=1"></script>
+<script src="app.js?b=319"></script>
 </body>
 </html>
 

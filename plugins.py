@@ -49,6 +49,7 @@ KNOWN_PERMS = {
     "net": "访问外网",
     "exec": "在本机执行子进程/脚本",
     "notify": "推送本地提醒",
+    "vision": "把图片交给当前配置的视觉模型识别",
 }
 
 
@@ -195,13 +196,30 @@ class PluginCtx:
             except Exception:
                 return {"_text": txt[:300]}
 
+    # ---- 视觉模型 ----
+    def vision(self, images, prompt="", max_tokens=900):
+        """把本机图片交给当前配置的视觉模型，返回 {'ok': True, 'text': ...}。
+
+        模型地址/密钥由主程序持有，插件只传图片路径和提示词。
+        """
+        fn = getattr(self.host, "vision", None)
+        if not callable(fn):
+            return {"ok": False, "summary": "当前版本没有接入视觉模型"}
+        try:
+            out = fn(images, prompt, max_tokens=max_tokens)
+            return out if isinstance(out, dict) else {"ok": False, "summary": "识图没有返回结果"}
+        except Exception as e:      # noqa: BLE001
+            self.log("[%s] vision 失败 %r" % (self.id, e))
+            return {"ok": False, "summary": "识图调用失败：%s" % str(e)[:160]}
+
 
 class PluginHost:
-    def __init__(self, dirs, settings_path, pet_eval=None, log=None):
+    def __init__(self, dirs, settings_path, pet_eval=None, log=None, vision=None):
         self.dirs = [Path(d) for d in dirs]
         self.settings_path = Path(settings_path)
         self.pet_eval = pet_eval or (lambda js: None)
         self.log = log or (lambda msg: None)
+        self.vision = vision
         self.meta = {}          # id -> manifest
         self.loaded = {}        # id -> ctx
         self._lock = threading.RLock()

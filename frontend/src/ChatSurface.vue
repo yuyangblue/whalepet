@@ -10,7 +10,10 @@
       </div>
       </ChatLog>
     </div>
-    <button id="chatNewMsg" type="button" :hidden="!unread" @click="scrollToEnd">有新消息 ↓</button>
+    <button id="chatNewMsg" type="button" :hidden="!showJump" :class="{ 'has-new': unread }"
+      :aria-label="unread ? '有新消息，回到底部' : '回到底部'" @click="scrollToEnd">
+      <i v-if="unread" class="jump-dot" aria-hidden="true"></i>{{ unread ? '有新消息' : '回到底部' }} <span class="jump-arrow" aria-hidden="true">↓</span>
+    </button>
   </div>
   <ChatComposer ref="composer" :show-chips="state.showChips" :empty="state.empty" :busy="state.busy"
     :can-stop="state.canStop" :on-send="actions.send" :on-stop="actions.stop" :on-sent="scrollAfterSend" />
@@ -26,6 +29,7 @@ defineProps<{ state: ChatSurfaceState; actions: ChatActions }>()
 const log = ref<HTMLDivElement>()
 const composer = ref<InstanceType<typeof ChatComposer>>()
 const unread = ref(false)
+const showJump = ref(false)
 /* v192：窗口刚打开时列表还停在顶部，历史一长就停在最老那条上。
    第一次填内容不管多长都先贴到底部，之后才按「原本是否在底部」决定跟不跟。 */
 let painted = false
@@ -35,13 +39,26 @@ function atEnd() {
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 48
 }
 
+function refreshJump() {
+  const el = log.value
+  showJump.value = !!el && el.clientHeight > 0 && !atEnd()
+}
+
 function onScroll() {
   if (atEnd()) unread.value = false
+  refreshJump()
 }
 
 function scrollToEnd() {
   if (log.value) log.value.scrollTop = log.value.scrollHeight
   unread.value = false
+  showJump.value = false
+}
+
+function setUnread(on: boolean) {
+  unread.value = !!on
+  if (on) showJump.value = true
+  else refreshJump()
 }
 
 async function scrollAfterSend() {
@@ -61,6 +78,7 @@ async function updateScroll(update: () => void, announcesMessage = true) {
   }
   /* 页面藏着时量不到高度（主窗还没切到聊天页），别当成「已经画过」 */
   if (log.value && log.value.clientHeight > 0) painted = true
+  refreshJump()
 }
 
 function quote(text: string) {
@@ -83,5 +101,5 @@ function pendingFiles() {
   return composer.value?.files?.slice() || []
 }
 
-defineExpose({ updateScroll, setDraft: (text: string) => composer.value?.setDraft(text), addFiles, pendingFiles })
+defineExpose({ updateScroll, setUnread, scrollToEnd, setDraft: (text: string) => composer.value?.setDraft(text), addFiles, pendingFiles })
 </script>

@@ -44,7 +44,7 @@ JWGL_HOME = os.environ.get('WHALEPET_JWGL_HOME') or 'https://jwgl.whu.edu.cn/'
 JWGL_KB_URLS = [os.environ.get('WHALEPET_JWGL_KB') or 'https://jwgl.whu.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default', 'https://jwgl.whu.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default']
 _JWGL_WIN = None
 _JWGL_LOCK = threading.Lock()
-_JWGL_STATE = {'state': 'idle', 'msg': '', 'items': 0, 'term': '', 'at': '', 'fresh': False}
+_JWGL_STATE = {'state': 'idle', 'msg': '', 'items': 0, 'term': '', 'at': '', 'atMs': 0, 'fresh': False}
 _JWGL_READY = threading.Event()
 _JWGL_WAIT = float(os.environ.get('WHALEPET_JWGL_WAIT') or 30)
 _JWGL_LOGIN_WAIT = float(os.environ.get('WHALEPET_JWGL_LOGIN_WAIT') or 320)
@@ -64,7 +64,10 @@ def _jwgl_set(state=None, msg=None, items=None, term=None):
             _JWGL_STATE["items"] = items
         if term is not None:
             _JWGL_STATE["term"] = term
+        # v238：保留旧的字符串时间给老前端，同时给数值时间戳供心跳兜底用。
+        # 老代码把 "HH:MM:SS" 当数字读，Number(...) 是 NaN，30 秒兜底其实一直没生效。
         _JWGL_STATE["at"] = time.strftime("%H:%M:%S")
+        _JWGL_STATE["atMs"] = time.time() * 1000
         return dict(_JWGL_STATE)
 
 def _workarea_for_point(cx, cy):
@@ -200,7 +203,13 @@ def _jwgl_open_window():
 
             def _closed():
                 globals()['_JWGL_WIN'] = None
-                _jwgl_set(msg='登录窗口已关闭')
+                with _JWGL_LOCK:
+                    cur = _JWGL_STATE.get('state')
+                # v238：登录途中关窗必须转 error，否则状态停在 login，前端一直显示「已等 x:xx」
+                if cur in ('opening', 'login', 'loading', 'query', 'reading'):
+                    _jwgl_set('error', '登录窗口已关闭，点「登录教务读取」再试一次')
+                else:
+                    _jwgl_set(msg='登录窗口已关闭')
 
             try:
                 w.events.closed += _closed
@@ -255,7 +264,7 @@ def _jwgl_wait_page(win, timeout=None):
     n = 0
     while time.time() - t0 < timeout:
         n += 1
-        if win is None:
+        if win is None or _JWGL_WIN is None:
             return False, "登录窗口被关掉了"
         try:
             url = str(win.get_current_url() or "")
@@ -280,6 +289,9 @@ def _jwgl_wait_page(win, timeout=None):
             if last != "login":
                 _jwgl_set("login", "在窗口里登录一次（账号密码、短信验证或智慧珞珈扫码都行）")
                 last = "login"
+            elif n % 6 == 0:
+                # v238：登录页每隔几秒刷新一次时间戳，别让前端心跳把「正在登录」误判成窗口关了
+                _jwgl_set(msg="在窗口里登录一次（账号密码、短信验证或智慧珞珈扫码都行）")
             time.sleep(0.8)
             continue
         if ready and not on_kb and not tried_reload and href and href != "about:blank":

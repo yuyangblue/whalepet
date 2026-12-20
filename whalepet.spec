@@ -29,6 +29,8 @@ a = Analysis(
         (str(BASE / "style.css"), "."),
         (str(BASE / "pure.js"), "."),
         (str(BASE / "app.js"), "."),
+        # v237：静态数据表从 app.js 抽出，需随包加载
+        (str(BASE / "data.js"), "."),
         # v169：Vue 消息流构建产物，独立目录随包离线加载
         (str(BASE / "webui"), "webui"),
         # 内置能力包（v128）：QQ / 微信消息桥，运行时按用户勾选加载

@@ -26,6 +26,21 @@ def test_qzone_auth_prefers_pskey_and_adds_o_uin():
     assert g_tk == str(qq.gtk("ps"))
 
 
+def test_qzone_auth_ignores_bkn_derived_from_plain_skey():
+    # LLBot 的 bkn 来自普通 skey，与 p_skey 算出的空间 g_tk 不同，不能用。
+    cookie = "p_skey=ps; skey=sk; p_uin=123456"
+    g_tk, _, _ = qq.qzone_auth(cookie, bkn="1262634842")
+    assert g_tk == str(qq.gtk("ps"))
+    assert g_tk != "1262634842"
+
+
+def test_qzone_auth_falls_back_to_bkn_without_cookie_key():
+    g_tk, skey, uin = qq.qzone_auth("p_uin=123456", bkn="1262634842")
+    assert g_tk == "1262634842"
+    assert skey == ""
+    assert uin == "o123456"
+
+
 def test_failed_onebot_status_is_not_success():
     # 只验证判定条件所依赖的业务返回结构，避免协议端 status=failed/retcode=0 被当成功。
     payload = {"status": "failed", "retcode": 0, "message": "Direct client not logged in", "data": None}

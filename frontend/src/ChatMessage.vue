@@ -2,7 +2,16 @@
   <div v-if="item.kind === 'user'" class="msg me" :class="{ cont: item.cont, editing }" :data-mid="item.id">
     <MessageEditor v-if="editing && item.id" :id="item.id" :text="item.text || ''" :after="after"
       :edit-request="editRequest" :save-edit="saveEdit" @cancel="$emit('cancel')" />
-    <template v-else><MessageActions role="me" :text="item.text || ''" @edit="$emit('edit')" />{{ item.text }}
+    <template v-else><MessageActions role="me" :text="item.text || ''" @edit="$emit('edit')" />
+      <div v-if="item.sticker" class="msg-sticker" :title="item.sticker.name">
+        <img v-if="item.sticker.thumb" :src="item.sticker.thumb" :alt="item.sticker.name" draggable="false">
+        <span v-else class="msg-sticker-ph">[表情包：{{ item.sticker.name }}]</span>
+      </div>
+      <div v-if="item.image" class="msg-image" :title="item.image.caption || '图片'">
+        <img :src="item.image.src" :alt="item.image.caption || '图片'" draggable="false">
+        <span v-if="item.image.caption">{{ item.image.caption }}</span>
+      </div>
+      <template v-if="!hideText(item)">{{ item.text }}</template>
       <div v-if="item.files && item.files.length" class="msg-files">
         <span v-for="f in item.files" :key="f.path" class="msg-file" :title="f.path" :data-path="f.path">
           {{ fileIcon(f) }} {{ f.name }} <i>{{ f.kb }}KB</i>
@@ -17,7 +26,16 @@
       <b role="button" tabindex="0" :aria-expanded="showThinking" @click="toggleThinking"
         @keydown.enter.prevent="toggleThinking" @keydown.space.prevent="toggleThinking">想过<span v-if="item.think.secs"> {{ item.think.secs }} 秒</span> ▸</b>
       <div class="thx">{{ item.think.text }}</div>
-    </div>{{ item.text }}
+    </div>
+    <div v-if="item.sticker" class="msg-sticker" :title="item.sticker.name">
+      <img v-if="item.sticker.thumb" :src="item.sticker.thumb" :alt="item.sticker.name" draggable="false">
+      <span v-else class="msg-sticker-ph">[表情包：{{ item.sticker.name }}]</span>
+    </div>
+    <div v-if="item.image" class="msg-image" :title="item.image.caption || '图片'">
+      <img :src="item.image.src" :alt="item.image.caption || '图片'" draggable="false">
+      <span v-if="item.image.caption">{{ item.image.caption }}</span>
+    </div>
+    <template v-if="!hideText(item)">{{ item.text }}</template>
   </div>
 
   <div v-else-if="item.kind === 'err'" class="msg err" :class="{ cont: item.cont }">{{ item.text }}</div>
@@ -70,5 +88,11 @@ const ICONS: Record<string, string> = {
 }
 function fileIcon(f: { kind?: string }) {
   return ICONS[String(f?.kind || 'other')] || ICONS.other
+}
+function hideText(it: ChatViewItem) {
+  const t = String(it.text || '').trim()
+  if (it.sticker && (!t || /^\[表情包[：:][^\]]*\]$/.test(t))) return true
+  if (it.image && (!t || /^\[图片/.test(t))) return true
+  return false
 }
 </script>

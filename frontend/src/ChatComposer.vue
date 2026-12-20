@@ -15,9 +15,10 @@
   <form id="chatInputRow" @submit.prevent="submit" @dragover.prevent="over = true" @dragleave="over = false"
     @drop.prevent="onDrop">
     <div ref="permRoot" class="perm-quick">
-      <button id="chatPermQuick" type="button" class="perm-qbtn" :class="permMode"
-        :disabled="busy || permUnavailable" :title="permTitle" @click.stop="togglePermMenu">
-        <i class="perm-dot"></i><span>{{ permLabel }}</span>
+      <button id="chatPermQuick" type="button" class="perm-qbtn" :class="[permMode, { open: permOpen }]"
+        :disabled="busy || permUnavailable" :title="permTitle" aria-haspopup="menu"
+        :aria-expanded="permOpen ? 'true' : 'false'" @click.stop="togglePermMenu">
+        <i class="perm-dot"></i><span>{{ permLabel }}</span><i class="perm-caret" aria-hidden="true"></i>
       </button>
       <div v-if="permOpen" class="perm-pop" role="dialog" aria-label="快捷权限设置">
         <div class="perm-pop-h">
@@ -48,9 +49,44 @@
         <div v-if="permTip" class="perm-tip">{{ permTip }}</div>
       </div>
     </div>
-    <button id="chatAttach" type="button" class="ghostb" title="加文件（也可以直接把文件拖进来）"
-      :disabled="busy" @click="pick">📎</button>
+    <button id="chatAttach" type="button" class="ghostb" title="加文件或图片（也可以直接拖进来、粘贴）"
+      aria-label="添加附件" :disabled="busy" @click="pick">📎</button>
     <input id="chatFile" ref="picker" type="file" multiple hidden @change="onPicked">
+    <div ref="stickerRoot" class="sticker-quick">
+      <button id="chatStickerBtn" type="button" class="ghostb sticker-btn" :class="{ open: stickerOpen }"
+        title="表情包（挑一张发出去；也能把自己的图存进表情包库）" aria-label="表情包" aria-haspopup="dialog"
+        :aria-expanded="stickerOpen ? 'true' : 'false'" :disabled="busy" @click.stop="toggleStickerMenu">☺</button>
+      <div v-if="stickerOpen" class="sticker-pop" role="dialog" aria-label="表情包">
+        <div class="sticker-pop-h">
+          <b>表情包</b>
+          <em v-if="stickers.length">{{ stickers.length }}<template v-if="stickerTotal && stickerTotal !== stickers.length"> / {{ stickerTotal }}</template> 张</em>
+          <span class="sticker-pop-sp"></span>
+          <button type="button" class="sticker-add-btn" :disabled="stickerUploading" @click="pickStickerFile">
+            {{ stickerUploading ? '正在存…' : '＋ 存表情' }}
+          </button>
+        </div>
+        <input ref="stickerPicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onStickerFilePicked">
+        <div v-if="stickerError" class="sticker-err">{{ stickerError }}</div>
+        <div v-else-if="stickerLoading && !stickers.length" class="sticker-empty">正在翻表情包…</div>
+        <div v-else-if="!stickers.length" class="sticker-empty">
+          <template v-if="stickerQuery">没找到「{{ stickerQuery }}」相关的表情包</template>
+          <template v-else>表情包库还是空的<br><i>点右上角「＋ 存表情」或让我把图存进来</i></template>
+        </div>
+        <div v-else class="sticker-grid">
+          <button v-for="s in stickers" :key="s.id || s.name" type="button" class="sticker-cell"
+            :title="s.name + (s.mood ? ' · ' + s.mood : '')" @click="sendSticker(s)">
+            <img v-if="stickerThumbs[s.id || '']" :src="stickerThumbs[s.id || '']" :alt="s.name" draggable="false">
+            <span v-else class="sticker-ph">{{ String(s.name || '表').slice(0, 3) }}</span>
+          </button>
+        </div>
+        <div class="sticker-foot">
+          <input v-model="stickerQuery" type="search" class="sticker-search" placeholder="搜表情，比如 开心 / 摸鱼 / 晚安"
+            aria-label="搜索表情包" maxlength="30" @input="onStickerQuery" @keydown.enter.prevent="loadStickers(true)">
+          <button v-if="stickerQuery" type="button" class="sticker-clear" title="清空搜索" @click="clearStickerQuery">×</button>
+        </div>
+        <div v-if="stickerNote" class="sticker-note">{{ stickerNote }}</div>
+      </div>
+    </div>
     <textarea id="chatInput" ref="input" v-model="draft" rows="1" placeholder="说点什么…"
       aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行" maxlength="400" @keydown="onKeydown"
       @paste="onPaste"></textarea>
@@ -64,7 +100,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watchPostEffect } from 'vue'
-import type { ChatFile } from './types'
+import type { ChatFile, ChatSticker } from './types'
+
+type StickerItem = ChatSticker & { caption?: string; scene?: string; category?: string; thumb?: string }
+type StickerApi = {
+  stickers_list?: (opts?: Record<string, unknown>) => Promise<{ ok?: boolean; items?: StickerItem[]; total?: number; err?: string }>
+  stickers_thumb?: (id: string) => Promise<{ ok?: boolean; dataUrl?: string; err?: string }>
+  stickers_upload?: (payload: Record<string, unknown>) => Promise<{ ok?: boolean; duplicate?: boolean; item?: StickerItem; summary?: string; err?: string }>
+}
 
 type ApprovalPolicy = {
   ok?: boolean
@@ -80,7 +123,7 @@ const props = defineProps<{
   empty: boolean
   busy: boolean
   canStop: boolean
-  onSend: (text: string, files?: ChatFile[]) => boolean
+  onSend: (text: string, files?: ChatFile[], sticker?: ChatSticker) => boolean
   onStop: () => void
   onSent: () => void
 }>()
@@ -91,6 +134,21 @@ const files = ref<ChatFile[]>([])
 const uploading = ref(false)
 const err = ref('')
 const over = ref(false)
+
+const stickerRoot = ref<HTMLElement | null>(null)
+const stickerPicker = ref<HTMLInputElement>()
+const stickerOpen = ref(false)
+const stickerLoading = ref(false)
+const stickerUploading = ref(false)
+const stickerError = ref('')
+const stickerNote = ref('')
+const stickerQuery = ref('')
+const stickerTotal = ref(0)
+const stickers = ref<StickerItem[]>([])
+const stickerThumbs = ref<Record<string, string>>({})
+let stickerSeq = 0
+let stickerSearchTimer = 0
+let stickerNoteTimer = 0
 
 const permRoot = ref<HTMLElement | null>(null)
 const permOpen = ref(false)
@@ -117,7 +175,7 @@ const permLabel = computed(() => ({
   custom: '部分免确认',
   all: '全部放行'
 }[permMode.value]))
-const permTitle = computed(() => '快捷设置桌宠自动执行权限')
+const permTitle = computed(() => '点击选择桌宠权限（当前：' + permLabel.value + '）')
 const permHint = computed(() => ({
   loading: '读取当前策略',
   ask: '最稳妥',
@@ -135,8 +193,11 @@ async function refreshPermPolicy() {
   const api = approvalApi()
   if (!api?.approval_policy_get) {
     permUnavailable.value = true
+    // 页面挂载可能早于 pywebview 注入 api，稍后重试；就绪后会把按钮恢复可点。
+    if (permRetry++ < 8) setTimeout(refreshPermPolicy, 400)
     return
   }
+  permUnavailable.value = false
   try {
     const r = await api.approval_policy_get()
     if (r && r.ok !== false) permPolicy.value = r
@@ -147,12 +208,15 @@ async function refreshPermPolicy() {
 }
 
 function onPywebviewReady() {
+  permRetry = 0
   void refreshPermPolicy()
+  if (stickerOpen.value) void loadStickers(true)
 }
 
 function onDocumentPointerDown(event: PointerEvent) {
-  if (!permOpen.value || !permRoot.value) return
-  if (!permRoot.value.contains(event.target as Node)) closePermMenu()
+  const target = event.target as Node
+  if (permOpen.value && permRoot.value && !permRoot.value.contains(target)) closePermMenu()
+  if (stickerOpen.value && stickerRoot.value && !stickerRoot.value.contains(target)) stickerOpen.value = false
 }
 
 onMounted(() => {
@@ -163,7 +227,158 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('pywebviewready', onPywebviewReady)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
+  if (stickerSearchTimer) window.clearTimeout(stickerSearchTimer)
+  if (stickerNoteTimer) window.clearTimeout(stickerNoteTimer)
 })
+
+function stickerApi() {
+  return window.pywebview?.api as unknown as StickerApi | undefined
+}
+
+function showStickerNote(text: string) {
+  stickerNote.value = text
+  if (stickerNoteTimer) window.clearTimeout(stickerNoteTimer)
+  stickerNoteTimer = window.setTimeout(() => { stickerNote.value = '' }, 3600)
+}
+
+async function fillThumbs(seq: number, list: StickerItem[]) {
+  const api = stickerApi()
+  if (!api?.stickers_thumb) return
+  const queue = list.filter(s => s.id && !stickerThumbs.value[s.id])
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < queue.length && seq === stickerSeq) {
+      const it = queue[cursor++]
+      try {
+        const r = await api.stickers_thumb!(it.id!)
+        if (seq !== stickerSeq) return
+        if (r?.ok && r.dataUrl) stickerThumbs.value = { ...stickerThumbs.value, [it.id!]: r.dataUrl }
+      } catch { /* 单张失败就留文字占位 */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker()))
+}
+
+async function loadStickers(force = false) {
+  const api = stickerApi()
+  if (!api?.stickers_list) {
+    stickerError.value = '这个版本还不能发表情包，重启一次'
+    return
+  }
+  const seq = ++stickerSeq
+  stickerLoading.value = true
+  stickerError.value = ''
+  try {
+    const r = await api.stickers_list({ query: stickerQuery.value.trim(), limit: 60 })
+    if (seq !== stickerSeq) return
+    if (!r?.ok) {
+      stickerError.value = r?.err || '表情包没读出来'
+      stickers.value = []
+      stickerTotal.value = 0
+      return
+    }
+    stickers.value = Array.isArray(r.items) ? r.items : []
+    stickerTotal.value = Number(r.total || stickers.value.length) || stickers.value.length
+    void fillThumbs(seq, stickers.value)
+  } catch (e) {
+    if (seq === stickerSeq) {
+      stickerError.value = '表情包没读出来：' + ((e as Error)?.message || e)
+      stickers.value = []
+    }
+  } finally {
+    if (seq === stickerSeq) stickerLoading.value = false
+  }
+  void force
+}
+
+function toggleStickerMenu() {
+  if (stickerOpen.value) {
+    stickerOpen.value = false
+    return
+  }
+  closePermMenu()
+  stickerOpen.value = true
+  stickerError.value = ''
+  void loadStickers()
+}
+
+function onStickerQuery() {
+  if (stickerSearchTimer) window.clearTimeout(stickerSearchTimer)
+  stickerSearchTimer = window.setTimeout(() => { void loadStickers() }, 260)
+}
+
+function clearStickerQuery() {
+  stickerQuery.value = ''
+  if (stickerSearchTimer) window.clearTimeout(stickerSearchTimer)
+  void loadStickers()
+}
+
+function pickStickerFile() {
+  if (!stickerUploading.value) stickerPicker.value?.click()
+}
+
+async function onStickerFilePicked() {
+  const el = stickerPicker.value
+  const f = el?.files?.[0]
+  if (!f) return
+  el.value = ''
+  if (!/^image\/(png|jpe?g|gif|webp)$/i.test(f.type) && !/\.(png|jpe?g|gif|webp)$/i.test(f.name)) {
+    stickerError.value = '只支持 PNG / JPG / GIF / WebP 图片'
+    return
+  }
+  if (f.size > 10 * 1024 * 1024) {
+    stickerError.value = '图片超过 10 MB，表情包库存不下'
+    return
+  }
+  const api = stickerApi()
+  if (!api?.stickers_upload) {
+    stickerError.value = '这个版本还不能存表情包，重启一次'
+    return
+  }
+  stickerUploading.value = true
+  stickerError.value = ''
+  try {
+    const b64 = await readB64(f)
+    const name = f.name.replace(/\.[^.]+$/, '').slice(0, 24) || '新表情'
+    const r = await api.stickers_upload({ name, filename: f.name, b64 })
+    if (!r?.ok) {
+      stickerError.value = r?.err || '没存进去'
+      return
+    }
+    showStickerNote(r.summary || (r.duplicate ? '库里已经有这张了' : '已存进表情包库：' + name))
+    stickerQuery.value = ''
+    await loadStickers()
+  } catch (e) {
+    stickerError.value = '存表情包失败：' + ((e as Error)?.message || e)
+  } finally {
+    stickerUploading.value = false
+  }
+}
+
+async function sendSticker(s: StickerItem) {
+  if (props.busy) return
+  let thumb = stickerThumbs.value[s.id || ''] || s.thumb || ''
+  if (!thumb && s.id) {
+    try {
+      const r = await stickerApi()?.stickers_thumb?.(s.id)
+      if (r?.ok && r.dataUrl) {
+        thumb = r.dataUrl
+        stickerThumbs.value = { ...stickerThumbs.value, [s.id]: r.dataUrl }
+      }
+    } catch { /* 没缩略图也能发 */ }
+  }
+  const st: ChatSticker = {
+    id: s.id || '', name: s.name || '表情包', mood: s.mood || '',
+    tags: Array.isArray(s.tags) ? s.tags : [], thumb
+  }
+  if (props.onSend(draft.value, files.value.slice(), st)) {
+    draft.value = ''
+    files.value = []
+    err.value = ''
+    props.onSent()
+    stickerOpen.value = false
+  }
+}
 
 function togglePermMenu() {
   permOpen.value = !permOpen.value

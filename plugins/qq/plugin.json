@@ -1,10 +1,10 @@
 {
   "id": "qq",
   "name": "QQ 消息与巡检",
-  "version": "1.9",
+  "version": "1.13",
   "kind": "im",
   "defaultOn": false,
-  "desc": "接本机 LLBot/NapCat 的 OneBot 接口：群/私聊新消息标明来源后进聊天记录与信箱，可查好友、群、历史，按群/私聊记录“上次成功总结到哪”的本地水位，并用登录态读 QQ 空间动态。总结水位与 QQ 已读红点完全分离，不调用 mark_* 接口。可设群免打扰：命中群的普通消息不实时推送，@你仍提醒，历史随时可主动翻。默认只读不发；关闭「只看不发」后助手可在发送确认卡通过后代发，收到自动回复需另开。",
+  "desc": "接本机 LLBot/NapCat 的 OneBot 接口：群/私聊新消息标明来源后进聊天记录与信箱，可查好友、群、历史，按群/私聊记录“上次成功总结到哪”的本地水位，并用登录态读自己或好友的 QQ 空间动态；v234 起还可在 QQ 发表情包、把最近 QQ 里的图片存进 LLBot 表情包库；v235 起空间说说会给出图片链接，可让桌宠直接看图；v238 起可在插件面板点「打开 LLBot / 登录 QQ」启动 LLBot（需配置路径）、打开 WebUI 并检查登录态，已登录会直接复用，扫码仍由你本人完成。总结水位与 QQ 已读红点完全分离，不调用 mark_* 接口。可设群免打扰：命中群的普通消息不实时推送，@你仍提醒，历史随时可主动翻。默认只读不发；关闭「只看不发」后助手可在发送确认卡通过后代发，收到自动回复需另开。",
   "config": [
     {
       "key": "port",
@@ -83,6 +83,26 @@
       "label": "空间接口（懂再改）",
       "default": "",
       "hint": "留空 = 用 h5.qzone.qq.com 的标准地址；只有抓包调试时才需要改"
+    },
+    {
+      "key": "stickerWebui",
+      "label": "表情包插件 WebUI 地址",
+      "default": "http://127.0.0.1:3080",
+      "hint": "LLBot 自带 WebUI 的本地地址；发 QQ 表情包、聊天发表情包和存表情包都走这个口子；桌宠「打开 LLBot / 登录 QQ」也用这个地址"
+    },
+    {
+      "key": "llbotExe",
+      "label": "LLBot 程序路径（可选）",
+      "default": "",
+      "hint": "填 LLBot.exe/NapCat 的完整路径；插件面板点「打开 LLBot / 登录 QQ」时桌宠会先启动它再打开 WebUI。留空则只打开 WebUI，需要你自己先启动 LLBot。登录/扫码仍由你本人在 LLBot 窗口完成；已登录的 QQ 会直接复用。"
+    },
+    {
+      "key": "stickerToken",
+      "label": "表情包 WebUI 口令（可空）",
+      "type": "password",
+      "default": "",
+      "secret": true,
+      "hint": "填 LLBot 的 data\\webui_token.txt 里的内容（不是网页登录密码）；留空会自动在常见安装位置找 webui_token.txt，读不到或鉴权失败时再粘到这里"
     }
   ],
   "permissions": [

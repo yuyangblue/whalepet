@@ -33,6 +33,7 @@ v133：从 v130 打包产物里的字节码逐函数反汇编、按语义重写�
 不再走 marshal 加载内核的启动器。改后端逻辑直接改这个文件。
 '''
 
+import base64
 import ctypes
 import ctypes.wintypes
 import datetime
@@ -49,6 +50,7 @@ import sys
 import threading
 import time
 import urllib.request
+import webbrowser
 import zipfile
 from pathlib import Path
 import webview
@@ -60,6 +62,10 @@ try:
     import whu_import
 except Exception:
     whu_import = None
+try:
+    import sticker_hub
+except Exception:
+    sticker_hub = None
 try:
     from plugins import PluginHost
 except Exception:
@@ -162,14 +168,16 @@ USAGE_WRITE_LOCK = threading.Lock()
 PENDING = {}
 APPROVE_TTL = 900
 
-# v200 F6-2：每 1k token 单价（元，估算用），按模型；未收录按 0 估算并在明细标注「未知价」。
-# 只存 token 计数，不存对话正文。
-USAGE_PRICE = {
-    'gpt-4o-mini': {'in': 0.00015, 'out': 0.0006},
-    'gpt-4o': {'in': 0.005, 'out': 0.015},
-    'gpt-3.5-turbo': {'in': 0.0005, 'out': 0.0015},
-}
+# v237：计价表与用量落盘已抽到 pricing.py / usage_store.py，这里只留可变绑定和薄转发。
+from pricing import (USAGE_PRICE, DEEPSEEK_PRICE, DEEPSEEK_ALIAS,
+                     deepseek_peak as _pricing_peak,
+                     deepseek_price as _pricing_ds_price,
+                     usage_price as _pricing_usage_price)
+from usage_store import UsageStore, merge_stream_usage as _store_merge_stream_usage
+
 USAGE_KEEP_DAYS = 30
+_USAGE_STORE = UsageStore(USAGE_FILE, USAGE_WRITE_LOCK, USAGE_KEEP_DAYS,
+                          USAGE_PRICE, DEEPSEEK_PRICE, DEEPSEEK_ALIAS)
 
 
 class _PageTextParser(html.parser.HTMLParser):
@@ -384,100 +392,32 @@ def save_files_cfg(patch):
         return {'ok': False, 'err': str(e)[:150], 'cfg': d}
 
 def _usage_load():
-    try:
-        if USAGE_FILE.exists():
-            raw = json.loads(USAGE_FILE.read_text(encoding='utf-8'))
-            if isinstance(raw, dict) and isinstance(raw.get('days'), dict):
-                return raw
-    except Exception:
-        pass
-    return {'days': {}}
+    _USAGE_STORE.file = USAGE_FILE
+    return _USAGE_STORE.load()
 
-def _usage_price(model, pt, ct):
-    price = USAGE_PRICE.get(str(model or '').lower())
-    if not price:
-        return 0.0, False
-    return pt / 1000 * price['in'] + ct / 1000 * price['out'], True
+def _deepseek_peak(when=None):
+    return _pricing_peak(when)
+
+def _deepseek_price(model, usage, when=None):
+    return _pricing_ds_price(model, usage, when, DEEPSEEK_PRICE, DEEPSEEK_ALIAS)
+
+def _usage_price(model, pt, ct, usage=None, when=None):
+    """按模型估算本轮费用，返回 (费用, 是否已知单价)。"""
+    return _pricing_usage_price(model, pt, ct, usage, when, USAGE_PRICE,
+                                DEEPSEEK_PRICE, DEEPSEEK_ALIAS, _deepseek_peak)
 
 def _usage_record(usage, model=''):
-    """把一轮响应的 token 计入当天；只存计数，不落对话正文。返回当天汇总。"""
-    usage = usage if isinstance(usage, dict) else {}
-    try:
-        pt = int(usage.get('prompt_tokens') or 0)
-        ct = int(usage.get('completion_tokens') or 0)
-        tt = int(usage.get('total_tokens') or (pt + ct))
-    except Exception:
-        pt = ct = tt = 0
-    if pt <= 0 and ct <= 0 and tt <= 0:
-        return _usage_summary()
-    cost, known = _usage_price(model, pt, ct)
-    today = time.strftime('%Y-%m-%d')
-    with USAGE_WRITE_LOCK:
-        data = _usage_load()
-        days = data['days']
-        cutoff = (datetime.datetime.now() - datetime.timedelta(days=USAGE_KEEP_DAYS)).date().isoformat()
-        for k in [k for k in days if k < cutoff]:
-            days.pop(k, None)
-        rec = days.setdefault(today, {'prompt': 0, 'completion': 0, 'total': 0,
-                                      'calls': 0, 'cost': 0.0})
-        rec['prompt'] += pt
-        rec['completion'] += ct
-        rec['total'] += tt
-        rec['calls'] += 1
-        rec['cost'] = round(float(rec.get('cost') or 0) + cost, 6)
-        rec['priceKnown'] = bool(rec.get('priceKnown') or known)
-        USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = USAGE_FILE.with_suffix('.json.tmp')
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-        os.replace(tmp, USAGE_FILE)
-    return _usage_summary()
+    _USAGE_STORE.file = USAGE_FILE
+    _USAGE_STORE.lock = USAGE_WRITE_LOCK
+    _USAGE_STORE.keep_days = USAGE_KEEP_DAYS
+    return _USAGE_STORE.record(usage, model, _usage_price)
 
 def _usage_summary():
-    data = _usage_load()
-    days = data['days']
-    today_d = datetime.date.today()
-    today = today_d.isoformat()
-    rec = days.get(today) or {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0,
-                              'cost': 0.0, 'priceKnown': False}
-
-    def _empty_bucket():
-        return {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0, 'cost': 0.0}
-
-    # v217：近 7 个自然日（含今天）合计，字符串 ISO 日期可直接按区间比较
-    week_start = (today_d - datetime.timedelta(days=6)).isoformat()
-    week = _empty_bucket()
-    week_known = False
-    for k, v in days.items():
-        if week_start <= k <= today and isinstance(v, dict):
-            for fld in ('prompt', 'completion', 'total', 'calls'):
-                week[fld] += int(v.get(fld) or 0)
-            week['cost'] += float(v.get('cost') or 0)
-            week_known = week_known or bool(v.get('priceKnown'))
-    week['cost'] = round(week['cost'], 4)
-
-    return {'date': today, 'prompt': rec.get('prompt', 0), 'completion': rec.get('completion', 0),
-            'total': rec.get('total', 0), 'calls': rec.get('calls', 0),
-            'cost': round(float(rec.get('cost') or 0), 4), 'priceKnown': bool(rec.get('priceKnown')),
-            'weekStart': week_start, 'weekEnd': today,
-            'week': week, 'weekPriceKnown': week_known,
-            'days': [{'date': k, 'prompt': v.get('prompt', 0), 'completion': v.get('completion', 0),
-                      'total': v.get('total', 0), 'calls': v.get('calls', 0),
-                      'cost': round(float(v.get('cost') or 0), 4)}
-                     for k, v in sorted(days.items())]}
-
+    _USAGE_STORE.file = USAGE_FILE
+    return _USAGE_STORE.summary()
 
 def _merge_stream_usage(holder, obj):
-    """从一个 SSE JSON chunk 里提取 usage。
-
-    带 stream_options.include_usage 时，末包 choices 为空、usage 为整轮总量；
-    不能因为 choices[0] 取不到就把 usage 一起跳过。后到的 usage 覆盖前者。
-    """
-    if isinstance(holder, dict) and isinstance(obj, dict):
-        u = obj.get('usage')
-        if isinstance(u, dict) and u:
-            holder.clear()
-            holder.update(u)
-    return holder
+    return _store_merge_stream_usage(holder, obj)
 
 def under_roots(path, cfg=None):
     '''把 path 落到白名单根目录里；相对路径按笔记库（没配就第一个根）解析。'''
@@ -501,11 +441,82 @@ def under_roots(path, cfg=None):
         except Exception:
             continue
 
-APP_VERSION = 'v231'
+# v237：图片处理已抽到 vision.py，这里保留常量/薄转发（测试 monkeypatch 兼容）
+from vision import (VISION_IMAGE_EXTS, VISION_MIME_BY_EXT, VISION_MAX_IMAGES,
+                    VISION_KEEP_IMAGE_TURNS, VISION_MAX_SIDE,
+                    image_bytes_data_url as _vision_bytes_impl,
+                    image_data_url as _vision_data_url_impl,
+                    expand_messages as _vision_expand_impl)
+
+
+def _vision_image_bytes_data_url(raw, mime='', max_side=VISION_MAX_SIDE):
+    return _vision_bytes_impl(raw, mime, max_side)
+
+
+def _vision_image_data_url(path, max_side=VISION_MAX_SIDE):
+    loader = sticker_hub.load_image_source if sticker_hub is not None else None
+    return _vision_data_url_impl(path, max_side, VISION_IMAGE_EXTS, VISION_MIME_BY_EXT, loader)
+
+
+def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VISION_KEEP_IMAGE_TURNS):
+    return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
+
+
+APP_VERSION = 'v238'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
 AGENT_TOOLS = [{'type': 'function', 'function': {'name': 'todo_add', 'description': '新增一条待办。用户说「记一下/别忘了/帮我记」时用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '待办内容，保留用户原话里的关键信息'}, 'date': {'type': 'string', 'description': '日期 YYYY-MM-DD；用户说今天/明天要换算好，没提到就不填'}, 'at': {'type': 'string', 'description': '要几点响就填 HH:MM（配 date），不需要到点提醒就不填'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'todo_list', 'description': '查看待办。用户问「我还有什么事/今天要做什么」时用。', 'parameters': {'type': 'object', 'properties': {'scope': {'type': 'string', 'enum': ['today', 'undone', 'all'], 'description': 'today 只看今天，undone 看所有没做完的，all 看全部'}}}}}, {'type': 'function', 'function': {'name': 'todo_done', 'description': '把某条待办标记完成。用户说「做完了/搞定/划掉」时用，按关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '待办里的关键词，能定位到唯一一条'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'todo_delete', 'description': '删掉某条待办。只有用户明确说「删掉/不用了」才用，别自己删。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'due_add', 'description': '加一个倒数日（考试、ddl、生日这种）。', 'parameters': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'date': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['name', 'date']}}}, {'type': 'function', 'function': {'name': 'day_brief', 'description': '汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_list', 'description': '看有哪些打卡任务、今天打卡了没有。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'checkin_mark', 'description': '给某个打卡任务打今天的卡。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '打卡任务名里的关键词'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'focus_start', 'description': '开始一轮专注（番茄钟）。用户说「开始专注/我要学 25 分钟/先一起写实验」时用；能对上待办就把任务名填进 task。', 'parameters': {'type': 'object', 'properties': {'minutes': {'type': 'number', 'description': '分钟数，默认 25'}, 'task': {'type': 'string', 'description': '要一起做的那条待办名（用户原话里的关键部分）'}}}}}, {'type': 'function', 'function': {'name': 'pet_state', 'description': '看它自己的状态：心情、好感、用户是否在电脑前、当前专注是否在跑。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_add', 'description': '加一条定时规则（到点它自己去做这件事）。用户说「每天/每周几点提醒我/帮我看看」时用。daily 只填 time；weekly 填 days+time；once 填 date+time；interval 填 every 分钟。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string', 'description': '规则名字，短一点，比如「晚上复盘」'}, 'kind': {'type': 'string', 'enum': ['daily', 'weekly', 'once', 'interval']}, 'time': {'type': 'string', 'description': 'HH:MM，24 小时制'}, 'date': {'type': 'string', 'description': 'kind=once 时的日期 YYYY-MM-DD'}, 'days': {'type': 'array', 'items': {'type': 'integer'}, 'description': 'kind=weekly 时用，1=周一 … 7=周日'}, 'every': {'type': 'integer', 'description': 'kind=interval 时的分钟间隔，最少 15'}, 'prompt': {'type': 'string', 'description': '到点要它做什么，一句话写清楚'}}, 'required': ['title', 'kind']}}}, {'type': 'function', 'function': {'name': 'schedule_list', 'description': '看现在有哪些定时规则。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'schedule_delete', 'description': '删掉一条定时规则，按名字关键词匹配。只有用户明确说「别提醒了/删掉」才用。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'memory_add', 'description': '把关于用户的一条长期事实写进记忆文件（memory.md）。只在用户讲了值得长期记住的事时用：习惯、偏好、身份、正在做的项目、明确要求你记住的事。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '一句话，写成陈述句，比如「周三下午有组会」'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'memory_list', 'description': '看记忆文件里现在写了什么。回答涉及用户过往偏好时先查。', 'parameters': {'type': 'object', 'properties': {}}}}, {'type': 'function', 'function': {'name': 'memory_delete', 'description': '删掉一条长期记忆。只有用户明确说「忘掉/删掉这条」才用；按关键词或 id 定位，多条对得上先让用户选。删除后旧文件和旧窗口不能再把它带回来。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string', 'description': '记忆内容里的关键词'}, 'id': {'type': 'string', 'description': 'memory_list 返回的 id，可空'}}}}}, {'type': 'function', 'function': {'name': 'goal_add', 'description': '记一个用户想达成的目标（长期一点的，比如「十二月把大英赛真题刷完」）。', 'parameters': {'type': 'object', 'properties': {'title': {'type': 'string'}, 'why': {'type': 'string', 'description': '为什么要做，用户原话里的动机'}, 'steps': {'type': 'array', 'items': {'type': 'string'}, 'description': '能拆出来的第一步、第二步'}}, 'required': ['title']}}}, {'type': 'function', 'function': {'name': 'goal_list', 'description': '看现在有哪些目标、各自进展到哪。', 'parameters': {'type': 'object', 'properties': {'status': {'type': 'string', 'enum': ['active', 'done', 'all']}}}}}, {'type': 'function', 'function': {'name': 'goal_update', 'description': '更新一个目标：标记某一步做完了、加一步、或者整条标成完成/暂停。按标题关键词匹配。', 'parameters': {'type': 'object', 'properties': {'keyword': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['active', 'done', 'paused']}, 'done_step': {'type': 'string', 'description': '把哪一步划掉，给步骤关键词'}, 'add_step': {'type': 'string', 'description': '再加一步'}}, 'required': ['keyword']}}}, {'type': 'function', 'function': {'name': 'web_search', 'description': '上网搜（SearXNG，失败自动回退 Bing/DuckDuckGo）。讲最新的、不确定的、要查资料的才用；自己的知识够就别搜。要读正文时把 read 设为 1-3，或再调 web_fetch。', 'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'n': {'type': 'integer', 'description': '要几条，默认 5，最多 8'}, 'read': {'type': 'integer', 'description': '顺手读前几条正文，0-3；默认 0 只看标题和摘要'}}, 'required': ['query']}}}, {'type': 'function', 'function': {'name': 'web_fetch', 'description': '打开一个网页链接读正文。用户贴了链接、或搜索摘要不够需要看原文时用；只支持 http/https。', 'parameters': {'type': 'object', 'properties': {'url': {'type': 'string', 'description': '完整链接，http:// 或 https://'}, 'max_chars': {'type': 'integer', 'description': '最多返回多少字，默认 6000，范围 1000-12000'}}, 'required': ['url']}}}, {'type': 'function', 'function': {'name': 'file_read', 'description': '读白名单目录里的文本文件（txt/md/py/json 这种）。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string', 'description': '绝对路径，或相对笔记库的路径'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'dir_list', 'description': '看白名单目录里有哪文件。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}}, 'required': ['path']}}}, {'type': 'function', 'function': {'name': 'file_write', 'description': '写一个文本文件（会覆盖）。只有用户明确让你写才调；执行前主人要点头。', 'parameters': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'text': {'type': 'string'}}, 'required': ['path', 'text']}}}, {'type': 'function', 'function': {'name': 'note_append', 'description': '往 Obsidian 笔记库的收件箱里追加一条笔记（不覆盖原文件，先要主人点头）。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '要记的内容，markdown'}, 'title': {'type': 'string', 'description': '标题日期之外的短名，可空'}}, 'required': ['text']}}}, {'type': 'function', 'function': {'name': 'focus_recall', 'description': '把用户刚说的「这轮学会了什么」写进最近一轮专注的回顾。只有用户明确讲学到了/想记下这轮收获时才用。', 'parameters': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': '用户原话里的收获，一两句'}}, 'required': ['text']}}}]
+
+# v234：LLBot 表情包插件（聊天/QQ 共用一份表情包库）
+AGENT_TOOLS += [
+    {'type': 'function', 'function': {
+        'name': 'sticker_list',
+        'description': ('看看/搜索本机 LLBot 表情包库里的表情包（名字、心情、标签、配字、id）。'
+                        '想发聊天表情包或 QQ 表情包前先用它挑，或者直接按 query/mood 交给 chat_sticker / qq_sticker_send。'),
+        'parameters': {'type': 'object', 'properties': {
+            'query': {'type': 'string', 'description': '想找的关键词，比如「开心」「摸鱼」「晚安」，可空'},
+            'mood': {'type': 'string', 'description': '心情/氛围，比如 happy、sad、无语，可空'},
+            'limit': {'type': 'integer', 'description': '最多列几张，默认 12，上限 40'},
+        }}}},
+    {'type': 'function', 'function': {
+        'name': 'chat_sticker',
+        'description': ('在当前桌宠聊天里发一张表情包（从本机 LLBot 表情包库挑一张直接发出去）。'
+                        '用户说「发个表情包/来个表情/斗图/用图回我」或情绪合适时用；'
+                        '可按 query（如「开心」「摸鱼」「加油」）或 mood 挑，不要一次连发多张；'
+                        '表情包库是空的或没找到会返回原因，别假装发出去了。'),
+        'parameters': {'type': 'object', 'properties': {
+            'query': {'type': 'string', 'description': '想要的画面/心情/配字关键词，可空（留空=随便挑一张）'},
+            'mood': {'type': 'string', 'description': '心情，可空'},
+            'id': {'type': 'string', 'description': 'sticker_list 返回的表情包 id；有 id 时优先用 id'},
+        }}}},
+    {'type': 'function', 'function': {
+        'name': 'sticker_save',
+        'description': ('把一张图片存进本机 LLBot 表情包库，以后聊天和 QQ 都能发。'
+                        '用户明确说「把这张存成表情包/存表情」时用；图片可以来自聊天附件路径、'
+                        '白名单里的本地文件路径，或一个 http(s) 图片链接。执行前主人要点头确认。'),
+        'parameters': {'type': 'object', 'properties': {
+            'path': {'type': 'string', 'description': '本地图片路径（聊天附件可直接用其 path）'},
+            'url': {'type': 'string', 'description': 'http(s) 图片链接'},
+            'name': {'type': 'string', 'description': '给表情包起的短名，可空（默认用文件名）'},
+            'mood': {'type': 'string', 'description': '心情，比如开心/happy，可空'},
+            'tags': {'type': 'string', 'description': '标签，逗号分隔，可空'},
+            'caption': {'type': 'string', 'description': '图上的配字或想用的配文，可空'},
+            'scene': {'type': 'string', 'description': '适用场景，比如聊天/学习/晚安，可空'},
+        }}}},
+    {'type': 'function', 'function': {
+        'name': 'image_see',
+        'description': ('看一张图片并告诉我图上有什么：本地路径、聊天附件路径、'
+                        'data:image/... 或 http(s) 图片链接都可以（QQ 空间 data.images 里的链接直接传进来）。'
+                        '用户让你看图、或你要确认表情包/空间图片内容时用；show=true 时把图也发到聊天里给用户看。'
+                        '看不清或打不开就如实说，别编画面。'),
+        'parameters': {'type': 'object', 'properties': {
+            'url': {'type': 'string', 'description': 'http(s) 图片链接或 data:image/...'},
+            'path': {'type': 'string', 'description': '本机图片路径（聊天附件 path 可直接用）'},
+            'prompt': {'type': 'string', 'description': '想让我重点看什么，可空；默认描述画面与文字'},
+            'show': {'type': 'boolean', 'description': '是否把这张图也发到聊天里给用户看，默认 false'},
+        }}}},
+]
 
 # v131：值守用的三个口子——判不判断、要不要吵醒人，交给模型，不写死在代码里
 AGENT_TOOLS += [
@@ -971,6 +982,8 @@ TOOL_ALWAYS = {
     'day_log', 'day_report',
     'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report',
     'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close',
+    # v235：看图是跨意图能力，聊着天贴张图/空间图片也要能看到
+    'image_see',
 }
 
 
@@ -1775,8 +1788,12 @@ def apply_window_hit_region(hwnd, cw, ch, ratio, rects, mask):
             _gdi32.DeleteObject(piece)
             ok_any = True
         if not ok_any:
+            # v235：宁可整窗可点，也别给一个空区域——空区域会让桌宠「看起来消失」。
             _gdi32.DeleteObject(region)
-            return False
+            full = _gdi32.CreateRectRgn(0, 0, cw, ch)
+            if not full:
+                return False
+            return bool(_u32.SetWindowRgn(hwnd, full, True))
         ok = _u32.SetWindowRgn(hwnd, region, True)
         if not ok:
             _gdi32.DeleteObject(region)
@@ -1839,6 +1856,7 @@ def clickthrough_loop(app_api):
     resized = False
     region_geom = None
     region_active_hwnd = None
+    last_region_apply = 0.0
     while True:
         time.sleep(poll)
         try:
@@ -1951,17 +1969,24 @@ def clickthrough_loop(app_api):
             # 首选窗口区域：WS_EX_TRANSPARENT 对非分层 WebView2 子窗口不可靠，
             # SetWindowRgn 裁掉透明空白后，系统会直接把点击路由给下层窗口。
             geom = (win_w, win_h, round(ratio, 3))
-            region_dirty = bool(getattr(app_api, 'hit_region_dirty', False))
-            if hwnd != region_active_hwnd or geom != region_geom or region_dirty:
+            # v235：展开/收起的那 700ms 里前端还在重排，别用中间态矩形重建窗口区域，
+            # 否则角色会被裁掉、看起来像「桌宠消失了」。这期间沿用旧区域（大窗区域会被
+            # 系统按新窗口尺寸裁掉，角色仍在），等 fitPet 报完新矩形再一次性切换。
+            mode_switching = (time.time() - float(getattr(app_api, '_last_mode_request', 0) or 0)) < 0.7
+            region_dirty = bool(getattr(app_api, 'hit_region_dirty', False)) and not mode_switching
+            geom_changed = hwnd != region_active_hwnd or geom != region_geom
+            now = time.time()
+            if not mode_switching and (geom_changed or (region_dirty and now - last_region_apply >= 0.12)):
                 region_ok = apply_window_hit_region(
                     hwnd, win_w, win_h, ratio, app_api.hit_rects, app_api.hit_mask
                 )
                 if region_ok:
-                    if hwnd != region_active_hwnd or geom != region_geom:
+                    if geom_changed:
                         _dbg('hit region %dx%d@%.2f rects=%d' % (win_w, win_h, ratio, len(app_api.hit_rects)))
                     region_active_hwnd = hwnd
                     region_geom = geom
                     app_api.hit_region_dirty = False
+                    last_region_apply = now
                     if on:
                         set_clickthrough(hwnd, False)
                         on = False
@@ -2612,8 +2637,18 @@ class Api:
                 by = int(self.py / (SCALE or 1)) + 20
                 bw, bh = 1000, 760
         else:
-            bx = int(os.environ.get('WHALEPET_CHAT_X', int(self.px / (SCALE or 1)) + 40))
-            by = int(os.environ.get('WHALEPET_CHAT_Y', int(self.py / (SCALE or 1)) + 20))
+            if 'WHALEPET_CHAT_X' in os.environ or 'WHALEPET_CHAT_Y' in os.environ:
+                bx = int(os.environ.get('WHALEPET_CHAT_X', int(self.px / (SCALE or 1)) + 40))
+                by = int(os.environ.get('WHALEPET_CHAT_Y', int(self.py / (SCALE or 1)) + 20))
+            else:
+                # v234：普通聊天窗也居中弹出；以前贴着桌宠偏在右下角，用户反馈像没居中。
+                try:
+                    wa = monitor_workarea_near(find_hwnd())
+                    bx = int(round(float(wa['x']) + (float(wa['w']) - CHAT_W) / 2.0))
+                    by = int(round(float(wa['y']) + (float(wa['h']) - CHAT_H) / 2.0))
+                except Exception:
+                    bx = int(self.px / (SCALE or 1)) + 40
+                    by = int(self.py / (SCALE or 1)) + 20
             bw, bh = CHAT_W, CHAT_H
         def _mk():
             try:
@@ -3081,7 +3116,7 @@ class Api:
                      'focus_start', 'focus_recall', 'plan_apply', 'day_log',
                      'sprint_start', 'sprint_day', 'sprint_check'}
     # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
-    FILE_CONFIRM = {'file_write', 'note_append'}
+    FILE_CONFIRM = {'file_write', 'note_append', 'sticker_save'}
     # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
     TOOL_CONFIRM = {'plugin_tool', 'ui_tool'}
     # v210：本机命令、后台长任务、插件开关走同一套确认卡。
@@ -3096,6 +3131,9 @@ class Api:
         if name == 'note_append':
             title = str(args.get('title') or '').strip()
             return '往笔记收件箱追加一条%s' % (('：' + title[:30]) if title else '')
+        if name == 'sticker_save':
+            who = str(args.get('name') or args.get('path') or args.get('url') or args.get('source') or '').strip()
+            return '把这张图存进 LLBot 表情包库%s' % (('：' + who[:46]) if who else '')
         text = str(args.get('text') or '').strip()
         tid = str(args.get('id') or '').strip()
         if not text and tid:
@@ -4174,6 +4212,95 @@ class Api:
             _dbg(f'chatkey decrypt failed: {e!r}')
             return ''
 
+    def _saved_chat_cfg(self):
+        '''读前端落盘的接口配置（base/model/临时 key），给不经过页面的后端调用用。'''
+        try:
+            p = _app_dir() / 'data.json'
+            data = json.loads(p.read_text(encoding='utf-8'))
+            cfg = data.get('chatCfg') if isinstance(data, dict) else None
+            return dict(cfg) if isinstance(cfg, dict) else {}
+        except Exception:
+            return {}
+
+    def vision(self, images, prompt='', max_tokens=900, cfg=None):
+        '''用当前聊天模型识图：images 是本机图片路径（单个或列表）。
+
+        返回 {'ok': True, 'text': ...} 或 {'ok': False, 'summary': ...}。
+        供截图插件（ctx.vision）等后端能力复用；密钥不出主进程。
+        '''
+        import urllib.error
+        merged = self._saved_chat_cfg()
+        if isinstance(cfg, dict):
+            merged.update(cfg)
+        base = str(merged.get('base') or '').strip()
+        key = str(merged.get('key') or '').strip() or self._secret_key()
+        model = str(merged.get('model') or '').strip() or 'deepseek-flash'
+        if not base:
+            return {'ok': False, 'summary': '还没填接口地址'}
+        if not key:
+            return {'ok': False, 'summary': '还没填 API Key'}
+        if isinstance(images, (str, os.PathLike)):
+            paths = [images]
+        elif isinstance(images, (list, tuple)):
+            paths = list(images)
+        else:
+            paths = []
+        blocks = []
+        errs = []
+        for p in paths[:VISION_MAX_IMAGES]:
+            data_url, err = _vision_image_data_url(p)
+            if err:
+                errs.append(err)
+                continue
+            blocks.append({'type': 'image_url', 'image_url': {'url': data_url}})
+        if not blocks:
+            return {'ok': False, 'summary': '没有可读的图片：%s' % (errs[0] if errs else '没有给图片路径')}
+        text_prompt = str(prompt or '').strip() or (
+            '请仔细看这张图片：先概括画面内容；如果是截图，请说明是什么界面、有哪些关键信息，'
+            '并把重要的文字和数字读出来。')
+        url = base.rstrip('/')
+        if not url.endswith('/chat/completions'):
+            url = url + '/chat/completions'
+        try:
+            mt = max(64, min(4000, int(max_tokens or 900)))
+        except Exception:
+            mt = 900
+        payload = {
+            'model': model,
+            'messages': [{'role': 'user', 'content': [{'type': 'text', 'text': text_prompt}] + blocks}],
+            'temperature': 0.2,
+            'max_tokens': mt,
+            'stream': False,
+        }
+        try:
+            data = self._post_chat(url, key, payload, timeout=120)
+        except urllib.error.HTTPError as e:
+            detail = ''
+            try:
+                detail = e.read().decode('utf-8', 'replace')[:240]
+            except Exception:
+                pass
+            hint = {400: '模型或接口不支持图片输入', 401: '密钥不对', 403: '没有权限',
+                    404: '地址或模型名不对', 413: '图片太大', 429: '太频繁或额度用完了'}.get(e.code, '')
+            _dbg('[vision] http %s %s' % (e.code, detail[:120]))
+            return {'ok': False, 'summary': ('HTTP %s %s %s' % (e.code, hint, detail)).strip()[:300]}
+        except Exception as e:
+            _dbg('[vision] fail %r' % (e,))
+            return {'ok': False, 'summary': '识图请求失败：%s' % str(e)[:160]}
+        try:
+            msg = (data.get('choices') or [{}])[0].get('message') or {}
+            text = str(msg.get('content') or '').strip()
+        except Exception:
+            text = ''
+        if not text:
+            _dbg('[vision] empty content raw=%s' % str(data)[:160])
+            return {'ok': False, 'summary': '视觉模型没返回内容'}
+        try:
+            _usage_record(data.get('usage'), model)
+        except Exception:
+            pass
+        return {'ok': True, 'text': text, 'model': model, 'images': len(blocks)}
+
     def presence(self):
         """js_api：全局键鼠空闲状态，给前端判断「人在不在电脑前」。
 
@@ -5074,7 +5201,7 @@ class Api:
             url = base.rstrip('/')
             if not url.endswith('/chat/completions'):
                 url = url + '/chat/completions'
-            payload = {'model': model, 'messages': messages or [], 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
+            payload = {'model': model, 'messages': _expand_vision_messages(messages or []), 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
             req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = json.loads(r.read().decode('utf-8', 'replace'))
@@ -5156,6 +5283,7 @@ class Api:
         url = base.rstrip('/')
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
+        messages = _expand_vision_messages(messages or [])
         # v216：纯流式闲聊轮也要知道 QQ 等插件的真实开关/连通口径，
         # 否则前端“这一轮没有工具”的提示会让模型把“能不能发 QQ”答死。
         try:
@@ -5433,7 +5561,11 @@ class Api:
                      'proc_list', 'proc_log', 'proc_stop',
                      # v211：学习自述只读汇总；教务状态/刷新/关闭直跑，打开登录走确认门
                      'day_report', 'sprint_report',
-                     'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close'}
+                     'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close',
+                     # v234：LLBot 表情包（sticker_save 在 _tool_backend 内走确认卡）
+                     'sticker_list', 'chat_sticker', 'sticker_save',
+                     # v235：看图（本地 / dataUrl / http(s) 链接）
+                     'image_see'}
     def _deepseek_search(self, query, n, read_n, cfg):
         """DeepSeek Search API 首选源。任何失败都返回 ([], 类别)，由旧搜索链静默兜底。"""
         import urllib.error
@@ -5636,6 +5768,108 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': '定位失败：%r' % (e,)}
         return {'ok': True}
+
+    # ---- v234：LLBot 表情包（聊天输入框选表情 / 存表情）----
+    def _sticker_conf(self):
+        cfg = {}
+        try:
+            if PLUGIN_HOST is not None:
+                q = PLUGIN_HOST.cfg_of('qq') or {}
+                for k in ('stickerWebui', 'stickerToken'):
+                    if q.get(k):
+                        cfg[k] = q.get(k)
+        except Exception:
+            pass
+        for ek, key in (('WHALEPET_LLBOT_WEBUI', 'stickerWebui'),
+                        ('WHALEPET_LLBOT_TOKEN', 'stickerToken')):
+            v = os.environ.get(ek)
+            if v:
+                cfg[key] = v
+        return cfg
+
+    def stickers_list(self, opts=None):
+        '''js_api：列出/搜索 LLBot 表情包库（元数据，不带图；缩略图另取）。'''
+        if sticker_hub is None:
+            return {'ok': False, 'err': '这个版本没带表情包模块，重新装一下', 'items': []}
+        if isinstance(opts, dict):
+            q = str(opts.get('query') or opts.get('q') or '').strip()[:60]
+            mood = str(opts.get('mood') or '').strip()[:24]
+            try:
+                lim = max(1, min(80, int(opts.get('limit') or 48)))
+            except Exception:
+                lim = 48
+        else:
+            q, mood, lim = str(opts or '').strip()[:60], '', 48
+        try:
+            got = sticker_hub.search_stickers(self._sticker_conf(), query=q, mood=mood, limit=lim)
+            return {'ok': True, 'items': got.get('items') or [], 'total': got.get('total') or 0,
+                    'moods': got.get('moods') or []}
+        except sticker_hub.StickerError as e:
+            return {'ok': False, 'err': str(e), 'items': [], 'total': 0, 'moods': []}
+        except Exception as e:
+            return {'ok': False, 'err': '读表情包列表失败：%s' % str(e)[:120],
+                    'items': [], 'total': 0, 'moods': []}
+
+    def stickers_thumb(self, sid):
+        '''js_api：取一张表情包的小缩略图 dataUrl（聊天/选择面板显示用，带内存缓存）。'''
+        sid = str(sid or '').strip()
+        if not sid:
+            return {'ok': False, 'err': '没给表情包 id'}
+        cache = getattr(self, '_st_thumbs', None)
+        if cache is None:
+            cache = {}
+            self._st_thumbs = cache
+        if sid in cache:
+            return {'ok': True, 'id': sid, 'dataUrl': cache[sid]}
+        if sticker_hub is None:
+            return {'ok': False, 'err': '这个版本没带表情包模块'}
+        try:
+            raw, mime = sticker_hub.get_sticker_bytes(sid, self._sticker_conf())
+            thumb = sticker_hub.thumb_data_url(raw, mime)
+        except sticker_hub.StickerError as e:
+            return {'ok': False, 'err': str(e)}
+        except Exception as e:
+            return {'ok': False, 'err': '读表情包缩略图失败：%s' % str(e)[:100]}
+        if not thumb:
+            return {'ok': False, 'err': '这张表情包太大，缩略图压不出来'}
+        if len(thumb) > 240000:
+            return {'ok': False, 'err': '这张表情包太大，缩略图压不出来'}
+        if len(cache) > 240:
+            cache.clear()
+        cache[sid] = thumb
+        return {'ok': True, 'id': sid, 'dataUrl': thumb}
+
+    def stickers_upload(self, payload=None):
+        '''js_api：从聊天输入框把本地图片存进 LLBot 表情包库。'''
+        if sticker_hub is None:
+            return {'ok': False, 'err': '这个版本没带表情包模块，重新装一下'}
+        p = payload if isinstance(payload, dict) else {}
+        b64 = str(p.get('b64') or p.get('dataUrl') or p.get('data') or '').strip()
+        if b64.startswith('data:'):
+            if ',' not in b64:
+                return {'ok': False, 'err': '图片内容不完整'}
+            b64 = b64.split(',', 1)[1]
+        try:
+            raw = base64.b64decode(re.sub(r'\s+', '', b64))
+        except Exception:
+            return {'ok': False, 'err': '图片内容解不开，再试一次'}
+        if not raw:
+            return {'ok': False, 'err': '图片内容是空的'}
+        if len(raw) > sticker_hub.MAX_BYTES:
+            return {'ok': False, 'err': '图片超过 10 MB，表情包库存不下'}
+        meta = {'name': p.get('name'), 'mood': p.get('mood'), 'tags': p.get('tags'),
+                'caption': p.get('caption'), 'scene': p.get('scene'),
+                'category': p.get('category')}
+        filename = str(p.get('filename') or 'sticker.png')[:120]
+        try:
+            res = sticker_hub.upload_sticker_bytes(raw, filename, meta, self._sticker_conf())
+        except sticker_hub.StickerError as e:
+            return {'ok': False, 'err': str(e)}
+        except Exception as e:
+            return {'ok': False, 'err': '存表情包失败：%s' % str(e)[:120]}
+        self._st_thumbs = {}
+        return {'ok': True, 'duplicate': bool(res.get('duplicate')),
+                'item': res.get('item') or {}, 'summary': res.get('message') or '存好了'}
 
     def export_all_data(self, run_async=False):
         '''js_api：全量导出（聊天原文 + 学习域 + 记忆 + data.json 快照），脱敏后打包 zip。
@@ -5881,6 +6115,78 @@ class Api:
                 return self.jwgl_close()
             if name == 'jwgl_open':
                 return self._host_confirm_or_run('jwgl_open', {}, win, cfg)
+            # ---- v235：看图（本地路径 / 聊天 dataUrl / http(s) 链接）----
+            if name == 'image_see':
+                src = str(args.get('url') or args.get('path') or args.get('source') or '').strip()
+                if not src:
+                    return {'ok': False, 'summary': '要给我看哪张图？给图片链接、dataUrl 或本机路径'}
+                data_url, err = _vision_image_data_url(src)
+                if err:
+                    return {'ok': False, 'summary': err}
+                seen = self.vision([data_url], prompt=str(args.get('prompt') or ''), max_tokens=800)
+                if not seen.get('ok'):
+                    return seen
+                text = str(seen.get('text') or '')
+                show = args.get('show') is True or str(args.get('show') or '').lower() in ('1', 'true', 'yes')
+                if show:
+                    self._emit('window.__petImage && window.__petImage(%s)'
+                               % json.dumps({'src': data_url, 'caption': '你让我看的这张图'},
+                                            ensure_ascii=False), win)
+                return {'ok': True, 'summary': text,
+                        'data': {'description': text, 'shown': bool(show)}}
+            # ---- v234：LLBot 表情包 ----
+            if name == 'sticker_list':
+                if sticker_hub is None:
+                    return {'ok': False, 'summary': '这个版本没带表情包模块，重新装一下'}
+                try:
+                    lim = max(3, min(40, int(args.get('limit') or 12)))
+                except Exception:
+                    lim = 12
+                try:
+                    got = sticker_hub.search_stickers(
+                        self._sticker_conf(),
+                        query=str(args.get('query') or args.get('q') or ''),
+                        mood=str(args.get('mood') or ''), limit=lim)
+                except sticker_hub.StickerError as e:
+                    return {'ok': False, 'summary': str(e)}
+                return {'ok': True, 'summary': sticker_hub.list_summary(got, lim), 'data': got}
+            if name == 'chat_sticker':
+                if sticker_hub is None:
+                    return {'ok': False, 'summary': '这个版本没带表情包模块，重新装一下'}
+                try:
+                    got = sticker_hub.pick_sticker(
+                        self._sticker_conf(), sid=str(args.get('id') or ''),
+                        query=str(args.get('query') or ''), mood=str(args.get('mood') or ''),
+                        return_thumb=True)
+                except sticker_hub.StickerError as e:
+                    return {'ok': False, 'summary': str(e)}
+                meta = got.get('meta') or {}
+                st = {'id': str(meta.get('id') or '')[:40], 'name': str(meta.get('name') or '表情包')[:40],
+                      'mood': str(meta.get('mood') or '')[:20],
+                      'tags': [str(x)[:20] for x in (meta.get('tags') or [])][:6],
+                      'thumb': str(got.get('thumb') or '')[:180000]}
+                self._emit('window.__petSticker && window.__petSticker(%s)'
+                           % json.dumps(st, ensure_ascii=False), win)
+                return {'ok': True, 'summary': '已发出表情包「%s」' % st['name'],
+                        'data': {'sticker': st}}
+            if name == 'sticker_save':
+                src = str(args.get('path') or args.get('url') or args.get('source') or '').strip()
+                if not src:
+                    return {'ok': False, 'summary': '要存哪张图？给我本地图片路径或 http(s) 图片链接'}
+                if cfg.get('autoApprove') or self.approval_allows_everything():
+                    return self._do_write('sticker_save', args, cfg)
+                desc = self._learn_desc('sticker_save', args)
+                rec = self.action_propose({
+                    'kind': 'sticker_save',
+                    'args': args,
+                    'desc': desc,
+                }, win=win)
+                if rec.get('ok'):
+                    return {'ok': False, 'need_approve': True,
+                            'token': rec.get('action_id') or '',
+                            'action_id': rec.get('action_id') or '',
+                            'summary': rec.get('summary') or (desc + '，等主人点头')}
+                return rec
         except Exception as e:
             _dbg(f'[tool] backend {name!s} fail {e!r}')
             return {'ok': False, 'summary': '工具出错：%s' % str(e)[:120]}
@@ -6114,6 +6420,23 @@ class Api:
             with p.open('a', encoding='utf-8') as f:
                 f.write(block)
             return {'ok': True, 'summary': '记进笔记收件箱了：%s' % p.name, 'data': {'path': str(p)}}
+        if name == 'sticker_save':
+            if sticker_hub is None:
+                return {'ok': False, 'summary': '这个版本没带表情包模块，重新装一下'}
+            src = str(args.get('path') or args.get('url') or args.get('source') or '').strip()
+            if not src:
+                return {'ok': False, 'summary': '没给图片：要本地图片路径或 http(s) 图片链接'}
+            meta = {'name': args.get('name'), 'mood': args.get('mood'), 'tags': args.get('tags'),
+                    'caption': args.get('caption'), 'scene': args.get('scene'),
+                    'category': args.get('category')}
+            try:
+                buf, filename = sticker_hub.load_image_source(src)
+                res = sticker_hub.upload_sticker_bytes(buf, filename, meta, self._sticker_conf())
+            except sticker_hub.StickerError as e:
+                return {'ok': False, 'summary': str(e)}
+            item = res.get('item') or {}
+            return {'ok': True, 'summary': res.get('message') or '存进表情包库了',
+                    'data': {'sticker': item, 'duplicate': bool(res.get('duplicate'))}}
         return {'ok': False, 'summary': '没有这个写操作'}
 
     def approve(self, token):
@@ -6214,7 +6537,7 @@ class Api:
         url = base.rstrip('/')
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
-        msgs = [dict(m) for m in messages]
+        msgs = _expand_vision_messages([dict(m) for m in messages])
         # v219：恒定的工具口径/防绕路规则前置（前缀缓存）；插件实时状态仍追加在后。
         base_filtered = _filter_tools_by_tag(cfg.get('tool_tag'), AGENT_TOOLS)
         progressive = (not bg) and len(base_filtered) > tcatalog.PROGRESSIVE_THRESHOLD
@@ -6584,6 +6907,95 @@ class Api:
             return {'ok': False, 'err': '插件宿主没起来'}
         PLUGIN_HOST.save_cfg(str(pid), cfg or {})
         return PLUGIN_HOST.status()
+
+    # ---------- v238：LLBot / QQ 登录助手 ----------
+    def _llbot_conf(self):
+        ''' QQ 插件配置 + 环境变量，给 WebUI 地址与可选的 LLBot 启动路径。 '''
+        cfg = {}
+        try:
+            if PLUGIN_HOST is not None:
+                q = PLUGIN_HOST.cfg_of('qq') or {}
+                for k in ('stickerWebui', 'stickerToken', 'llbotExe'):
+                    if q.get(k):
+                        cfg[k] = q.get(k)
+        except Exception:
+            pass
+        for ek, key in (('WHALEPET_LLBOT_WEBUI', 'stickerWebui'),
+                        ('WHALEPET_LLBOT_TOKEN', 'stickerToken'),
+                        ('WHALEPET_LLBOT_EXE', 'llbotExe')):
+            v = os.environ.get(ek)
+            if v:
+                cfg[key] = v
+        return cfg
+
+    def llbot_login_status(self):
+        ''' 只查状态，不启动进程、不碰登录凭据。 '''
+        if not PLUGIN_HOST:
+            return {'ok': False, 'loggedIn': False, 'msg': '插件宿主没起来'}
+        try:
+            one = next((x for x in (PLUGIN_HOST.status().get('items') or [])
+                        if x.get('id') == 'qq'), None)
+            if not one or not one.get('loaded'):
+                return {'ok': False, 'loggedIn': False,
+                        'msg': 'QQ 插件还没加载：先在插件面板打开开关，再检查登录状态'}
+            r = PLUGIN_HOST.call_tool('qq_status', {}) or {}
+        except Exception as e:
+            return {'ok': False, 'loggedIn': False,
+                    'msg': '检查失败：%s' % str(e)[:120]}
+        text = str(r.get('summary') or r.get('err') or r.get('msg') or '没拿到状态')
+        ok = bool(r.get('ok'))
+        return {'ok': ok, 'loggedIn': ok and ('登录的是' in text), 'msg': text}
+
+    def llbot_open(self):
+        ''' 用户点按钮时：按配置启动 LLBot（可选）+ 打开 WebUI + 回报登录态。
+
+        登录/扫码仍由用户本人在 LLBot 窗口完成；QQ 已登录时会直接复用登录态，
+        不会要求重新扫码。只有配置了 llbotExe 且当前未登录才会启动进程。
+        '''
+        conf = self._llbot_conf()
+        try:
+            webui = sticker_hub.webui_base(conf)
+        except Exception:
+            webui = 'http://127.0.0.1:3080'
+        status = self.llbot_login_status()
+        started = False
+        exe = str(conf.get('llbotExe') or '').strip().strip('"')
+        if exe and not status.get('loggedIn'):
+            p = Path(exe).expanduser()
+            if not p.is_file():
+                return {'ok': False, 'msg': 'LLBot 路径不存在：%s' % p,
+                        'webui': webui, 'started': False, 'loggedIn': False}
+            try:
+                flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | \
+                        getattr(subprocess, 'DETACHED_PROCESS', 0)
+                subprocess.Popen([str(p)], cwd=str(p.parent),
+                                 creationflags=flags, close_fds=True)
+                started = True
+            except Exception as e:
+                return {'ok': False, 'msg': '启动 LLBot 失败：%s' % str(e)[:120],
+                        'webui': webui, 'started': False, 'loggedIn': False}
+        opened = False
+        try:
+            webbrowser.open(webui)
+            opened = True
+        except Exception:
+            try:
+                os.startfile(webui)
+                opened = True
+            except Exception:
+                pass
+        if status.get('loggedIn'):
+            msg = 'QQ 已经登录：%s；已打开 LLBot WebUI' % status.get('msg')
+        elif started:
+            msg = ('已启动 LLBot 并打开 WebUI（%s）。请在窗口里扫码/登录；'
+                   '完成后点「检查登录状态」。' % webui)
+        else:
+            msg = ('已打开 LLBot WebUI（%s）。请确认 LLBot 已启动并登录；'
+                   '完成后点「检查登录状态」。想让桌宠自动启动，'
+                   '可在插件配置里填 LLBot 可执行文件路径。' % webui)
+        return {'ok': opened or started, 'msg': msg, 'webui': webui,
+                'started': started, 'opened': opened,
+                'loggedIn': bool(status.get('loggedIn'))}
 
     def plugin_reload(self):
         '''改完插件文件后重扫一遍：先全停，再按勾选加载。'''
@@ -7248,7 +7660,7 @@ def main():
     app_api = Api()
     if PluginHost:
         try:
-            PLUGIN_HOST = PluginHost([_app_dir() / 'plugins', BASE / 'plugins'], _app_dir() / 'plugins.json', pet_eval=(lambda js: _eval_async(_WINDOW, js)), log=_dbg)
+            PLUGIN_HOST = PluginHost([_app_dir() / 'plugins', BASE / 'plugins'], _app_dir() / 'plugins.json', pet_eval=(lambda js: _eval_async(_WINDOW, js)), log=_dbg, vision=app_api.vision)
             PLUGIN_HOST.seed(BASE / 'plugins')
             PLUGIN_HOST.discover()
             PLUGIN_HOST.apply_defaults()

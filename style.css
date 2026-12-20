@@ -129,6 +129,9 @@ body.collapsed #panel{display:none}
 #panel.tight #clockBox .hm #ss{display:none}
 #panel.tight #clockBox .dt{font-size:10px;margin-top:3px;white-space:nowrap;letter-spacing:0}
 #panel.tight #clockBox .dt b{margin-left:5px}
+/* v235：右上角常驻 7 个按钮，展开「⋯」后变 9 个；再收一档，别把 ✕ 顶出面板 */
+#panel.tight #wbtns:has(#roleMenu:not([hidden])){gap:2px}
+#panel.tight #wbtns:has(#roleMenu:not([hidden])) .wb{width:20px;height:22px;font-size:11px}
 .wb:hover{background:var(--soft);color:var(--blue-d)}
 .wb:active{transform:scale(.94)}
 #btnQuit:hover{background:rgba(229,138,156,.14);color:var(--pink)}
@@ -580,14 +583,20 @@ body.collapsed #petArea{flex:1 1 100%}
 }
 #usageBadge b{font-weight:600}
 #usageBadge span{color:var(--blue-d)}
+/* v235：ID 的 display:flex 会压掉 hidden，必须显式补一条，收起后小牌才真能藏住/点中 */
+#usageBadge[hidden],#usagePop[hidden]{display:none !important}
+body.collapsed #usageBadge{bottom:44px;z-index:8}
 #usagePop{
   position:absolute;bottom:34px;right:6px;z-index:7;min-width:150px;max-width:220px;
   background:rgba(255,255,255,.96);border:1px solid var(--line);border-radius:12px;
   padding:8px 10px;box-shadow:0 6px 18px -6px rgba(40,60,90,.35);font-size:10px;line-height:1.6;
 }
+/* 从面板右上角 ¥ 打开时，浮层贴着 #head 下方，不再跑到宠物区底部 */
+#usagePop.at-head{top:34px;right:8px;bottom:auto;z-index:9}
 #usagePop .up-head{font-weight:600;margin-bottom:2px}
 #usagePop .up-row{display:flex;justify-content:space-between;gap:10px}
 #usagePop .up-note{color:var(--mute);margin-top:3px}
+#btnUsage{color:var(--blue-d);font-weight:600}
 #fxFloat[hidden]{display:none}
 #fxFloat b{font-size:11px;font-variant-numeric:tabular-nums;letter-spacing:.2px}
 #fxFloat span{font-size:9px;color:var(--mute)}
@@ -2369,7 +2378,6 @@ body.chatonly .cfg-toggles .stchip.on{
   background:#E8F3F7;border-color:#BFD9E4;color:#25576B;font-weight:600;
 }
 /* 宽窗/拉大后设置浮层要铺满视口，别只占上一次窗口的高度 */
-body.chatonly #chatCfg{min-height:100vh}
 body.chatonly #chatCfg{position:fixed;inset:0;height:100vh;min-height:100vh}
 
 /* ===== v142 专注结束三选一 / 本周 / 历史 / 周报导航 ===== */
@@ -4610,18 +4618,42 @@ body.chatonly #chatScroll,body.chatonly #chatWrap,body.chatonly .chat-input-card
 }
 .approval-box.is-all{border-color:rgba(180,87,75,.28)}
 
-/* v227 聊天输入区权限快捷菜单 */
-.perm-quick{position:relative;flex:0 0 auto;display:flex;align-items:flex-end}
-.perm-qbtn{
-  display:inline-flex;align-items:center;gap:5px;max-width:112px;height:30px;
+/* v233 聊天输入区：附件与权限统一 34px 胶囊按钮；权限可点击展开选择 */
+#chatInputRow{align-items:center}
+#chatBox #chatInputRow,body.chatonly #chatInputRow{align-items:center}
+#chatInput{min-height:34px;box-sizing:border-box}
+#chatSend{height:34px;padding:0 14px;line-height:1;box-sizing:border-box}
+#chatAttach{
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:34px;height:34px;min-width:34px;padding:0;box-sizing:border-box;
   border:1px solid var(--c-line-solid,#E4D8C7);border-radius:999px;
-  background:rgba(255,255,255,.78);color:var(--c-ink-2,#5D5347);
-  padding:0 9px;font:inherit;font-size:10.5px;line-height:1;cursor:pointer;white-space:nowrap
+  background:#fff;color:var(--c-ink-2,#5D5347);font-size:16px;line-height:1;cursor:pointer;
+  transition:border-color .15s,background .15s,box-shadow .15s;
 }
-.perm-qbtn:hover{background:#fff;border-color:rgba(59,94,168,.32)}
+#chatAttach:hover:not(:disabled){border-color:rgba(59,94,168,.38);background:#fff;box-shadow:0 2px 8px rgba(59,94,168,.12)}
+#chatAttach:disabled{opacity:.5;cursor:default}
+body.chatonly #chatAttach,#chatBox #chatAttach{
+  width:34px;height:34px;min-width:34px;padding:0;border-radius:999px !important;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.perm-quick{position:relative;flex:0 0 auto;display:flex;align-items:center}
+.perm-qbtn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:128px;height:34px;
+  border:1px solid var(--c-line-solid,#E4D8C7);border-radius:999px;
+  background:#fff;color:var(--c-ink-2,#5D5347);
+  padding:0 11px;font:inherit;font-size:11px;line-height:1;cursor:pointer;white-space:nowrap;
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+.perm-qbtn:hover:not(:disabled),.perm-qbtn.open{background:#fff;border-color:rgba(59,94,168,.38);box-shadow:0 2px 8px rgba(59,94,168,.12)}
 .perm-qbtn:disabled{opacity:.55;cursor:not-allowed}
 .perm-qbtn span{overflow:hidden;text-overflow:ellipsis}
 .perm-dot{width:6px;height:6px;border-radius:50%;background:#B7AD9F;flex:0 0 auto}
+.perm-caret{
+  width:6px;height:6px;flex:0 0 auto;opacity:.55;
+  border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
+  transform:rotate(45deg) translateY(-1px);transition:transform .15s;
+}
+.perm-qbtn.open .perm-caret{transform:rotate(-135deg) translateY(-1px)}
 .perm-qbtn.daily .perm-dot,.perm-qbtn.custom .perm-dot{background:var(--c-primary,#3B5EA8)}
 .perm-qbtn.all{border-color:rgba(180,87,75,.34);color:#8A3F37;background:rgba(255,244,239,.9)}
 .perm-qbtn.all .perm-dot{background:#B4574B;box-shadow:0 0 0 3px rgba(180,87,75,.12)}
@@ -4679,3 +4711,181 @@ body.chatonly #chatScroll,body.chatonly #chatWrap,body.chatonly .chat-input-card
 .tse-actions button{border:1px solid rgba(91,112,158,.2);border-radius:999px;background:#fff;padding:5px 9px;font:inherit;font-size:10px;color:#53617D;cursor:pointer}
 .tse-actions button.primary{border-color:#4F8060;background:#4F8060;color:#fff}
 #todayPop.sprint-editing #tpTodos,#todayPop.sprint-editing #tpCks,#todayPop.sprint-editing .tp-add,#todayPop.sprint-editing #tpAll,#todayPop.sprint-editing .tp-tip{display:none}
+
+/* v234 一键到底小标（主窗/独立聊天窗都可用；滚上去就出现，有新消息带红点） */
+#chatWrap{position:relative}
+#chatNewMsg{
+  position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;
+  display:inline-flex;align-items:center;gap:4px;
+  border:1px solid var(--c-line-solid-2,#DCE3F0);background:#fff;color:#2F5E70;
+  border-radius:999px;font:11.5px/1 inherit;padding:7px 12px;cursor:pointer;white-space:nowrap;
+  box-shadow:0 3px 12px rgba(47,58,69,.14);
+}
+#chatNewMsg[hidden]{display:none !important}
+#chatNewMsg:hover{border-color:rgba(59,94,168,.36);box-shadow:0 4px 14px rgba(47,58,69,.18)}
+#chatNewMsg.has-new{border-color:rgba(228,85,77,.36);color:#B4433C;background:#FFF9F8}
+#chatNewMsg .jump-dot{width:6px;height:6px;border-radius:50%;background:#E4554D;display:inline-block}
+#chatNewMsg .jump-arrow{font-size:12px;line-height:1}
+
+/* v234 桌宠未读消息红点：主窗聊天 tab、折叠迷你输入条；独立聊天窗不显示 tab 红点 */
+.tab{position:relative}
+.tab-dot{
+  position:absolute;top:5px;right:7px;width:8px;height:8px;border-radius:50%;
+  background:#E4554D;box-shadow:0 0 0 2px rgba(255,255,255,.92);pointer-events:none;z-index:3;
+}
+.tab-dot[hidden],.mini-unread-dot[hidden]{display:none !important}
+body.chatonly .tab-dot{display:none !important}
+#miniChat{position:relative}
+.mini-unread-dot{
+  position:absolute;left:18px;top:-2px;width:9px;height:9px;border-radius:50%;
+  background:#E4554D;box-shadow:0 0 0 2px rgba(255,255,255,.95);pointer-events:none;z-index:6;
+}
+
+/* ================= v234 表情包：聊天输入栏入口、选择面板、消息里的表情 ================= */
+#chatStickerBtn{
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:34px;height:34px;min-width:34px;padding:0;box-sizing:border-box;
+  border:1px solid var(--c-line-solid,#E4D8C7);border-radius:999px;
+  background:#fff;color:var(--c-ink-2,#5D5347);font-size:17px;line-height:1;cursor:pointer;
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+body.chatonly #chatStickerBtn,#chatBox #chatStickerBtn{
+  width:34px;height:34px;min-width:34px;padding:0;border-radius:999px !important;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+#chatStickerBtn:hover:not(:disabled),#chatStickerBtn.open{
+  border-color:rgba(59,94,168,.38);background:#fff;box-shadow:0 2px 8px rgba(59,94,168,.12);
+}
+#chatStickerBtn:disabled{opacity:.5;cursor:default}
+.sticker-quick{position:static;flex:0 0 auto;display:inline-flex;align-items:center}
+.sticker-pop{
+  position:absolute;left:10px;bottom:calc(100% + 10px);z-index:46;
+  width:min(336px,calc(100vw - 24px));max-height:min(408px,calc(100vh - 120px));
+  display:flex;flex-direction:column;box-sizing:border-box;
+  padding:11px 11px 10px;border-radius:16px;border:1px solid var(--c-line-solid,#E6DBCB);
+  background:rgba(255,253,249,.985);box-shadow:0 18px 46px rgba(64,54,42,.22);
+  backdrop-filter:blur(10px);font-family:inherit;color:var(--c-ink,#352D25);
+}
+.sticker-pop-h{display:flex;align-items:center;gap:7px;margin-bottom:8px;flex:0 0 auto}
+.sticker-pop-h b{font-family:var(--font-display,inherit);font-size:13px;font-weight:600;color:var(--c-ink,#352D25);white-space:nowrap}
+.sticker-pop-h em{font-style:normal;font-size:10px;color:var(--c-mute-3,#9A8E7D);white-space:nowrap}
+.sticker-pop-sp{flex:1 1 auto;min-width:4px}
+.sticker-add-btn{
+  flex:0 0 auto;height:28px;padding:0 11px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(59,94,168,.24);background:rgba(235,242,255,.92);color:#35569B;
+  font:inherit;font-size:11px;font-weight:600;line-height:1;white-space:nowrap;
+  transition:background .15s,border-color .15s;
+}
+.sticker-add-btn:hover:not(:disabled){background:#e4eeff;border-color:rgba(59,94,168,.4)}
+.sticker-add-btn:disabled{opacity:.6;cursor:default}
+.sticker-err{
+  padding:7px 9px;border-radius:10px;font-size:10.5px;line-height:1.5;
+  color:#8A3F37;background:#fff4ee;border:1px solid rgba(180,87,75,.2);
+}
+.sticker-empty{
+  padding:22px 10px;text-align:center;font-size:11.5px;line-height:1.7;color:#8A8073;
+  border:1px dashed rgba(154,142,125,.28);border-radius:12px;background:rgba(255,252,246,.72);
+}
+.sticker-empty i{font-style:normal;font-size:10.5px;color:#A79B8B}
+.sticker-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:7px;
+  overflow-y:auto;max-height:246px;padding:2px 2px 4px;flex:1 1 auto;min-height:60px;
+  scrollbar-width:thin;
+}
+.sticker-grid::-webkit-scrollbar{width:6px}
+.sticker-grid::-webkit-scrollbar-thumb{background:rgba(154,142,125,.28);border-radius:99px}
+.sticker-cell{
+  position:relative;aspect-ratio:1/1;padding:3px;box-sizing:border-box;cursor:pointer;
+  border:1px solid rgba(120,132,160,.16);border-radius:12px;background:#f7f8fc;
+  display:flex;align-items:center;justify-content:center;overflow:hidden;
+  transition:border-color .15s,background .15s,transform .15s,box-shadow .15s;
+}
+.sticker-cell:hover{
+  background:#fff;border-color:rgba(59,94,168,.42);
+  box-shadow:0 3px 10px rgba(59,94,168,.15);transform:translateY(-1px);
+}
+.sticker-cell:active{transform:scale(.96)}
+.sticker-cell img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.sticker-ph{
+  font-size:10px;line-height:1.25;color:#7E8AA5;word-break:break-all;padding:2px;text-align:center;
+}
+.sticker-foot{
+  position:relative;display:flex;align-items:center;margin-top:8px;flex:0 0 auto;
+}
+.sticker-search{
+  flex:1 1 auto;min-width:0;height:31px;box-sizing:border-box;
+  padding:0 26px 0 12px;border-radius:999px;border:1px solid rgba(120,132,160,.24);
+  background:#fff;color:var(--c-ink,#3E3529);font:inherit;font-size:11.5px;line-height:31px;
+  outline:none;
+}
+.sticker-search::placeholder{color:#A9A092}
+.sticker-search:focus{border-color:rgba(59,94,168,.45);box-shadow:0 0 0 3px rgba(59,94,168,.1)}
+.sticker-clear{
+  position:absolute;right:4px;top:50%;transform:translateY(-50%);
+  width:24px;height:24px;border:0;border-radius:50%;background:transparent;
+  color:#9A8E7D;font-size:15px;line-height:1;cursor:pointer;
+}
+.sticker-clear:hover{background:rgba(154,142,125,.14);color:#5D5347}
+.sticker-note{
+  margin-top:7px;padding:6px 9px;border-radius:9px;flex:0 0 auto;
+  font-size:10.5px;line-height:1.45;color:#355F52;background:#eff8f3;border:1px solid rgba(71,122,85,.18);
+}
+.msg-sticker{
+  display:inline-flex;align-items:center;justify-content:center;max-width:168px;margin:2px 0 1px;
+  line-height:0;
+}
+.msg-sticker img{
+  display:block;max-width:168px;max-height:168px;width:auto;height:auto;object-fit:contain;
+  border-radius:12px;background:rgba(255,255,255,.72);
+  box-shadow:0 2px 10px rgba(64,54,42,.1);
+}
+.msg-sticker-ph{
+  display:inline-block;padding:5px 9px;border-radius:10px;line-height:1.4;
+  font-size:11px;color:#6B7891;background:rgba(236,241,252,.9);border:1px dashed rgba(120,140,180,.35);
+}
+/* v235：「看图」工具/空间图片在聊天里直接显示，不只给个链接 */
+.msg-image{
+  display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:280px;margin:3px 0 2px;
+}
+.msg-image img{
+  display:block;max-width:280px;max-height:240px;width:auto;height:auto;object-fit:contain;
+  border-radius:12px;background:rgba(255,255,255,.86);
+  box-shadow:0 2px 12px rgba(64,54,42,.14);
+}
+.msg-image span{font-size:11px;line-height:1.45;color:#6B7891}
+.msg.approve .msg-sticker,.msg.sys .msg-sticker{display:none}
+
+/* v234 独立聊天窗「下一步」条：留白更松、标签胶囊化、按钮做成清晰的小圆角按钮 */
+body.chatonly #chatStrip{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:10px 20px 2px;padding:9px 10px 9px 12px;min-height:46px;box-sizing:border-box;
+  background:linear-gradient(135deg,#ffffff 0%,#f4f8ff 100%);
+  border:1px solid rgba(122,148,196,.22);border-left:4px solid #8fb3ef;
+  border-radius:14px;box-shadow:0 4px 14px rgba(61,88,146,.07);
+}
+body.chatonly #chatStrip .cs-main{display:flex;align-items:center;gap:9px;flex:1 1 auto;min-width:0}
+body.chatonly #chatStrip .cs-tag{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  height:22px;padding:0 9px;margin:0;border-radius:999px;
+  background:linear-gradient(135deg,#e8f0ff,#f3ecff);color:#4567a8;
+  font-size:11px;font-weight:700;letter-spacing:.04em;line-height:1;white-space:nowrap;
+}
+body.chatonly #chatStrip #chatStripText{
+  flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:12.5px;line-height:1.45;color:#34466e;font-weight:600;
+}
+body.chatonly #chatStrip #chatStripBtn{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;
+  height:30px;padding:0 12px;margin:0;border-radius:999px;
+  border:1px solid rgba(82,124,196,.24);background:#fff;color:#3f66a8;
+  font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;
+  box-shadow:0 1px 2px rgba(43,70,120,.07);transition:background .15s ease,border-color .15s ease;
+}
+body.chatonly #chatStrip #chatStripBtn:hover{background:#eef5ff;border-color:rgba(82,124,196,.42)}
+body.chatonly #chatStrip #chatStripBtn:active{background:#e4efff}
+body.chatonly #chatStrip .cs-arrow{font-size:12px;opacity:.75;line-height:1}
+@media (max-width:699px){
+  body.chatonly #chatStrip{margin:8px 14px 2px;padding:8px 9px 8px 10px;min-height:42px;gap:8px}
+  body.chatonly #chatStrip #chatStripText{font-size:12px}
+  body.chatonly #chatStrip #chatStripBtn{height:28px;padding:0 10px;font-size:11px}
+}

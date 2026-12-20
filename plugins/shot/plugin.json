@@ -1,9 +1,9 @@
 {
   "id": "shot",
-  "name": "截图识字",
-  "version": "1.0",
+  "name": "截图识图",
+  "version": "1.1",
   "kind": "tool",
-  "desc": "截当前屏幕或某个窗口存成 PNG，再用 Windows 自带 OCR 把文字读出来。朋友圈、QQ 空间这类没有接口的地方，截一张图它就能看见字。默认关着，你自己勾。",
+  "desc": "截当前屏幕或某个窗口存成 PNG，再用 DeepSeek 视觉模型看图理解画面、界面和文字（Windows OCR 只作纯文字回退）。朋友圈、QQ 空间这类没有接口的地方，截一张图它就能看懂。默认关着，你自己勾。",
   "config": [
     {
       "key": "dir",
@@ -21,6 +21,7 @@
   ],
   "permissions": [
     "tool",
-    "exec"
+    "exec",
+    "vision"
   ]
 }

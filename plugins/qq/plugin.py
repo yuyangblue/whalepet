@@ -8,7 +8,9 @@
 
 登录、扫码、风控都在用户自己的 NapCat 里，这个进程不碰 QQ 客户端内存。
 """
+import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -26,7 +28,9 @@ DEFAULTS = {"port": 8720, "api": "http://127.0.0.1:3000", "token": "", "allow": 
             # v216 群免打扰：QQ 自身的「消息免打扰」名单不经过 OneBot 暴露，
             # 这里用桌宠侧规则实现。命中群的普通消息不实时推送，但历史仍可主动拉；
             # 被直接 @ 本人一定穿透，@全体默认不穿透（可单独开）。
-            "muteAllGroups": False, "muteGroups": "", "muteAtAllBypass": False}
+            "muteAllGroups": False, "muteGroups": "", "muteAtAllBypass": False,
+            # v234 LLBot 表情包插件 WebUI：口令留空会自动去常见安装位置找 webui_token.txt
+            "stickerWebui": "http://127.0.0.1:3080", "stickerToken": ""}
 
 # v200 只读巡检：白名单内的接口才允许调；下面 mark_* 是「吞消息」唯一成因，
 # 任何模式都永不注册、永不调用（一调，红点就没了）。
@@ -108,6 +112,70 @@ def _text_of(ev, self_id=""):
     raw = re.sub(r"\[CQ:([A-Za-z0-9_]+)(?:,[^\]]*)?\]",
                  lambda m: _cq_text(m, self_id), str(raw))
     return raw.strip()[:400]
+
+
+def _image_urls_of(ev):
+    """从 OneBot 消息事件里抠出图片地址（数组段 / CQ 码两种形态），供存表情包用。"""
+    urls = []
+
+    def add(u):
+        u = html.unescape(str(u or "").strip()).replace("\\/", "/")
+        if not u:
+            return
+        if (u.startswith(("http://", "https://", "base64://", "data:image/"))
+                and u not in urls and len(u) < 4000000):
+            urls.append(u)
+
+    if not isinstance(ev, dict):
+        return urls
+    segs = ev.get("message")
+    if isinstance(segs, list):
+        for seg in segs:
+            if not isinstance(seg, dict) or seg.get("type") != "image":
+                continue
+            d = seg.get("data") if isinstance(seg.get("data"), dict) else {}
+            add(d.get("url") or d.get("file"))
+    raw = str(ev.get("raw_message") or "")
+    for block in re.finditer(r"\[CQ:image,([^\]]*)\]", raw):
+        attrs = block.group(1)
+        mu = re.search(r"(?:^|,)url=([^,\]]+)", attrs)
+        mf = re.search(r"(?:^|,)file=([^,\]]+)", attrs)
+        # 先取 url（真正的图床地址），没有 url 才退回 file（可能是 base64:// 或文件名）
+        add(mu.group(1) if mu else (mf.group(1) if mf else ""))
+    return urls[:6]
+
+
+def qzone_image_urls(pic, limit=9):
+    """从 QQ 空间说说的 pic 字段抠出真实图片地址。
+
+    空间接口给的不是简单字符串，而是含 url1/url2/url3/bigurl 的对象；
+    以前只数了个个数就把地址丢了，这里留下来给「看图」工具用。
+    """
+    urls = []
+
+    def add(u):
+        u = html.unescape(str(u or '').strip()).replace('\\/', '/')
+        if u.startswith('//'):
+            u = 'https:' + u
+        if u.startswith(('http://', 'https://')) and u not in urls:
+            urls.append(u)
+
+    if isinstance(pic, dict):
+        pic = [pic]
+    if not isinstance(pic, list):
+        return []
+    for item in pic:
+        if isinstance(item, str):
+            add(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        for k in ('url3', 'bigurl', 'url2', 'url1', 'url', 'imageUrl', 'picUrl'):
+            if item.get(k):
+                add(item[k])
+        if len(urls) >= limit:
+            break
+    return urls[:limit]
 
 
 def _allowed(cfg, ev):
@@ -449,12 +517,16 @@ def normalize_cookies(raw):
 
 
 def qzone_auth(cookie, bkn=""):
-    """返回 (g_tk, skey, p_uin)；优先 qzone 域的 p_skey。"""
+    """返回 (g_tk, skey, p_uin)；优先用 qzone 域的 p_skey 现算 g_tk。
+
+    OneBot 的 bkn 常由普通 skey（而非 p_skey）算出，例如 LLBot 的 get_cookies；
+    拿它访问空间会被拒绝（403），所以只有 cookie 里没有可用 skey 时才退回 bkn。
+    """
     skey = cookie_value(cookie, "p_skey") or cookie_value(cookie, "skey")
     uin = cookie_value(cookie, "p_uin") or cookie_value(cookie, "uin")
     if uin and not str(uin).startswith("o") and str(uin).isdigit():
         uin = "o" + uin
-    g_tk = str(bkn or "").strip() or (str(gtk(skey)) if skey else "")
+    g_tk = str(gtk(skey)) if skey else str(bkn or "").strip()
     return g_tk, skey, uin
 
 
@@ -534,6 +606,32 @@ def setup(ctx):
                 return str(gid)
         return ""
 
+    def resolve_friend_id(name_or_id):
+        """把好友 QQ 号或备注/昵称解析成 QQ 号，供看别人空间时兜底。"""
+        key = str(name_or_id or "").strip()
+        if key.isdigit():
+            return key
+        ok, data = call("get_friend_list", timeout=8)
+        if not ok or not isinstance(data, list):
+            return ""
+        exact = []
+        fuzzy = []
+        for f in data:
+            if not isinstance(f, dict):
+                continue
+            uid = str(f.get("user_id") or "").strip()
+            if not uid:
+                continue
+            remark = str(f.get("remark") or "").strip()
+            nick = str(f.get("nickname") or "").strip()
+            if key in (remark, nick):
+                exact.append(uid)
+            elif key and (key in remark or key in nick):
+                fuzzy.append(uid)
+        for uid in exact or fuzzy:
+            return uid
+        return ""
+
     # v214：群名缓存。OneBot 群消息事件只带 group_id 不带群名，
     # 用 get_group_list 拉一次，10 分钟内复用；刷新放后台线程，不阻塞事件上报响应。
     group_cache = {"map": {}, "at": 0.0, "loading": False}
@@ -541,6 +639,10 @@ def setup(ctx):
     mute_stat = {}
     # v230：“上次成功总结到哪”的本地水位；与 QQ 官方已读状态完全分离。
     summary_store = QQSummaryCursorStore(cursor_path_for_ctx(ctx))
+    # v234：最近在 QQ 里见到的图片 URL（存表情包时没给 source 就用它）和最近会话（发 QQ 表情包时没给 to 就用它）
+    recent_images = []
+    last_chat = {}
+    recent_lock = threading.Lock()
 
     def refresh_group_names():
         if group_cache["loading"]:
@@ -579,6 +681,27 @@ def setup(ctx):
             return {"ok": True, "skip": "not-message"}
         if not _allowed(conf(), body):
             return {"ok": True, "skip": "not-allowed"}
+        # v234：先记下最近会话与消息里的图片地址（纯图片消息下面仍按 no-text 跳过，但图已留给存表情包）
+        try:
+            mt0 = body.get("message_type")
+            gid0 = str(body.get("group_id") or "")
+            uid0 = str(body.get("user_id") or "")
+            imgs0 = _image_urls_of(body)
+            with recent_lock:
+                if mt0 == "group" and gid0:
+                    last_chat.clear()
+                    last_chat.update({"type": "group", "id": gid0,
+                                      "label": group_cache["map"].get(gid0, gid0)})
+                elif uid0:
+                    last_chat.clear()
+                    last_chat.update({"type": "private", "id": uid0, "label": uid0})
+                for u in imgs0:
+                    if u in recent_images:
+                        recent_images.remove(u)
+                    recent_images.append(u)
+                del recent_images[:-16]
+        except Exception:      # noqa: BLE001
+            pass
         self_id = str(body.get("self_id") or "")
         text = _text_of(body, self_id)
         if not text:
@@ -867,16 +990,35 @@ def setup(ctx):
         if not isinstance(d, dict):
             return None, "空间返回不是 JSON（可能登录态失效或被风控）"
         if d.get("code") not in (0, None) and not d.get("msglist"):
-            return None, "空间返回 code=%s %s" % (d.get("code"), d.get("message") or "")
+            code = d.get("code")
+            msg = str(d.get("message") or "")
+            if code == -110 or "保密" in msg or "权限" in msg:
+                return None, "对方 QQ 空间设置了访问权限（%s），当前登录的 QQ 看不到" % (msg or "无权限")
+            if code in (-3000, -10000) or "登录" in msg:
+                return None, ("QQ 空间登录态无效或过期（code=%s %s）；"
+                              "请在插件 qzoneCookie 配置浏览器空间 Cookie" % (code, msg))
+            return None, "空间返回 code=%s %s" % (code, msg)
         return d, ""
 
     def tool_qzone(args):
+        target = str(args.get("uin") or args.get("qq") or "").strip()
         ok, me = call("get_login_info")
-        if not ok:
-            return {"ok": False, "summary": "LLOneBot 没连上：%s" % me}
-        uin = str((me or {}).get("user_id") or args.get("uin") or "")
-        if not uin:
-            return {"ok": False, "summary": "拿不到自己的 QQ 号"}
+        me_id = str((me or {}).get("user_id") or "") if ok else ""
+        if target:
+            if not target.isdigit():
+                resolved = resolve_friend_id(target)
+                if not resolved:
+                    return {"ok": False, "summary": (
+                        "没在好友里找到「%s」；看别人空间请先用 qq_friends 查对方 QQ 号，"
+                        "再传给 qq_qzone 的 uin" % target[:40])}
+                target = resolved
+            uin = target
+        else:
+            if not ok:
+                return {"ok": False, "summary": "LLOneBot 没连上：%s" % me}
+            uin = me_id
+            if not uin:
+                return {"ok": False, "summary": "拿不到自己的 QQ 号"}
         try:
             n = max(3, min(30, int(args.get("count") or 10)))
         except Exception:
@@ -884,21 +1026,36 @@ def setup(ctx):
         d, err = qzone_fetch(uin, n)
         if err:
             return {"ok": False, "summary": err}
+        is_self = bool(me_id and uin == me_id)
+        owner = "自己的空间" if is_self else ("QQ %s 的空间" % uin)
         items = d.get("msglist") or []
         if not items:
-            return {"ok": True, "summary": "空间里最近没有新动态（也可能是权限设成了仅自己可见）"}
+            return {"ok": True, "summary": "%s最近没有可见动态（也可能对方设了仅自己或部分好友可见）" % owner}
         rows = []
+        feeds = []
+        all_images = []
         for it in items[:n]:
             txt = (it.get("content") or "").strip().replace("\n", " ")
             t = it.get("createTime") or it.get("create_time") or ""
             nm = it.get("name") or it.get("nickname") or ""
+            pic = it.get("pic")
+            imgs = qzone_image_urls(pic, 9)
             extra = ""
-            if it.get("pic"):
-                extra += " [图×%d]" % len(it.get("pic") or [])
+            if pic:
+                cnt = len(pic) if isinstance(pic, list) else 1
+                extra += " [图×%d]" % cnt
             if it.get("commentlist"):
                 extra += " [评%d]" % len(it.get("commentlist") or [])
             rows.append("%s %s：%s%s" % (nm, t, txt[:120], extra))
-        return {"ok": True, "summary": "好友动态 %d 条：\n%s" % (len(rows), "\n".join(rows))}
+            feeds.append({"time": t, "name": nm, "text": txt[:600],
+                          "images": imgs, "comments": len(it.get("commentlist") or [])})
+            for u in imgs:
+                if u not in all_images:
+                    all_images.append(u)
+        hint = "\n图片链接已放在 data 里；想看某张图就让我看它的链接。" if all_images else ""
+        return {"ok": True, "summary": "%s动态 %d 条：\n%s%s" % (
+                    owner, len(rows), "\n".join(rows), hint),
+                "data": {"owner": owner, "feeds": feeds, "images": all_images[:40]}}
 
     def tool_send(args):
         to = args.get("to") or ""
@@ -913,6 +1070,84 @@ def setup(ctx):
         reason = detail if isinstance(detail, str) else "OneBot 接口拒绝或超时"
         return {"ok": False, "summary": "QQ 消息没发出去：%s" % reason[:180]}
 
+    # ---- v234：LLBot 表情包（发 QQ 表情包 / 把 QQ 里刚看到的图存进表情包库）----
+    def _sticker_hub():
+        try:
+            import sticker_hub
+            return sticker_hub
+        except Exception:
+            import sys
+            root = str(Path(__file__).resolve().parents[2])
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            import sticker_hub
+            return sticker_hub
+
+    def _sticker_conf():
+        c = conf()
+        return {"stickerWebui": c.get("stickerWebui") or "",
+                "stickerToken": c.get("stickerToken") or ""}
+
+    def tool_sticker_send(args):
+        hub = _sticker_hub()
+        to = str(args.get("to") or "").strip()
+        is_group = str(args.get("group") or "").lower() in ("1", "true", "yes")
+        if not to:
+            with recent_lock:
+                last = dict(last_chat)
+            if last:
+                to = str(last.get("id") or "")
+                is_group = last.get("type") == "group"
+            else:
+                return {"ok": False, "summary": "要发到哪个 QQ/群？给 to 参数；最近也没收到 QQ 消息可参考"}
+        if is_group:
+            gid = to if to.isdigit() else resolve_group_id(to)
+            if not gid:
+                return {"ok": False, "summary": "群号或群名没匹配到：%s" % to[:40]}
+            target = {"type": "group", "id": gid}
+        else:
+            uid = to if to.isdigit() else resolve_friend_id(to)
+            if not uid:
+                return {"ok": False, "summary": "好友 QQ 号或备注没匹配到：%s" % to[:40]}
+            target = {"type": "private", "id": uid}
+        try:
+            got = hub.pick_sticker(_sticker_conf(), sid=str(args.get("id") or ""),
+                                   query=str(args.get("query") or ""),
+                                   mood=str(args.get("mood") or ""))
+        except hub.StickerError as e:
+            return {"ok": False, "summary": str(e)}
+        meta = got.get("meta") or {}
+        seg = [{"type": "image", "data": {
+            "file": "base64://" + base64.b64encode(got.get("bytes") or b"").decode("ascii")}}]
+        if target["type"] == "group":
+            ok, detail = call("send_group_msg", {"group_id": target["id"], "message": seg}, timeout=20)
+        else:
+            ok, detail = call("send_private_msg", {"user_id": target["id"], "message": seg}, timeout=20)
+        name = str(meta.get("name") or "表情包")
+        if ok:
+            return {"ok": True, "summary": "已往 QQ 发出表情包「%s」%s" % (
+                name, ("到群 " + target["id"]) if target["type"] == "group" else ("给 " + target["id"]))}
+        reason = detail if isinstance(detail, str) else "OneBot 接口拒绝或超时"
+        return {"ok": False, "summary": "QQ 表情包没发出去：%s" % reason[:180]}
+
+    def tool_sticker_add(args):
+        hub = _sticker_hub()
+        src = str(args.get("source") or args.get("url") or args.get("path") or "").strip()
+        if not src:
+            with recent_lock:
+                src = recent_images[-1] if recent_images else ""
+            if not src:
+                return {"ok": False, "summary": "最近没在 QQ 里看到图片；给 source（图片链接/本地路径）或等群里有人发图再存"}
+        meta = {k: args.get(k) for k in ("name", "mood", "tags", "caption", "scene", "category")}
+        try:
+            buf, filename = hub.load_image_source(src)
+            res = hub.upload_sticker_bytes(buf, filename, meta, _sticker_conf())
+        except hub.StickerError as e:
+            return {"ok": False, "summary": str(e)}
+        item = res.get("item") or {}
+        return {"ok": True, "summary": res.get("message") or ("存进表情包库了：" + str(item.get("name") or "")),
+                "data": {"sticker": item, "duplicate": bool(res.get("duplicate"))}}
+
     # 只读模式：不注册发送工具，模型侧连这个工具都看不到
     if not ro:
         ctx.register_tool(
@@ -922,6 +1157,18 @@ def setup(ctx):
                 "text": {"type": "string", "description": "要发的内容"},
                 "group": {"type": "string", "enum": ["true", "false"], "description": "发群就填 true，私聊不填"},
             }, "required": ["to", "text"]}, tool_send)
+        ctx.register_tool(
+            "qq_sticker_send", (
+                "往 QQ 发一张表情包/GIF（从本机 LLBot 表情包库挑一张直接发；可以先用 sticker_list 看看库里有什么）。"
+                "用户说「在 QQ 上发个表情包/回个表情/斗图」或聊天氛围合适时用。to/group 不填就发给最近那条 QQ 消息的私聊或群。"
+                "库里没有匹配的别硬发，如实说。"),
+            {"type": "object", "properties": {
+                "to": {"type": "string", "description": "QQ 号、好友备注、群号或群名；不填=最近会话"},
+                "group": {"type": "string", "enum": ["true", "false"], "description": "发群填 true，私聊不填"},
+                "query": {"type": "string", "description": "想发的画面/心情/配字关键词，比如开心、摸鱼、晚安"},
+                "mood": {"type": "string", "description": "心情，可空"},
+                "id": {"type": "string", "description": "sticker_list 返回的表情包 id；有 id 优先"},
+            }, "required": []}, tool_sticker_send)
 
     ctx.register_tool("qq_status", "检查 QQ 登录态：LLOneBot 通不通、登的哪个号、能不能读空间", {
         "type": "object", "properties": {}, "required": []}, tool_status)
@@ -948,6 +1195,24 @@ def setup(ctx):
             "token": {"type": "string", "description": "qq_summary_new 返回的一次性提交令牌"},
             "acknowledgeGap": {"type": "boolean", "description": "存在未覆盖缺口时，只有用户明确同意跳过旧消息才传 true"}},
         "required": ["token"]}, tool_summary_commit)
-    ctx.register_tool("qq_qzone", "读 QQ 空间里好友的最新动态（文字、时间、图片数、评论数）", {
-        "type": "object", "properties": {"count": {"type": "integer", "description": "要几条，默认 10"}},
+    ctx.register_tool("qq_qzone", (
+        "读某个 QQ 号（好友或自己）的 QQ 空间说说：文字、时间、图片数、评论数，"
+        "并在 data.images 里给出说说图片的真实链接（想看内容就用 image_see 看那个链接）。"
+        "看别人的空间就在 uin 填对方 QQ 号，或直接填好友备注/昵称（会先在好友列表匹配；"
+        "找不到再用 qq_friends 查 QQ 号）；不填 uin 看自己的空间。"), {
+        "type": "object", "properties": {
+            "uin": {"type": "string", "description": "要看的空间主人 QQ 号或好友备注/昵称；留空=自己的空间"},
+            "count": {"type": "integer", "description": "要几条，默认 10"}},
         "required": []}, tool_qzone)
+    ctx.register_tool("qq_sticker_add", (
+        "把一张图存进本机 LLBot 表情包库（以后聊天和 QQ 都能发）。"
+        "用户说「把这张/刚才群里的图存成表情包」时用；source 不填就自动取最近 QQ 里出现的那张图。"
+        "也可以传图片链接或本地路径。"),
+        {"type": "object", "properties": {
+            "source": {"type": "string", "description": "图片链接/本地路径/dataUrl；不填=最近 QQ 图片"},
+            "name": {"type": "string", "description": "给表情包起的短名，可空"},
+            "mood": {"type": "string", "description": "心情，比如开心/happy，可空"},
+            "tags": {"type": "string", "description": "标签，逗号分隔，可空"},
+            "caption": {"type": "string", "description": "配字/配文，可空"},
+            "scene": {"type": "string", "description": "适用场景，比如聊天/群聊/晚安，可空"},
+        }, "required": []}, tool_sticker_add)

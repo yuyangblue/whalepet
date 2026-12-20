@@ -82,7 +82,7 @@ src = (QQ_DIR / "plugin.py").read_text(encoding="utf-8")
 for bad in ("mark_msg_as_read", "mark_private_msg_as_read", "mark_group_msg_as_read"):
     check("黑名单含 " + bad, bad in src)
 check("get_cookies 带 domain", '"domain": "qzone.qq.com"' in src)
-check("优先用 bkn", "bkn" in src)
+check("优先用 p_skey 算 g_tk", "g_tk = str(gtk(skey)) if skey else str(bkn" in src)
 
 print("\n%s" % ("全部通过" if not fail else "失败：%s" % fail))
 sys.exit(1 if fail else 0)

@@ -4,6 +4,8 @@
   // v130：独立聊天窗口。main.py 用 index.html?mode=chat 建第二个普通窗口，
   // 同一个页面、同一套逻辑，只是把桌宠那半收起来。WIN_TAG 让原生侧知道
   // 这句话是哪个窗口问的，流式/工具结果就回给哪个窗口。
+  /* v237：静态数据表已抽到 data.js */
+  const { DOMAIN_PATHS, PRESETS, WEAR_PARTS, THEME_DOTS, WEAR_SHORT, THEMES, HAPPY_EXP, IDLE_EXP, SAD_EXP, EMOTES, EXP_SHORT, ACTS, IDLE_SHOWS, TALKS, AFF_LEVELS, TAP_POOL, WX_NAME, WX_MAP } = window.WP_DATA;
   const CHAT_ONLY = /(?:\?|&)mode=chat(?:&|$)/.test(location.search);
   const WIN_TAG = CHAT_ONLY ? 'chat' : 'pet';
 
@@ -101,6 +103,7 @@
     d.focusLive = d.focusLive || {};   // v197：活跃轮次（Python 独占写，网页只读）
     d.doneDays = d.doneDays || {}; // v141：已归档的完成待办按天计数（清掉以后周报还能算）
     d.chat = d.chat || [];      // 聊天记录（窗口里只留最近 60 条，旧的在 chatOld）
+    d.chatUnread = Math.max(0, Number(d.chatUnread) || 0);  // v234：桌宠新消息未读计数（红点）
     d.chatOld = Array.isArray(d.chatOld) ? d.chatOld.slice(-5000) : [];  // v142：被挤出窗口的原文，留着查和导出
     d.chatResetAt = typeof d.chatResetAt === 'string' ? d.chatResetAt : '';  // v143：清空时的时间点，早于它的消息不再合并回来
     d.chatCut = Array.isArray(d.chatCut) ? d.chatCut.slice(-500) : [];       // v166：编辑旧消息后，被截掉的 id 不再合并回来
@@ -325,22 +328,7 @@
      只把真正变化的域交给 Python 在 SQLite 事务里落库并涨域版本。
      业务层（learn_apply）写过的域由 __domainSync 推回来，同步更新已提交标记，
      下一次 saveDB 不会把权威值再提交一遍。 */
-  const DOMAIN_PATHS = {
-    memory: () => (DB.mem && DB.mem.items) || [],
-    memory_core: () => (DB.mem && DB.mem.core !== undefined) ? DB.mem.core : null,
-    memory_file: () => DB.memFile !== undefined ? DB.memFile : null,
-    goals: () => DB.goals || [],
-    todos: () => DB.todos || [],
-    dues: () => DB.dues || [],
-    focus: () => DB.focus || [],
-    schedules: () => DB.sched || [],
-    courses: () => DB.courses || [],
-    checkins: () => DB.checkins || {},
-    checkin_tasks: () => DB.ckTasks || [],
-    mistakes: () => DB.mistakes || [],
-    inbox: () => DB.inbox || [],
-    done_days: () => DB.doneDays || {}
-  };
+
   let _committedDomain = {};
   function seedCommittedDomains() {
     _committedDomain = {};
@@ -438,6 +426,15 @@
       }
     }).catch(() => { /* 读取失败：保持写入关闭 */ });
   }
+  document.addEventListener('visibilitychange', () => {
+    if (typeof chatMarkRead === 'function' && chatViewingNow()) chatMarkRead(true);
+  });
+  window.addEventListener('focus', () => {
+    if (typeof chatMarkRead === 'function' && chatViewingNow()) chatMarkRead(true);
+  });
+  window.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => { try { if (typeof updateChatUnreadUI === 'function') updateChatUnreadUI(); } catch (e) {} }, 0);
+  });
 
   /* ================= 工具 ================= */
   const $ = id => document.getElementById(id);
@@ -496,6 +493,14 @@
     const days = (usageData && usageData.days) || [];
     const week = usageData && usageData.week;
     const known = !!(usageData && (usageData.priceKnown || usageData.weekPriceKnown));
+    // v236：按调用次数判断是否有未计入费用的模型，比按天的 priceKnown 更准
+    const unpriced = Number((usageData && usageData.unpricedCalls) || 0)
+      + Number((week && week.unpricedCalls) || 0);
+    const models = (usageData && usageData.models) || [];
+    const note = (unpriced > 0 || !known)
+      ? '<div class="up-note">部分调用单价未知，费用按 0 估算；Token 计数不受影响</div>'
+      : (models.some(m => String(m).indexOf('deepseek') === 0)
+        ? '<div class="up-note">DeepSeek 按官网峰谷/缓存分档估算</div>' : '');
     const weekBlock = week
       ? '<div class="up-head">近 7 天合计</div>'
         + '<div class="up-row"><span>Token / 费用 / 次数</span><span>'
@@ -503,16 +508,14 @@
       : '';
     if (!days.length) {
       pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
-        + '<div class="up-note">还没有记录</div>'
-        + (known ? '' : '<div class="up-note">未知模型单价，费用按 0 估算；Token 计数不受影响</div>');
+        + '<div class="up-note">还没有记录</div>' + note;
       return;
     }
     const rows = days.slice(-10).reverse().map(d =>
       '<div class="up-row"><span>' + esc(d.date.slice(5)) + '</span><span>' + (d.total || 0) + ' · '
       + fmtCost(d.cost) + '</span></div>').join('');
     pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
-      + '<div class="up-head">近 ' + Math.min(10, days.length) + ' 天逐日</div>' + rows
-      + (known ? '' : '<div class="up-note">未知模型单价，费用按 0 估算；Token 计数不受影响</div>');
+      + '<div class="up-head">近 ' + Math.min(10, days.length) + ' 天逐日</div>' + rows + note;
   }
   function refreshUsageFromApi() {
     const a = api();
@@ -527,16 +530,34 @@
     }).catch(() => {});
   }
   function bindUsage() {
-    const badge = $('usageBadge'), pop = $('usagePop');
-    if (badge) badge.addEventListener('click', () => {
+    const badge = $('usageBadge'), headBtn = $('btnUsage'), pop = $('usagePop');
+    const toggle = fromHead => {
       if (!pop) return;
-      pop.hidden = !pop.hidden;
-      if (!pop.hidden) {
+      const opening = !!pop.hidden;
+      pop.hidden = !opening;
+      pop.classList.toggle('at-head', !!fromHead);
+      if (opening) {
         // v217：每次打开都拉最新，避免只显示启动时的旧计数，看起来像被重置
         renderUsagePop();
         refreshUsageFromApi();
+        // 浮层 DOM 在宠物区里，按面板右上角算一次真实偏移，别停在宠物区右上角
+        const panel = $('panel'), area = $('petArea');
+        if (fromHead && panel && area) {
+          const pr = panel.getBoundingClientRect(), ar = area.getBoundingClientRect();
+          const pw = pop.offsetWidth || 220;
+          pop.style.left = Math.round(pr.right - ar.left - pw - 8) + 'px';
+          pop.style.top = Math.max(8, Math.round(pr.top - ar.top + 34)) + 'px';
+          pop.style.right = 'auto';
+          pop.style.bottom = 'auto';
+        } else {
+          pop.style.left = pop.style.top = pop.style.right = pop.style.bottom = '';
+        }
+        setTimeout(refreshHitRects, 30);
       }
-    });
+    };
+    if (badge) badge.addEventListener('click', e => { e.stopPropagation(); toggle(false); });
+    // v235：消费记录常驻面板右上角，收起时也能通过宠物区小牌点开
+    if (headBtn) headBtn.addEventListener('click', e => { e.stopPropagation(); toggle(true); });
     refreshUsageFromApi();
   }
   window.__usageTick = function (d) {
@@ -860,12 +881,7 @@
   }
 
   /* ================= 倒数 ================= */
-  const PRESETS = [
-    { n: '元旦', d: '2027-01-01' },
-    { n: '圣诞', d: '2026-12-25' },
-    { n: '五一', d: '2027-05-01' },
-    { n: '国庆', d: '2027-10-01' }
-  ];
+
   function renderDue() {
     const list = DB.dues
       .map(d => ({ ...d, diff: dayDiff(d.date) }))
@@ -1782,25 +1798,11 @@
      所以这里每帧直接写 coreModel 参数。
      旧版是 48 套写死的预设（眼镜+头饰打包卖），不能自由组合。
      现在按部位拆开：每个部位单选，四个部位任意组合，还能再点一次取消。 */
-  const WEAR_PARTS = [
-    { id: 'eye', name: '眼镜', icon: '👓', opts: ['圆眼镜', '方眼镜', '椭圆眼镜', '墨镜'] },
-    // 头饰互相不冲突（各占一个参数），允许同时戴 2 件
-    { id: 'head', name: '头饰', icon: '🎀', multi: 2,
-      opts: ['兔兔贴纸', '猫猫贴纸', '蝴蝶结贴纸', '头箍', '单边马尾'] },
-    { id: 'hand', name: '手持', icon: '✋', opts: ['双手比耶', '喵喵手~喵~动画', '画笔', '橡皮', '巴菲', '蛋包饭', '点菜按下'] },
-    // 「魔爪」「魔爪换色」（mozhua / mozhua2）实测对画面零影响：参数存在但没绑定图形，
-    // 和 pengshui 一样属于作者没做完的开关，先撤下，免得点了没反应。
-    { id: 'scene', name: '场景', icon: '🐳', opts: ['鲸鱼', '鲸鱼放桌上', '深色桌布', '手机换色', '撤回'] }
-  ];
+
   // 配色是一行色点，不占手风琴的高度（面板只有 140px 可视高）
-  const THEME_DOTS = [
-    { n: '原色', c: '#93B7E0' }, { n: '樱花', c: '#F3A9C6' },
-    { n: '薄荷', c: '#9EDCC2' }, { n: '夜空', c: '#7E93D6' },
-    { n: '紫藤', c: '#C0A2E8' }, { n: '水墨', c: '#B9BCC2' },
-    { n: '暖阳', c: '#F0C98A' }, { n: '雪白', c: '#E8EBF0' }
-  ];
+
   // 菜单里显示的短名（数据 key 用原文件名）
-  const WEAR_SHORT = { '喵喵手~喵~动画': '喵喵手', '鲸鱼放桌上': '鲸鱼上桌' };
+
   const wearLabel = n => WEAR_SHORT[n] || n;
 
   // 所有部位用到的参数并集 —— 每帧先整体清零再叠加，避免换装残留
@@ -1857,16 +1859,7 @@
      能挂上、能编译，但 pixi-live2d-display 的 mesh 渲染路径不经过容器 filter，
      像素完全不变）。最后用 CSS filter 直接作用在 canvas 上 —— 由合成器处理，
      不占 JS/GL 主流程，而且一定生效。canvas 里只有角色，不波及 HTML 界面。 */
-  const THEMES = {
-    '原色': '',
-    '樱花': 'hue-rotate(-40deg) saturate(1.28) brightness(1.02)',
-    '薄荷': 'hue-rotate(62deg) saturate(1.15) brightness(1.03)',
-    '夜空': 'hue-rotate(-16deg) saturate(1.25) brightness(.88) contrast(1.1)',
-    '紫藤': 'hue-rotate(-72deg) saturate(1.12)',
-    '水墨': 'grayscale(1) contrast(1.12) brightness(1.05)',
-    '暖阳': 'sepia(.38) saturate(1.35) brightness(1.06)',
-    '雪白': 'saturate(.62) brightness(1.14) contrast(1.04)'
-  };
+
 
   function applyTheme() {
     const cv = (app && app.view) || document.querySelector('#l2d canvas');
@@ -1906,7 +1899,7 @@
     if (name === 'focus') { fxRender(); if (typeof renderFxEnd === 'function') renderFxEnd(); }
     if (name === 'todo') renderTodo();
     if (name === 'more') { subShow(''); refreshMoreCounts(); }
-    if (name === 'chat') chatRender();
+    if (name === 'chat') { chatRender(); chatMarkRead(true); }
     if (name === 'dress') {
       renderSkinMenu();
     }
@@ -2084,9 +2077,9 @@
     }
   }
 
-  const HAPPY_EXP = ['开心兴奋', '星星眼', '爱心眼', '调皮', '脸红', '喵喵手~喵~动画'];
-  const IDLE_EXP = ['呆呆眼', '问号', '闭眼口水', '晕晕', '情绪花花'];
-  const SAD_EXP = ['哭', '悲伤', '流汗', '吐魂'];
+
+
+
 
   /* ================= 表情播放器 =================
      model.expression() 同样是空转：c_0120.model3.json 里根本没有 Expressions 段
@@ -2101,11 +2094,9 @@
   const EXPR = () => window.EXPRESSIONS || {};
 
   // 情绪/面孔：短暂播放（脸、眉、眼、嘴）
-  const EMOTES = ['开心兴奋', '星星眼', '爱心眼', '脸红', '调皮', 'love',
-    '吐舌', '心跳', '情绪花花', '感叹号', '生气', '哭', '悲伤', '流汗',
-    '吐魂', '呆呆眼', '晕晕', '闭眼口水', '问号', '阴暗', '挤'];
+
   // 长名字在 2 列小按钮里放不下，显示时用短名（数据 key 仍是原名）
-  const EXP_SHORT = { '喵喵手~喵~动画': '喵喵手', '鲸鱼放桌上': '鲸鱼上桌' };
+
   const expLabel = n => EXP_SHORT[n] || n;
 
   let emoteName = '';        // 当前情绪名
@@ -2164,26 +2155,7 @@
   /* ================= 动作播放器 =================
      模型自带的 model.motion() 在这个打包环境里是空转（motionGroups 全空），
      所以直接解析 motion3.json 曲线，逐帧把值写进 coreModel 参数。 */
-  const ACTS = [
-    { id: 'idle', name: '待机摇曳', loop: true },
-    // 下面 5 个是「只用手写 keyframe 曲线」造出来的原生动作（没有任何新贴图）：
-    // .motion3.json 本质就是「每个参数一条曲线」，只用模型已有的角度/眉/嘴参数就能做出来，
-    // 所以点头/摇头/歪头这类动作既轻又不会有道具残留。
-    { id: 'nod', name: '点头', loop: false },
-    { id: 'tilt', name: '歪头', loop: false },
-    { id: 'shake', name: '摇头', loop: false },
-    { id: 'surprise', name: '惊讶', loop: false },
-    { id: 'yawn', name: '打哈欠', loop: false },
-    { id: 'selfie', name: '自拍', loop: false },
-    { id: 'selfieQuick', name: '自拍·快', loop: false },
-    { id: 'ketchup', name: '番茄酱', loop: false },
-    { id: 'openLid', name: '开瓶盖', loop: false },
-    { id: 'bubble', name: '吹泡泡', loop: false },
-    { id: 'aidale', name: '锤子敲头', loop: false },
-    // splash 恢复上架：姿态用手写曲线（后仰+张嘴），水花由 PIXI 粒子层补，
-    // 不再依赖模型里那个没绑图形的空参数 pengshui。
-    { id: 'splash', name: '喷水', loop: false }
-  ];
+
   let act = null;        // { data, t, dur, loop, onEnd }
   let actCore = null;    // coreModel 引用
 
@@ -2623,7 +2595,7 @@
   /* 待机表演池：除基础 idle 外的动作，洗牌成队列轮流播，
      播完自动回到 idle。这样「锤子敲头」(aidale) 变成偶尔一次的彩蛋，
      而不是一直挨打 —— 一轮 5 个动作，约 1~2 分钟才轮到一次。 */
-  const IDLE_SHOWS = ['aidale', 'bubble', 'selfieQuick', 'ketchup', 'openLid', 'nod', 'tilt', 'surprise'];
+
   let showQueue = [];
   let lastShow = '';
   function nextShow() {
@@ -2933,25 +2905,12 @@
     }, { passive: false });
   }
 
-  const TALKS = [
-    '今天也要好好休息哦',
-    '要不要喝口水？',
-    '有事情就写进待办吧',
-    '我一直在这儿',
-    '记得抬头看看远处',
-    '困了就眯一会儿'
-  ];
+
   /* ================= 好感度 =================
      参考 DesktopFriends / BANDORI-PET 的做法：点按、完成待办、打卡都涨好感，
      久不互动会掉。每天有上限，避免狂点刷满；数据存 DB.aff，
      联动效果：好感越高，待机台词越黏人，点击反应更亲昵。 */
-  const AFF_LEVELS = [
-    { min: 0,  name: '初识',   tip: '还在互相打量' },
-    { min: 20, name: '眼熟',   tip: '会主动看你了' },
-    { min: 40, name: '亲近',   tip: '愿意凑过来' },
-    { min: 60, name: '要好',   tip: '会撒娇了' },
-    { min: 80, name: '离不开', tip: '一离开就叫' }
-  ];
+
   const AFF_DAY_CAP = 14;      // 每天最多涨 14，防狂点
 
   function affVal() {
@@ -3040,34 +2999,7 @@
      「锤子敲头」。点身体又多半点在下面的裙子上，所以永远是挨锤子。
      现在改成按部位各自一个反应池，用装袋队列抽（一轮不重样），锤子只留在
      待机彩蛋里。另外支持双击、三连戳、长按，跟主流桌宠的分层交互靠拢。 */
-  const TAP_POOL = {
-    head: [
-      { act: 'selfie', exp: '开心兴奋', say: ['嘿嘿…', '诶嘿！', '头、头发要乱啦', '再摸一下嘛'] },
-      { act: 'nod', exp: '开心兴奋', say: ['嗯！', '在听你说呢', '舒服…'] },
-      { act: 'tilt', exp: '问号', say: ['嗯？', '摸这里会痒欸'] },
-      { act: 'selfieQuick', exp: '星星眼', say: ['眼睛亮晶晶的', '哇——', '你在看我吗'] },
-      { act: 'bubble', exp: '调皮', say: ['咕噜咕噜…', '泡泡最好玩了', '噗'] },
-      { act: 'openLid', exp: '脸红', say: ['要不要喝一口？', '这个超好喝的', '给你留了半瓶'] },
-      // 好感 >= 40（亲近）以后才会抽到：更黏人的反应
-      { min: 40, act: 'selfie', exp: '爱心眼', say: ['最喜欢你摸头了', '再摸摸嘛…', '手好暖'] },
-      // 好感 >= 60（要好）：撒娇档
-      { min: 60, act: 'bubble', exp: '心跳', say: ['再摸一下下就好', '今天格外想黏着你', '不准走哦'] }
-    ],
-    body: [
-      { act: 'ketchup', exp: '脸红', say: ['唔…', '痒痒的', '你在干嘛呀', '别戳我啦'] },
-      { act: 'openLid', exp: '问号', say: ['嗯？', '怎么啦', '有事就说嘛'] },
-      { act: 'selfie', exp: '生气', say: ['别闹啦', '再戳我要生气了', '哼！'] },
-      { act: 'bubble', exp: '吐舌', say: ['略略略', '才不理你', '哼'] },
-      { act: 'selfieQuick', exp: '心跳', say: ['突然靠这么近…', '有、有点不好意思'] },
-      { min: 40, act: 'ketchup', exp: '脸红', say: ['别、别乱摸…', '这里不行啦', '你你你别碰腰'] },
-      { min: 60, act: 'selfieQuick', exp: '爱心眼', say: ['…只准碰一下', '真是拿你没办法'] }
-    ],
-    cheek: [
-      { act: 'tilt', exp: '脸红', say: ['捏、捏脸干嘛啦', '脸颊会红的…', '唔…软软的'] },
-      { act: 'selfieQuick', exp: '脸红', say: ['别捏啦…', '好痒…', '脸要被捏圆了'] },
-      { min: 40, act: 'tilt', exp: '爱心眼', say: ['只准捏一下下', '哼…拿你没办法'] }
-    ]
-  };
+
   // 每个部位一个装袋队列，档位（好感等级）变了就重新洗牌
   const tapBag = { head: { lv: '', list: [] }, body: { lv: '', list: [] }, cheek: { lv: '', list: [] } };
   let tapLastAt = 0, tapStreak = 0, tapStreakTimer = 0;
@@ -4660,29 +4592,8 @@
   /* ================= 天气 =================
      wttr.in 的 lang_zh 对一些码（比如 149 烟霾）不翻译，直接返回英文，
      所以中文名和图标都自己维护，接口只当数据源。 */
-  const WX_NAME = {
-    113: '晴', 116: '多云', 119: '阴', 122: '阴天', 143: '薄雾', 149: '烟霾',
-    176: '局部有雨', 179: '局部有雪', 182: '局部雨夹雪', 185: '局部冻雨',
-    200: '雷阵雨', 227: '风吹雪', 230: '暴风雪', 248: '雾', 260: '冻雾',
-    263: '零星毛毛雨', 266: '毛毛雨', 281: '冻雨', 284: '强冻雨',
-    293: '零星小雨', 296: '小雨', 299: '间歇中雨', 302: '中雨',
-    305: '间歇大雨', 308: '大雨', 311: '小冻雨', 314: '冻雨',
-    317: '小雨夹雪', 320: '雨夹雪', 323: '零星小雪', 326: '小雪',
-    329: '零星中雪', 332: '中雪', 335: '零星大雪', 338: '大雪',
-    350: '冰粒', 353: '小阵雨', 356: '阵雨', 359: '暴雨',
-    362: '小阵雨夹雪', 365: '阵雨夹雪', 368: '小阵雪', 371: '阵雪',
-    374: '小冰粒', 377: '冰粒', 386: '雷阵雨', 389: '强雷阵雨',
-    392: '雷阵雪', 395: '强雷阵雪'
-  };
-  const WX_MAP = [
-    { icon: '☀', c: [113] },
-    { icon: '⛅', c: [116, 119] },
-    { icon: '☁', c: [122] },
-    { icon: '🌫', c: [143, 149, 248, 260] },
-    { icon: '🌧', c: [176, 263, 266, 281, 284, 293, 296, 299, 302, 305, 308, 311, 314, 353, 356, 359] },
-    { icon: '❄', c: [179, 182, 185, 227, 230, 317, 320, 323, 326, 329, 332, 335, 338, 350, 362, 365, 368, 371, 374, 377, 392, 395] },
-    { icon: '⛈', c: [200, 386, 389] }
-  ];
+
+
   let wxCache = null, wxAt = 0;
 
   function wxIcon(code) {
@@ -6119,6 +6030,10 @@
                 t.type === 'checkbox' ? !!t.checked : String(t.value || '').trim());
       }
     });
+    document.addEventListener('click', e => {
+      const t = e.target;
+      if (t && t.dataset && t.dataset.llbot) llbotAction(t.dataset.llbot);
+    });
     refreshMoreCounts();
   }
 
@@ -6487,6 +6402,11 @@
     const c = chatCfg();
     return !!(c.base && c.model && (c.key || keySaved));
   }
+  /* v234：配置里填了模型就算「有模型」——哪怕密钥还没补上/暂时失效，也不该再拿离线短句冒充回复。 */
+  function modelConfigured() {
+    const c = chatCfg();
+    return !!(String(c.base || '').trim() && String(c.model || '').trim());
+  }
 
   /* 只有真要动手的话才进 Agent 循环。
      Agent 每一轮都要带 21 个工具的 schema，中间轮还是非流式——一句「今天好累」
@@ -6536,7 +6456,6 @@
   }
   window.__pure = PURE;
   window.__routeOf = function (t) { return wantsTools(t) ? 'tools' : 'chat'; };
-  window.__chatPush = function (role, text, extra) { pushMsg(role, text, extra); return (DB.chat || []).length; };
   window.__chatRender = function () { chatRender(); return true; };
   window.__db = function () { return DB; };    // 验收脚本要改数据，给个正式入口
   window.__saveNow = function () { saveDB(); return true; };   // 改完数据立刻走一次存档（验收脚本用）
@@ -6552,9 +6471,61 @@
     return 'm' + Date.now().toString(36) + msgSeq.toString(36) +
       Math.floor(Math.random() * 1296).toString(36);   // v143：跨窗口合并靠它认同一句话
   }
+  function chatViewingNow() {
+    if (document.hidden) return false;
+    if (CHAT_ONLY) return true;
+    if (document.body.classList.contains('collapsed')) return false;
+    const v = document.querySelector('.view.on');
+    return !!(v && (v.dataset.view === 'chat' || v.id === 'viewChat'));
+  }
+
+  function chatUnreadTotal() {
+    return Math.max(0, Number(DB.chatUnread) || 0);
+  }
+
+  function updateChatUnreadUI() {
+    const on = chatUnreadTotal() > 0 || !!(window.__chatCenterUnread && window.__chatCenterUnread());
+    const td = document.getElementById('chatTabDot');
+    if (td) td.hidden = !on;
+    const md = document.getElementById('miniUnreadDot');
+    if (md) md.hidden = !on;
+    const tab = document.querySelector('#tabs .tab[data-tab="chat"], #tabs .tab[data-view="chat"]');
+    if (tab) tab.classList.toggle('has-unread', on);
+    if (window.__updateTrayUnread) { try { window.__updateTrayUnread(); } catch (e) {} }
+  }
+
+  function chatMarkRead(force) {
+    if (!force && !chatViewingNow()) return;
+    if (Number(DB.chatUnread) || 0) {
+      DB.chatUnread = 0;
+      saveDB();
+    }
+    updateChatUnreadUI();
+  }
+  window.__chatUnread = chatUnreadTotal;
+  window.__chatMarkRead = chatMarkRead;
+
   function pushMsg(role, text, extra) {
     const arr = getChat();
     const m = { id: (extra && extra.id) || newMsgId(), role: role, text: String(text || '').slice(0, 12000), at: new Date().toISOString() };
+    if (extra && extra.sticker && typeof extra.sticker === 'object') {
+      const s = extra.sticker;
+      m.sticker = {
+        id: String(s.id || '').slice(0, 80),
+        name: String(s.name || '').slice(0, 40),
+        mood: String(s.mood || '').slice(0, 20),
+        tags: Array.isArray(s.tags) ? s.tags.map(x => String(x).slice(0, 20)).slice(0, 6) : [],
+        thumb: String(s.thumb || s.url || '').slice(0, 180000)
+      };
+    }
+    /* v235：看图工具/空间图片直接把图发到聊天里，不只给一串链接 */
+    if (extra && extra.image && typeof extra.image === 'object') {
+      const im = extra.image;
+      const src = String(im.src || im.url || '').slice(0, 180000);
+      if (/^(data:image\/|https?:\/\/)/i.test(src)) {
+        m.image = { src: src, caption: String(im.caption || '').slice(0, 120) };
+      }
+    }
     if (extra && extra.think) { m.think = String(extra.think).slice(0, 2000); m.secs = Number(extra.secs) || 0; }
     /* v184：附件跟着消息走，重开窗口也能看到当时发的文件 */
     if (extra && Array.isArray(extra.files) && extra.files.length) {
@@ -6572,6 +6543,9 @@
         summary: String(t.summary || '').slice(0, 240)
       };
     }
+    const countUnread = (role === 'pet' || role === 'sys' || role === 'in') &&
+      !(extra && extra.read) && !chatViewingNow();
+    if (countUnread) DB.chatUnread = Math.min(999, (Number(DB.chatUnread) || 0) + 1);
     arr.push(m);
     if (arr.length > 60) {
       // 挤出去的旧话别直接扔：原文进 chatOld（可查/可导出），再压一行编年史留着召回
@@ -6583,6 +6557,7 @@
     }
     saveDB();
     chatStorePush([m]);   // v144：原文同时追加进 chat.db，data.json 只当镜像
+    if (countUnread) updateChatUnreadUI();
   }
 
   /* ================= 聊天原文库（v144 · 第 1 阶段第一步） =================
@@ -6827,12 +6802,22 @@
   }
 
   /* v184：附件要留在消息里，模型每轮都该知道「这几个文件在哪、用什么工具读」。 */
+  function imagePathsOf(files) {
+    return (Array.isArray(files) ? files : [])
+      .filter(f => f && f.path && (f.kind === 'image'
+        || /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(String(f.name || '') + ' ' + String(f.path || ''))))
+      .map(f => String(f.path))
+      .slice(0, 6);
+  }
+
   function attachNote(files) {
     if (!Array.isArray(files) || !files.length) return '';
     const rows = files.map(f => '- ' + String((f && f.name) || '') + '（' + (Number((f && f.kb) || 0))
       + ' KB，' + String((f && f.kind) || 'other') + '）：' + String((f && f.path) || '')).join('\n');
+    const hasImg = imagePathsOf(files).length > 0;
     return '\n\n[本轮附件]\n' + rows
-      + '\n（要看内容就用 file_read；PDF 用 pdf_text，Word 用 docx_text，Excel 用 xlsx_text。）';
+      + (hasImg ? '\n（图片已直接随本条消息附上，能看到画面和文字，不必用 file_read。）' : '')
+      + '\n（其他附件要看内容就用 file_read；PDF 用 pdf_text，Word 用 docx_text，Excel 用 xlsx_text。）';
   }
 
   function stRefresh() {
@@ -6935,6 +6920,11 @@
     return log.scrollHeight - log.scrollTop - log.clientHeight < 48;
   }
   function chatNewMsgShow(on) {
+    const v = window.__chatView;
+    if (v && typeof v.setUnread === 'function') {
+      v.setUnread(!!on);
+      return;
+    }
     const b = $('chatNewMsg');
     if (b) b.hidden = !on;
   }
@@ -6967,12 +6957,13 @@
     chipsRefresh();
     stRefresh();
     if (!log) return;
+    if (chatViewingNow()) chatMarkRead(true);
     const arr = getChat();
     const nearBottom = chatAtBottom(log) || !chatPainted;
     const keepTop = log.scrollTop;
     const jw = jwglCardItem();
     if (!arr.length) {
-      chatPaintView(log, { empty: true, items: jw ? [jw] : [] }).then(() => chatNewMsgShow(false));
+      chatPaintView(log, { empty: true, items: jw ? [jw] : [] }).then(() => { chatNewMsgShow(false); updateChatUnreadUI(); });
       return;
     }
     let prevRole = '';
@@ -6984,7 +6975,8 @@
       const item = { key: key, cont: !!cont };
       if (m.role === 'user') {
         Object.assign(item, { kind: 'user', role: 'me', id: String(m.id || ''), text: String(m.text || ''),
-          files: Array.isArray(m.files) && m.files.length ? m.files : null });
+          files: Array.isArray(m.files) && m.files.length ? m.files : null,
+          sticker: m.sticker || null, image: m.image || null });
       } else if (m.role === 'err') {
         Object.assign(item, { kind: 'err', text: String(m.text || '') });
       } else if (m.role === 'act') {
@@ -7016,6 +7008,7 @@
       } else {
         Object.assign(item, {
           kind: 'pet', role: 'pet', id: String(m.id || ''), text: stripEmoteTag(m.text),
+          sticker: m.sticker || null, image: m.image || null,
           think: m.think ? { text: String(m.think).slice(0, 2000), secs: Number(m.secs) || 0 } : null
         });
       }
@@ -7033,6 +7026,7 @@
         log.scrollTop = keepTop;
         chatNewMsgShow(true);
       }
+      updateChatUnreadUI();
     });
   }
 
@@ -10053,27 +10047,40 @@
 
   const SCHED_OPS = { rest: checkRest, course: checkCourse, todo: checkReminders,
                       goalwork: goalDailyWork, idea: ideaSuggest, updcheck: updateCheckQuiet,
-                      qqtri: qqTriage, qqzone: qqZonePatrol };
+                      qqtri: qqTriage, qqzone: qqZonePatrol, proactive: proactiveCompanion };
   const SCHED_OP_LABEL = { rest: '久坐 / 熬夜检查', course: '上课前提醒',
                            todo: '待办到点', goalwork: '夜间功课', idea: '一条建议',
-                           updcheck: '查新版', qqtri: 'QQ 消息值守', qqzone: 'QQ 空间巡检' };
+                           updcheck: '查新版', qqtri: 'QQ 消息值守', qqzone: 'QQ 空间巡检',
+                           proactive: '主动陪聊' };
 
-  /* ---- 主动性（v121）：它自己找活干，但只在合适的时候开口 ---- */
-  const PRO_GAP = 90 * 60000;          // 两条主动消息至少隔 90 分钟
-  const PRO_DAY_CAP = 2;               // 一天最多主动说两次
+  /* ---- 主动性（v121，v234 加强）：它自己找活干，但只在合适的时候开口 ----
+     v234：普通档一天最多 4 次、活跃档 6 次、间隔 60 分钟；静音档完全不主动。
+     每次先看真实安排：快到点的待办/快上课/过期没勾/打卡/错题/目标下一步，有就讲学习提醒（拆两条），
+     都说过才轮到随口搭话（只说一两句）；专注、免打扰、打游戏/看片一律不发。 */
+  const PRO_GAP = 60 * 60000;
+  const PRO_DAY_CAP = 4;
 
+  function proDayCap(mode) {
+    if (mode === 'active') return 6;
+    if (mode === 'quiet') return 0;
+    return PRO_DAY_CAP;
+  }
   function proDay() {
     DB.pro = DB.pro || {};
-    if (DB.pro.day !== todayKey()) { DB.pro.day = todayKey(); DB.pro.count = 0; }
+    if (DB.pro.day !== todayKey()) { DB.pro.day = todayKey(); DB.pro.count = 0; DB.pro.said = []; }
+    if (!Array.isArray(DB.pro.said)) DB.pro.said = [];
     return DB.pro;
   }
   function proactiveProbe(hOverride) {
     if (!restCfg().idle) return { ok: false, reason: 'off' };
     if (isFocusing()) return { ok: false, reason: 'focus' };
+    const mode = companionCfg().mode;
+    if (mode === 'quiet') return { ok: false, reason: 'quiet-mode' };
     const d = new Date();
-    const h = typeof hOverride === 'number' ? hOverride : d.getHours();
-    const m = typeof hOverride === 'number' ? 0 : d.getMinutes();
+    const h = typeof hOverride === 'number' ? Math.floor(hOverride) : d.getHours();
+    const m = typeof hOverride === 'number' ? Math.round((hOverride - Math.floor(hOverride)) * 60) : d.getMinutes();
     if (h < 8 || h > 22 || (h === 22 && m >= 30)) return { ok: false, reason: 'quiet-hours' };
+    if (typeof hOverride !== 'number' && inQuietHours()) return { ok: false, reason: 'dnd' };
     if (currentPresence().state !== 'atDesk') return { ok: false, reason: 'away' };
     // 正在打游戏 / 看片时别插嘴：这种时刻主动说话只会被烦
     const kind = fgKindNow();
@@ -10081,35 +10088,153 @@
       return { ok: false, reason: 'busy-fun' };
     }
     const p = proDay();
-    if (p.count >= PRO_DAY_CAP) return { ok: false, reason: 'daily-cap' };
+    if (p.count >= proDayCap(mode)) return { ok: false, reason: 'daily-cap' };
     if (p.lastAt && Date.now() - p.lastAt < PRO_GAP) return { ok: false, reason: 'gap' };
-    const rhythm = rhythmGate({ kind: 'suggest', topicKey: 'idea' });
+    const rhythm = rhythmGate({ kind: 'suggest', topicKey: 'companion' });
     if (!rhythm.allow) return { ok: false, reason: 'rhythm-' + rhythm.reason };
-    return { ok: true, reason: '' };
+    return { ok: true, reason: '', mode: mode };
   }
 
-  /* 一天一条建议：看着目标和今天的安排，挑一件最值得说的事 */
-  function ideaSuggest(hOverride) {
+  /* 收集此刻真实的学习/安排事实，交给 PURE.proactivePick 决定这次是学习提醒还是闲聊。 */
+  function proactiveFacts(hOverride) {
+    const d = new Date();
+    const hf = typeof hOverride === 'number' ? Math.max(0, Math.min(23.99, hOverride))
+      : d.getHours() + d.getMinutes() / 60;
+    const hh = Math.floor(hf);
+    const mm = Math.round((hf - hh) * 60);
+    const nowMin = hh * 60 + mm;
+    const tk = todayKey();
+    const openTodos = (DB.todos || []).filter(t => t && !t.done)
+      .sort((a, b) => String(a.at || a.date || '9999').localeCompare(String(b.at || b.date || '9999')));
+    const td = openTodos.filter(t => t.date === tk || String(t.at || '').slice(0, 10) === tk);
+    let soon = null;
+    td.forEach(t => {
+      const at = String(t.at || '');
+      if (at.slice(0, 10) !== tk) return;
+      const am = hm2min(at.slice(11, 16));
+      if (am >= nowMin - 20 && am <= nowMin + 90) {
+        if (!soon || am < hm2min(String(soon.t.at || '').slice(11, 16))) soon = { t: t, am: am };
+      }
+    });
+    const overdue = openTodos.filter(t => t.date && t.date < tk)
+      .map(t => ({ id: t.id || '', text: String(t.text || '').slice(0, 30) }));
+    const courses = toolCoursesToday().filter(c => !c.tba && c.start);
+    const nx = courses.filter(c => hm2min(c.start) >= nowMin - 5)
+      .sort((a, b) => hm2min(a.start) - hm2min(b.start))[0];
+    const left = nx ? hm2min(nx.start) - nowMin : 999;
+    const upcoming = nx && left <= 100 ? {
+      name: nx.name, start: nx.start, place: nx.place || '', left: Math.max(0, left)
+    } : null;
+    const dues = (DB.dues || []).map(x => ({ name: String(x.name || ''), diff: dayDiff(String(x.date || '')) }))
+      .filter(x => x.name && x.diff >= 0 && x.diff <= 7).sort((a, b) => a.diff - b.diff);
+    const tasks = getTasks().filter(t => !t.since || t.since <= tk);
+    const pendingCk = tasks.filter(t => !taskDone(t, tk)).map(t => String(t.name || '打卡'));
+    const dueMistakes = PURE.mistakeDue ? PURE.mistakeDue(DB.mistakes || [], tk).length : 0;
+    const g = goalList().filter(x => x && x.status === 'active')
+      .find(x => (x.steps || []).some(s => s && !s.done));
+    const stepObj = g ? (g.steps || []).find(s => s && !s.done) : null;
+    const last = lastTalkAt();
+    const idleMin = last ? Math.max(0, Math.round((Date.now() - last) / 60000)) : 180;
+    return {
+      today: tk, h: hh, mm: mm, slot: Math.floor(nowMin / 180), idleMin: idleMin,
+      openTodos: openTodos.map(t => ({ id: t.id || '', text: String(t.text || '').slice(0, 30) })),
+      soonTodo: soon ? { id: soon.t.id || '', text: String(soon.t.text || '').slice(0, 30),
+                         hm: String(soon.t.at || '').slice(11, 16) } : null,
+      overdue: overdue,
+      upcomingClass: upcoming,
+      dueSoon: dues[0] || null,
+      pendingCk: pendingCk,
+      ckDone: Math.max(0, tasks.length - pendingCk.length),
+      ckTotal: tasks.length,
+      mistakes: dueMistakes,
+      goal: g ? { id: String(g.id || ''), title: String(g.title || '').slice(0, 30),
+                  step: String((stepObj && stepObj.text) || '').slice(0, 40) } : null,
+      focusMin: focusMinsOn(tk), focusRounds: focusRoundsOn(tk)
+    };
+  }
+
+  function proactivePrompt(plan, f) {
+    const hhmm = pad(f.h) + ':' + pad(f.mm);
+    if (plan.kind === 'study') {
+      return '[主动提醒] 现在 ' + hhmm + '，没人问你，是你自己看到了安排，想提醒主人。只讲这一件真实的事：'
+        + plan.fact + (plan.hint ? '（' + plan.hint + '）' : '') + '。'
+        + '\n背景实况（只作判断用，不要逐条念）：待办剩 ' + (f.openTodos || []).length + ' 条，打卡 '
+        + f.ckDone + '/' + f.ckTotal + '，今天专注 ' + f.focusMin + ' 分钟。'
+        + '\n不要顺带把别的待办全列出来，不要编数据，也不要说「提醒」「建议」这种字眼。'
+        + '\n这次算学习/安排提醒，请写成两小段、中间空一行（会显示成两条消息）：'
+        + '第一段点出这件事（不超过 30 字），第二段给一个马上能做的小动作或轻轻推一下（不超过 30 字）。';
+    }
+    const bits = ['现在 ' + hhmm];
+    if ((f.openTodos || []).length) bits.push('还有 ' + f.openTodos.length + ' 条待办没勾');
+    if (f.ckTotal) bits.push('打卡 ' + f.ckDone + '/' + f.ckTotal);
+    bits.push('今天专注 ' + f.focusMin + ' 分钟');
+    bits.push('距上次聊天 ' + Math.round((f.idleMin || 0) / 60 * 10) / 10 + ' 小时');
+    return '[主动陪聊] 现在 ' + hhmm + '，没人问你，是你自己想找主人说句话。你这边看到的情况：'
+      + bits.join('，') + '。'
+      + '\n这次是随口闲聊，不是任务提醒：只发一条消息、一两句话（不超过 45 字），自然一点，'
+      + '可以轻轻提一句近况或问一句在忙什么；别汇报数字、别罗列待办、别说教，也别编不知道的事。';
+  }
+
+  /* v234：主动陪聊总入口。返回 1 表示已经发起一条后台消息，0 表示这次不该说。 */
+  function proactiveCompanion(hOverride) {
     const r = proactiveProbe(hOverride);
     if (!r.ok) return 0;
     const a = api();
     if (!a || typeof a.agent_bg !== 'function' || chatBusy) return 0;
-    const goals = goalList().filter(g => g.status === 'active').map(g => g.title).join('、') || '（还没记目标）';
-    const memSection = memoryPromptSection('今日待办 打卡 目标 ' + goals, { fallback: true });
+    const f = proactiveFacts(hOverride);
+    const mode = companionCfg().mode;
+    const plan = PURE.proactivePick ? PURE.proactivePick(f, {
+      said: proDay().said, idleCasualMin: mode === 'active' ? 45 : 90
+    }) : null;
+    if (!plan) return 0;
+    // 选定具体话题后再过一次节奏门：同话题锁、未回复退避都算上
+    const rg = rhythmGate({ kind: 'suggest', topicKey: plan.topic });
+    if (!rg.allow) return 0;
     const sys = personaBundleText('')
-      + memSection
-      + '\n\n[能力] 你有工具权限，能查待办、课表、打卡。要数据就先调，别猜。'
-      + '\n\n[主动建议] 现在没人问你，是你自己想说的。手上的目标：' + goals
-      + '。挑一件此刻最值得提的事，给一条具体、马上能动手的建议。'
-      + '\n只讲一条，两三句话，别列清单，别说「建议」「提醒」这种字眼，也别编数据。';
+      + memoryPromptSection((plan.kind === 'study' ? '学习提醒 ' : '主动陪聊 ') + (plan.fact || '今天'), { fallback: true })
+      + '\n\n[能力] 你有工具权限，能查待办、课表、打卡；但这次是你自己开口，通常不需要调工具，更不要编数据。'
+      + (plan.kind === 'casual'
+        ? '\n随口闲聊时若气氛合适，可以调 chat_sticker 主动发一张表情包（最多一张，别连发；库空或搜不到就跳过，仍把话说完）。'
+        : '\n这次是学习/安排提醒，不要顺手发表情包打断重点。')
+      + '\n\n' + proactivePrompt(plan, f);
     const p = proDay();
-    p.count += 1; p.lastAt = Date.now();
+    const before = { count: p.count, lastAt: p.lastAt || 0, said: p.said.slice() };
+    const rhythmBefore = JSON.stringify(DB.rhythm || {});
+    const rollback = () => {
+      const pp = proDay();
+      pp.count = before.count; pp.lastAt = before.lastAt; pp.said = before.said;
+      try { DB.rhythm = JSON.parse(rhythmBefore); } catch (e) {}
+      saveDB();
+    };
+    p.count += 1;
+    p.lastAt = Date.now();
+    if (p.said.indexOf(plan.topic) < 0) p.said.push(plan.topic);
+    if (p.said.length > 40) p.said = p.said.slice(-40);
     saveDB();
     try {
-      a.agent_bg([{ role: 'system', content: sys }], chatCfg(), { title: '主动想了一下', idea: true });
-      rhythmMarkSent({ kind: 'suggest', topicKey: 'idea' });
-    } catch (e) { return 0; }
+      const ret = a.agent_bg([{ role: 'system', content: sys }], chatCfg(), {
+        title: plan.kind === 'study' ? '学习提醒' : '主动陪聊',
+        maxMsgs: plan.kind === 'study' ? 2 : 1,
+        proactive: plan.kind,
+        proactiveKind: plan.kind
+      });
+      rhythmMarkSent({ kind: 'suggest', topicKey: plan.topic });
+      if (ret && typeof ret.then === 'function') {
+        ret.then(v => { if (v && v.ok === false) rollback(); }).catch(() => rollback());
+      } else if (ret && ret.ok === false) {
+        rollback();
+        return 0;
+      }
+    } catch (e) {
+      rollback();
+      return 0;
+    }
     return 1;
+  }
+
+  /* 原来每天 10:00 的「一条建议」并入主动陪聊：同样先看真实安排，再决定学习提醒还是随口搭话。 */
+  function ideaSuggest(hOverride) {
+    return proactiveCompanion(hOverride);
   }
 
   /* 夜间功课：给自己记的目标补一步「今天能做的」，安静地做，早上能看到 */
@@ -10453,7 +10578,7 @@
 
   function schedSeed() {
     const list = schedList();
-    if ((DB.schedSeedV || 0) >= 4) return 0;
+    if ((DB.schedSeedV || 0) >= 5) return 0;
     const seeds = [
       { title: '久坐与熬夜', kind: 'interval', every: 1, action: 'local', op: 'rest' },
       { title: '上课前提醒', kind: 'interval', every: 1, action: 'local', op: 'course' },
@@ -10465,7 +10590,10 @@
       { title: 'QQ 消息值守', kind: 'interval', every: 30, window: ['08:00', '23:30'],
         action: 'local', op: 'qqtri', quiet: true },
       { title: 'QQ 空间巡检', kind: 'interval', every: 180, window: ['09:00', '23:00'],
-        action: 'local', op: 'qqzone', quiet: true }
+        action: 'local', op: 'qqzone', quiet: true },
+      // v234：每 30 分钟看一眼真实安排，合适就主动陪聊/提醒学习（频控、专注、免打扰全在 proactiveProbe 里把关）
+      { title: '主动陪聊', kind: 'interval', every: 30, window: ['08:00', '22:30'],
+        action: 'local', op: 'proactive' }
     ];
     let add = 0;
     seeds.forEach(s => {
@@ -10474,7 +10602,7 @@
       add++;
     });
     DB.schedSeeded = 1;
-    DB.schedSeedV = 4;
+    DB.schedSeedV = 5;
     saveDB();
     return add;
   }
@@ -10503,8 +10631,21 @@
   };
   window.__probeCheck = function (h) { return proactiveProbe(h); };
   window.__ideaNow = function (h) { return ideaSuggest(h); };
+  window.__proactiveNow = function (h) { return proactiveCompanion(h); };
+  window.__proactiveFacts = function (h) { return proactiveFacts(h); };
+  window.__proactivePlan = function (h) {
+    const f = proactiveFacts(h);
+    return PURE.proactivePick ? PURE.proactivePick(f, {
+      said: proDay().said, idleCasualMin: companionCfg().mode === 'active' ? 45 : 90
+    }) : null;
+  };
   window.__goalWorkNow = function () { return goalDailyWork(); };
-  window.__proState = function () { return { day: proDay().day, count: proDay().count, lastAt: proDay().lastAt || 0 }; };
+  window.__proState = function () {
+    const p = proDay();
+    const mode = companionCfg().mode;
+    return { day: p.day, count: p.count, cap: proDayCap(mode), mode: mode,
+             lastAt: p.lastAt || 0, said: (p.said || []).slice() };
+  };
   window.__schedBoot = function () {
     const n = schedSeed();
     if (window.__mindBoot) window.__mindBoot();
@@ -10514,6 +10655,38 @@
   /* 后台任务的结果：不抢前台的流式气泡，直接落一条消息 + 冒个泡。
      v147：带 run_id/attempt 的，消息 id 固定成 bg:<运行ID>:<尝试号>——
      同一件事重发或迟到重投都只留一条，不会把同一句话说两遍。 */
+  /* v234：Agent 的 chat_sticker 工具让桌宠在当前聊天里发一张表情包 */
+  window.__petSticker = function (st) {
+    if (!st || typeof st !== 'object' || !String(st.name || st.id || '').trim()) return false;
+    const name = String(st.name || '表情包').slice(0, 40);
+    const sticker = {
+      id: String(st.id || '').slice(0, 80), name: name,
+      mood: String(st.mood || '').slice(0, 20),
+      tags: Array.isArray(st.tags) ? st.tags.map(x => String(x).slice(0, 20)).slice(0, 6) : [],
+      thumb: String(st.thumb || '').slice(0, 180000)
+    };
+    pushMsg('pet', '[表情包：' + name + ']', { sticker: sticker });
+    chatRender();
+    try { if (!CHAT_ONLY) showBubble('（发来一张表情包：' + name + '）', 3600); } catch (e) {}
+    try { petReact('happy'); } catch (e) {}
+    try {
+      if (/笑|哈哈|开心|happy|laugh|joy/i.test(name + ' ' + sticker.mood + ' ' + sticker.tags.join(' '))) setExp('happy', 3600);
+    } catch (e) {}
+    return true;
+  };
+
+  /* v235：看图工具把图直接发到聊天里；支持 dataUrl 与 http(s) 链接 */
+  window.__petImage = function (im) {
+    if (!im || typeof im !== 'object') return false;
+    const src = String(im.src || im.url || '').slice(0, 180000);
+    if (!/^(data:image\/|https?:\/\/)/i.test(src)) return false;
+    const caption = String(im.caption || '').slice(0, 120);
+    pushMsg('pet', caption || '[图片]', { image: { src: src, caption: caption } });
+    chatRender();
+    try { if (!CHAT_ONLY) showBubble('（发来一张图片）', 3000); } catch (e) {}
+    return true;
+  };
+
   window.__agentSay = function (text, meta) {
     const raw = String(text || '').trim();
     if (!raw) return;
@@ -10526,6 +10699,8 @@
     if (meta && meta.failed) {
       const line = localBrief();
       try { const a0 = api(); if (a0 && a0.log) a0.log('[offline] ' + raw.slice(0, 140)); } catch (e) { /* ignore */ }
+      // v234：配置了模型（或已连通）时，失败只记日志，不再冒充离线回复。
+      if (chatReady() || modelConfigured()) return;
       if (mid && getChat().some(m => m && m.id === mid)) return;
       // v149：重试的 4 次会各报一次同样的离线短句，同一句一天只说一次
       if (!sayOnce('offline:' + line)) return;
@@ -10534,13 +10709,26 @@
       if (!(meta && meta.quiet)) showBubble(line, 7000);
       return;
     }
-    if (mid && getChat().some(m => m && m.id === mid)) return;
-    pushMsg('pet', raw, mid ? { id: mid } : null);
+    // v234：主动陪聊的回复是提前发出的，途中若已经进入专注/免打扰时段就别在专注时冒出来
+    if (meta && meta.proactive && (isFocusing() || inQuietHours())) return;
+    const maxMsgs = meta && Number(meta.maxMsgs) > 1 ? Math.min(2, Number(meta.maxMsgs)) : 1;
+    const parts = maxMsgs > 1
+      ? raw.split(/\n\s*\n+/).map(s => s.trim()).filter(Boolean).slice(0, maxMsgs)
+      : [raw];
+    const send = parts.length ? parts : [raw];
+    let added = false;
+    send.forEach((part, i) => {
+      const id = mid ? (i ? mid + ':' + (i + 1) : mid) : '';
+      if (id && getChat().some(m => m && m.id === id)) return;
+      pushMsg('pet', part, id ? { id: id } : null);
+      added = true;
+    });
+    if (!added) return;
     chatRender();
     const em = emoteOf(raw);
     if (em) setExp(em, 4200);
     if (!(meta && meta.quiet)) {        // 夜里的功课不弹泡、不弹通知，早上翻聊天能看到
-      showBubble(plain, 7000);
+      showBubble(plain.replace(/\n{2,}/g, '\n'), 7000);
       petReact('alert');
       notify((meta && meta.title) || '鲸鱼娘', plain.slice(0, 60));
     }
@@ -11212,7 +11400,12 @@
           + (p.on ? ' checked' : '') + '></label></div>'
           + '<div class="plug-desc">' + esc(p.desc || '') + '</div>'
           + rows
-          + '<div class="plug-state">' + esc(state) + '</div>'          + '</div>';
+          + '<div class="plug-state">' + esc(state) + '</div>'
+          + (p.id === 'qq' ? '<div class="task-b plug-actions">'
+              + '<button type="button" data-llbot="open">打开 LLBot / 登录 QQ</button>'
+              + '<button type="button" data-llbot="status">检查登录状态</button>'
+              + '</div>' : '')
+          + '</div>';
       };
 
       // 按类分组：消息桥 / 电脑 / 工具，免得十个包摊成一长条
@@ -11252,6 +11445,20 @@
       plugMsg((one ? one.name : pid) + ' 的 ' + key + ' 存好了；端口/地址这类要关掉再打开才生效');
     }).catch(e => plugMsg('保存失败：' + String(e), true));
   }
+  /* v238：LLBot 登录助手——启动（可选）、打开 WebUI、查登录态。
+     扫码/风控必须由用户本人在 LLBot 里完成；已登录会直接复用。 */
+  function llbotAction(kind) {
+    const a = api();
+    if (!a || typeof a.llbot_open !== 'function' || typeof a.llbot_login_status !== 'function') {
+      plugMsg('这个版本没带 LLBot 登录助手', true);
+      return;
+    }
+    plugMsg(kind === 'open' ? '正在打开 LLBot WebUI…' : '正在检查 QQ 登录状态…');
+    const p = kind === 'open' ? a.llbot_open() : a.llbot_login_status();
+    Promise.resolve(p).then(r => {
+      plugMsg((r && r.msg) || '没拿到结果', !r || r.ok === false);
+    }).catch(e => plugMsg('出错：' + String(e), true));
+  }
 
   /* ---- 外部消息入口（v128，v131 起分两条路）----
      QQ / 微信插件把消息转进来：先记一条进聊天、同时塞进「信箱」。
@@ -11282,7 +11489,16 @@
     return false;
   }
   window.__bridgeIn = function (p) {
-    if (!p || !p.text) return 0;
+    if (!p) return 0;
+    if (p.kind === 'sticker' && p.sticker) {
+      const s = p.sticker || {};
+      const label = '[表情包' + (s.name ? '：' + s.name : '') + ']';
+      pushMsg(p.role === 'user' ? 'user' : 'pet', label, { sticker: s });
+      chatRender();
+      if (p.role !== 'user') showBubble(label.replace(/^\[|\]$/g, ''), 4000);
+      return 1;
+    }
+    if (!p.text) return 0;
     if (qqSeenFp(p)) return 0;
     const tag = p.src === 'qq' ? 'QQ' : (p.src === 'wx' ? '微信' : String(p.src || '插件'));
     // v214：优先用插件给的完整来源（群名/群号·名片，或私聊昵称/QQ号）
@@ -12460,10 +12676,11 @@
     return '[本地读取·权威数据] ' + String(r.summary);
   }
 
-  function chatSend(text, mini, userMeta, startCbArg, attach) {
+  function chatSend(text, mini, userMeta, startCbArg, attach, sticker) {
     const pick = Array.isArray(attach) ? attach.filter(f => f && f.path).slice(0, 6) : [];
     const rawIn = String(text || '').trim();
-    const raw = rawIn || (pick.length ? '发来 ' + pick.length + ' 个文件' : '');
+    const stLabel = sticker ? '[表情包' + (sticker.name ? '：' + String(sticker.name).slice(0, 40) : '') + ']' : '';
+    const raw = rawIn || stLabel || (pick.length ? '发来 ' + pick.length + ' 个文件' : '');
     const inMini = !!mini;
     if (!raw) return false;
     // 对方开口了：重置关心计时，顺手抽一次情绪关键词
@@ -12532,7 +12749,8 @@
     chatUiBusy(true, true);
 
     const userMsgId = (userMeta && userMeta.id) || newMsgId();
-    pushMsg('user', raw, Object.assign({}, userMeta || {}, { id: userMsgId, files: pick }));
+    pushMsg('user', raw, Object.assign({}, userMeta || {}, { id: userMsgId, files: pick,
+      sticker: sticker && typeof sticker === 'object' ? sticker : undefined }));
     chatRender();
     const btn = $('chatSend');
     if (btn && !chatVue()) btn.disabled = true;
@@ -12558,13 +12776,20 @@
     // 否则纯流式轮看不到 day_log/day_report/day_brief，会误回“没工具、先存着”。
     const sIntent = studyIntent(raw, { recent: recentPluginText });
     const aIntent = actionFollowIntent(raw, { recent: recentPluginText });
-    const useAgent = canAct && (wantsTools(raw) || !!tg || !!pIntent || !!sIntent || !!aIntent);
+    // v234：发表情包/存表情包（聊天里以及 QQ 上的）要进带工具的 Agent，才能真的调表情包库
+    const stIntent = /(?:表情包|斗图|贴纸|来张表情|发.{0,6}表情|换.{0,4}表情|存.{0,8}表情)/.test(raw);
+    const useAgent = canAct && (wantsTools(raw) || !!tg || !!pIntent || !!sIntent || !!aIntent || stIntent);
     const rq = readTag(raw);
     const readBlock = rq ? localReadBlock(rq) : '';
     const sumText = ctxState().text;
     const authorityBlock = authorityContextBlock();
     const agentCap = '\n\n[能力] 你有工具权限，能真的改待办、加倒数日、打卡、开专注、查文件、搜网页、通过插件发 QQ/微信。'
       + '要动数据或代发消息就直接发起对应工具调用，别只嘴上答应；工具返回 need_approve 后，才告诉用户确认卡已出现并等待授权。'
+      + '聊天里发表情包用 chat_sticker（从本机 LLBot 表情包库挑一张，别连发；库空或搜不到就如实说；'
+      + '气氛合适时也可以主动发一张，一次最多一张）；'
+      + '要看图片/表情包/QQ 空间图片时用 image_see（传图片链接、dataUrl 或本地路径；show=true 会把图也发到聊天里）；'
+      + '在 QQ 上发 QQ 表情包用 qq_sticker_send、把 QQ 里刚看到的图存进表情包库用 qq_sticker_add；'
+      + '把本地/链接图片存成表情包用 sticker_save（会弹确认卡）。'
       + '没有真实工具调用和返回，不得声称“已递出、已发送、确认卡已弹出”；参数不足时先调用查询工具或明确询问缺的信息。'
       + '承接上一轮的“发你好、再试试、确认允许”等短句时，结合对话历史补全对象与内容，不要要求用户必须说固定关键词。'
       + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。';
@@ -12581,8 +12806,18 @@
     const sys = baseSys + (useAgent ? agentCap : chatCap);
     const msgs = [{ role: 'system', content: sys }];
     ctxTail()
-      .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant',
-        content: String(m.text || '') + attachNote(m.files) }));
+      .forEach(m => {
+        const row = { role: m.role === 'user' ? 'user' : 'assistant',
+          content: String(m.text || '') + attachNote(m.files) };
+        if (row.role === 'user') {
+          const imgs = imagePathsOf(m.files);
+          /* v235：聊天里发表情包后，模型也要能看到那张图（dataUrl / 图片链接） */
+          const st = m.sticker && m.sticker.thumb;
+          if (st && /^(data:image\/|https?:\/\/)/i.test(st)) imgs.push(st);
+          if (imgs.length) row.images = imgs;
+        }
+        msgs.push(row);
+      });
 
     const reqId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     const dropUser = () => {
@@ -12877,7 +13112,7 @@
     const vChat = chatVue();
     if (vChat) {
       vChat.bind({
-        send: (text, files) => chatSend(text, false, null, null, files),
+        send: (text, files, sticker) => chatSend(text, false, null, null, files, sticker),
         stop: () => chatAbort(),
         editRequest: chatEditRequest,
         edit: (mid, request) => chatEditSubmit(mid, request)
@@ -13418,6 +13653,8 @@
       const rc = $('miniRecall');
       if (rc) rc.hidden = true;
     }
+    const up = $('usagePop');
+    if (up) up.hidden = true;          // v235：切模式时收起消费记录浮层，避免位置错乱
     const bar = $('miniBar');
     if (bar) { bar.hidden = !collapsed; bar.classList.toggle('on', collapsed); }
     setTimeout(syncMiniBarH, 30);
@@ -13431,8 +13668,9 @@
     if (a && a.set_mode) a.set_mode(collapsed ? 'mini' : 'full');
     // 窗口尺寸变化后重新贴合角色
     [40, 140, 320, 600].forEach(ms => setTimeout(fitPet, ms));
-    refreshHitRects();
-    setTimeout(refreshHitRects, 350);
+    // v235：切模式那一瞬间的矩形是中间态，别拿它重建窗口区域（角色会被裁掉，看起来像消失）
+    setTimeout(refreshHitRects, 180);
+    setTimeout(refreshHitRects, 650);
     renderFxFloat();
     if (typeof renderFxEnd === 'function') renderFxEnd();
   }

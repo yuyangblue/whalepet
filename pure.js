@@ -409,7 +409,11 @@
     now = Number(now || Date.now());
     var state = String(st.state || '');
     if (state !== 'login' && state !== 'opening') return { alive: true };
-    var at = Number(st.at || 0);
+    // v238：后端曾把 at 写成 "HH:MM:SS"，Number(...) 是 NaN，兜底一直没生效。
+    // 现在优先读数值时间戳 atMs；老数据/测试里的数字 at 仍兼容。
+    var at = Number(st.atMs || 0);
+    if (!at && typeof st.at === 'number') at = st.at;
+    if (!at && typeof st.at === 'string' && /^\d+$/.test(st.at)) at = Number(st.at);
     if (at && now - at > 30000) return { alive: false, state: 'error', msg: '登录窗口关了，要再打开一次吗' };
     return { alive: true };
   }
@@ -1241,8 +1245,97 @@
     return allow('bubble', 'ready');
   }
 
+  /* v234：主动陪聊挑话题。有真实、没说过、还没过期的学习安排（快到点的待办/快上课/过期没勾/
+     打卡/到期错题/目标下一步/剩余待办）就先提醒学习；都说过或没有才轮到随口搭话。
+     同一 topic 当天说过就不再重复；学习提醒在提示里会拆成两条消息，闲聊只说一两句。 */
+  function proactivePick(facts, opts) {
+    facts = facts || {};
+    opts = opts || {};
+    var said = Array.isArray(opts.said) ? opts.said : [];
+    function has(k) { return said.indexOf(k) >= 0; }
+    function tOf(x) { return String((x && x.text) || '').slice(0, 26); }
+    function joinNames(xs, n) {
+      return (xs || []).slice(0, n || 3).map(function (x) {
+        return typeof x === 'string' ? x : tOf(x);
+      }).filter(Boolean).join('、');
+    }
+    var tk = String(facts.today || '');
+    var h = Number(facts.h);
+    if (!isFinite(h)) h = new Date().getHours();
+    var slot = Number(facts.slot);
+    if (!isFinite(slot)) slot = Math.floor((h * 60 + (Number(facts.mm) || 0)) / 180);
+    var cands = [];
+    function add(prio, topic, fact, hint) {
+      if (!topic || has(topic)) return;
+      cands.push({ kind: 'study', prio: prio, topic: topic, fact: fact || '', hint: hint || '' });
+    }
+    if (facts.soonTodo && (facts.soonTodo.text || facts.soonTodo.id)) {
+      var st = facts.soonTodo;
+      add(1, 'todo:' + (st.id || tOf(st)) + ':' + tk + ':' + (st.hm || ''),
+        '待办「' + tOf(st) + '」' + (st.hm ? '（' + st.hm + ' 到点）' : ''), '这条待办快到点了，可以顺带推一下');
+    }
+    if (facts.upcomingClass && facts.upcomingClass.name) {
+      var uc = facts.upcomingClass;
+      add(2, 'class:' + uc.name + ':' + (uc.start || '') + ':' + tk,
+        '今天 ' + (uc.start || '稍后') + ' 的课「' + String(uc.name).slice(0, 20) + '」'
+          + (uc.place ? '（' + String(uc.place).slice(0, 16) + '）' : ''),
+        (uc.left != null && isFinite(Number(uc.left))) ? ('还有约 ' + Number(uc.left) + ' 分钟上课') : '快上课了');
+    }
+    var od = (facts.overdue || [])[0];
+    if (h >= 9 && od && (od.text || od.id)) {
+      add(3, 'overdue:' + (od.id || tOf(od)) + ':' + tk,
+        '过期还没勾掉的待办「' + tOf(od) + '」', '已经拖过日期了，别催太凶，轻轻提一句');
+    }
+    var ds = facts.dueSoon;
+    if (ds && ds.name) {
+      var diff = Number(ds.diff);
+      if (isFinite(diff) && diff >= 0 && diff <= 3) {
+        add(4, 'due:' + String(ds.name).slice(0, 20) + ':' + tk,
+          '倒数日「' + String(ds.name).slice(0, 20) + '」' + (diff === 0 ? '就是今天' : ('还有 ' + diff + ' 天')),
+          '日子近了，可以提一句准备');
+      }
+    }
+    var opens = facts.openTodos || [];
+    if (h >= 9 && opens.length) {
+      add(5, 'todos:' + tk + ':' + opens.length,
+        '还有 ' + opens.length + ' 条待办没勾' + (joinNames(opens, 2) ? '：' + joinNames(opens, 2) : ''),
+        '挑一条提一下就行，别把清单全念出来');
+    }
+    var pend = facts.pendingCk || [];
+    if (h >= 12 && (pend.length || Number(facts.ckTotal) > 0)) {
+      var done = Number(facts.ckDone) || 0, tot = Number(facts.ckTotal) || (done + pend.length);
+      if (pend.length) {
+        add(6, 'ck:' + tk + ':' + done + '/' + tot,
+          '打卡还差 ' + pend.length + ' 个' + (joinNames(pend, 2) ? '：' + joinNames(pend, 2) : '')
+            + '（已完成 ' + done + '/' + tot + '）', '今天打卡还没收尾');
+      }
+    }
+    var mk = Number(facts.mistakes) || 0;
+    if (h >= 10 && mk > 0) {
+      add(7, 'mk:' + tk + ':' + mk, '错题本今天有 ' + mk + ' 道到期该复习', '错题复习提醒');
+    }
+    var g = facts.goal;
+    if (h >= 10 && g && g.title && g.step) {
+      add(8, 'goal:' + (g.id || g.title) + ':' + String(g.step).slice(0, 24),
+        '目标「' + String(g.title).slice(0, 20) + '」下一步还没做：' + String(g.step).slice(0, 30),
+        '只要推一下下一步的小动作');
+    }
+    if (cands.length) {
+      cands.sort(function (a, b) { return a.prio - b.prio; });
+      return cands[0];
+    }
+    var idleNeed = Number(opts.idleCasualMin);
+    if (!isFinite(idleNeed) || idleNeed <= 0) idleNeed = 90;
+    if (Number(facts.idleMin) >= idleNeed) {
+      var ck2 = 'casual:' + tk + ':' + slot;
+      if (!has(ck2)) return { kind: 'casual', prio: 99, topic: ck2, fact: '', hint: '' };
+    }
+    return null;
+  }
+
   return {
     RHYTHM: RHYTHM,
+    proactivePick: proactivePick,
     rhythmState: rhythmState,
     rhythmDayKey: rhythmDayKey,
     rhythmInActiveWindow: rhythmInActiveWindow,

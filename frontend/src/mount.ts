@@ -22,6 +22,8 @@ if (host) {
   })
   const surface = createApp(ChatSurface, { state, actions }).mount(host) as unknown as {
     updateScroll(update: () => void, announcesMessage?: boolean): Promise<void>
+    setUnread(on: boolean): void
+    scrollToEnd(): void
     setDraft(text: string): void
     addFiles(list: FileList | File[] | null): Promise<ChatFile[]>
     pendingFiles(): ChatFile[]
@@ -54,6 +56,12 @@ if (host) {
     },
     setDraft(text) {
       surface.setDraft(text)
+    },
+    setUnread(on: boolean) {
+      surface.setUnread(!!on)
+    },
+    scrollToEnd() {
+      surface.scrollToEnd()
     },
     attachFiles(list: FileList | File[] | null) {
       return surface.addFiles(list)

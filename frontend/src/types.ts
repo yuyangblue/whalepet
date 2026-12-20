@@ -66,6 +66,19 @@ export interface ChatFile {
   at?: string
 }
 
+export interface ChatSticker {
+  id?: string
+  name: string
+  mood?: string
+  tags?: string[]
+  thumb?: string
+}
+
+export interface ChatImage {
+  src: string
+  caption?: string
+}
+
 export interface ChatViewItem {
   key: string
   kind: ChatItemKind
@@ -74,6 +87,8 @@ export interface ChatViewItem {
   text?: string
   cont?: boolean
   files?: ChatFile[]
+  sticker?: ChatSticker | null
+  image?: ChatImage | null
   think?: ChatThink | null
   approve?: ChatApprove
   plan?: ChatPlan | null
@@ -103,7 +118,7 @@ export interface ChatEditRequest {
 }
 
 export interface ChatActions {
-  send(text: string, files?: ChatFile[]): boolean
+  send(text: string, files?: ChatFile[], sticker?: ChatSticker): boolean
   stop(): void
   editRequest(text: string, mid?: string): ChatEditRequest
   edit(id: string, request: ChatEditRequest): Promise<{ err?: string; retryWithNewId?: boolean }>
@@ -118,6 +133,8 @@ export interface ChatViewHandle {
   setDraft(text: string): void
   setState(next: ChatViewState): Promise<void>
   state(): ChatViewState
+  setUnread(on: boolean): void
+  scrollToEnd(): void
   attachFiles(list: FileList | File[] | null): Promise<ChatFile[]>
   pendingFiles(): ChatFile[]
 }
