@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""AI 每日签到插件（v241）。
+"""AI 每日签到插件（v241，v247 补：签到完关闭本轮新开的签到专用豆包）。
 
 把 ai-checkin 的四个平台适配器（Trae CN / Qoder CN / WorkBuddy / 豆包）
 接进桌宠：每天第一次打开桌宠时，页面 ready 后自动在后台跑一轮
 （默认“查询 + 领取”），完成后通过 `kind=notice` 推送结果到聊天、气泡和系统通知。
 同一天只自动跑一次；结果写入 `<appdata>/plugin_data/checkin/state.json`。
+签到/查询结束后，本轮新拉起的签到专用豆包会被自动关闭（原本就在运行的复用实例不关）。
 
 手动工具：
     px_ai_checkin_run   现在跑一轮（可传 claim=false 只查状态）
@@ -189,6 +190,28 @@ def _prepare_claim_window(ctx, cfg, data_dir):
             ctx.log("[checkin] 已关闭上一轮签到专用豆包窗口，等待本轮重新拉起")
     except Exception as e:      # noqa: BLE001
         ctx.log("[checkin] 关闭签到专用豆包窗口失败: %r" % (e,))
+
+
+def _close_newly_opened_doubao(ctx, profile, before_pids):
+    """签到结束后关闭本轮新拉起的签到专用豆包；复用原本已在运行的实例则不动。"""
+    if os.name != "nt":
+        return False
+    try:
+        if not Path(profile).exists():
+            return False
+        after_pids = set(_dedicated_doubao_pids(profile))
+    except Exception:
+        return False
+    new_pids = after_pids - set(before_pids or ())
+    if not new_pids:
+        return False
+    try:
+        _close_dedicated_doubao(profile)
+        ctx.log("[checkin] 签到完成，已关闭本轮新开的豆包（%d 个进程）" % len(new_pids))
+        return True
+    except Exception as e:      # noqa: BLE001
+        ctx.log("[checkin] 关闭本轮新开的豆包失败: %r" % (e,))
+        return False
 
 
 def _fmt_num(v):
@@ -393,40 +416,51 @@ def _execute(ctx, claim):
     pv = _providers()
     cfg = _cfg(ctx)
     data_dir = _data_dir(ctx)
+    profile = _profile_dir(ctx, cfg, data_dir)
     rows = []
     snap = {}
-    for p in _make_providers(ctx, cfg, data_dir):
-        name = str(getattr(p, "name", None) or getattr(p, "key", "?") or "?")
+    before_pids = set()
+    if os.name == "nt" and profile.exists():
         try:
-            if claim:
-                st, msg = p.claim()
-                # 未登录时 claim() 往往只回“当前无可领取的签到（未登录）”，把真实原因带出来
-                if getattr(st, "status", None) == pv.NOLOGIN:
+            before_pids = set(_dedicated_doubao_pids(profile))
+        except Exception:
+            before_pids = set()
+    try:
+        for p in _make_providers(ctx, cfg, data_dir):
+            name = str(getattr(p, "name", None) or getattr(p, "key", "?") or "?")
+            try:
+                if claim:
+                    st, msg = p.claim()
+                    # 未登录时 claim() 往往只回“当前无可领取的签到（未登录）”，把真实原因带出来
+                    if getattr(st, "status", None) == pv.NOLOGIN:
+                        note = str(getattr(st, "note", "") or "").strip()
+                        if note:
+                            msg = "%s：%s" % (getattr(st, "status_text", "") or "未登录", note)
+                else:
+                    st = p.refresh()
+                    msg = str(getattr(st, "status_text", "") or "")
                     note = str(getattr(st, "note", "") or "").strip()
                     if note:
-                        msg = "%s：%s" % (getattr(st, "status_text", "") or "未登录", note)
-            else:
-                st = p.refresh()
-                msg = str(getattr(st, "status_text", "") or "")
-                note = str(getattr(st, "note", "") or "").strip()
-                if note:
-                    msg += "（%s）" % note
-        except Exception as exc:      # noqa: BLE001
-            ctx.log("[checkin] %s 运行失败: %r" % (name, exc))
-            st = pv.PlatformState(
-                getattr(p, "key", name), name, getattr(p, "vendor", ""),
-                getattr(p, "color", "#667085"), getattr(p, "icon", "?"),
-                status=pv.ERROR, status_text="运行出错",
-                note=str(exc)[:180], updated_at=time.time(),
-            )
-            msg = "运行出错：%s" % str(exc)[:140]
-        rows.append((name, st, msg))
-        try:
-            snap[getattr(p, "key", name)] = st.to_dict()
-        except Exception:
-            snap[getattr(p, "key", name)] = {}
-    summary = _summarize(rows)
-    return summary, snap, rows
+                        msg += "（%s）" % note
+            except Exception as exc:      # noqa: BLE001
+                ctx.log("[checkin] %s 运行失败: %r" % (name, exc))
+                st = pv.PlatformState(
+                    getattr(p, "key", name), name, getattr(p, "vendor", ""),
+                    getattr(p, "color", "#667085"), getattr(p, "icon", "?"),
+                    status=pv.ERROR, status_text="运行出错",
+                    note=str(exc)[:180], updated_at=time.time(),
+                )
+                msg = "运行出错：%s" % str(exc)[:140]
+            rows.append((name, st, msg))
+            try:
+                snap[getattr(p, "key", name)] = st.to_dict()
+            except Exception:
+                snap[getattr(p, "key", name)] = {}
+        summary = _summarize(rows)
+        return summary, snap, rows
+    finally:
+        # 签到（查询）结束就把本轮新拉起的豆包关掉，避免专用实例常驻后台
+        _close_newly_opened_doubao(ctx, profile, before_pids)
 
 
 def _save_result(ctx, summary, snap, claim):

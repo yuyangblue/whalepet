@@ -285,3 +285,78 @@ def test_close_dedicated_doubao_only_targets_profile_process(tmp_path, monkeypat
         ["taskkill", "/PID", "111", "/T", "/F"],
         ["taskkill", "/PID", "222", "/T", "/F"],
     ]
+
+
+def test_execute_closes_newly_opened_doubao_only(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "checkin_plugin_close_after_test", PLUGIN_SRC / "checkin" / "plugin.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    providers = _load_providers()
+    mod._PROVIDERS = None
+
+    pids_state = {"current": []}
+    mode = {"action": "start"}
+    closed = []
+
+    class FakeDoubao:
+        key = "doubao"
+        name = "豆包"
+        vendor = "字节跳动"
+        color = "#3D6BFF"
+        icon = "豆"
+
+        def claim(self):
+            if mode["action"] in ("start", "replace"):
+                pids_state["current"] = [4321]
+            st = providers.PlatformState(
+                self.key, self.name, self.vendor, self.color, self.icon,
+                status=providers.NONE, status_text="无签到入口", balance=2800.0,
+                balance_text="2,800", updated_at=time.time(),
+            )
+            return st, "豆包：无签到入口；余额 2,800"
+
+        def refresh(self):
+            return self.claim()[0]
+
+    monkeypatch.setattr(providers, "all_providers", lambda: [FakeDoubao()])
+    profile = tmp_path / "plugin_data" / "checkin" / "doubao-profile"
+    profile.mkdir(parents=True)
+    logs = []
+    ctx = types.SimpleNamespace(
+        host=types.SimpleNamespace(settings_path=tmp_path / "settings.json"),
+        dir=PLUGIN_SRC / "checkin",
+        log=lambda msg: logs.append(msg),
+        get_cfg=lambda: {"autoRun": True, "autoClaim": True, "restartDoubao": False},
+        to_pet=lambda payload: None,
+    )
+    monkeypatch.setattr(mod, "_dedicated_doubao_pids",
+                        lambda p: list(pids_state["current"]))
+
+    def fake_close(p):
+        closed.append(str(p))
+        pids_state["current"] = []
+        return True
+
+    monkeypatch.setattr(mod, "_close_dedicated_doubao", fake_close)
+
+    # 1) 运行前没有专用豆包，本轮新拉起 -> 签到结束后关闭
+    pids_state["current"] = []
+    mode["action"] = "start"
+    summary, snap, rows = mod._execute(ctx, True)
+    assert "豆包" in summary and snap["doubao"]["balance"] == 2800.0
+    assert closed == [str(profile)]
+    assert any("已关闭本轮新开的豆包" in m for m in logs)
+
+    # 2) 运行前已有专用豆包且被复用 -> 不关闭
+    closed.clear()
+    pids_state["current"] = [111]
+    mode["action"] = "reuse"
+    mod._execute(ctx, True)
+    assert closed == []
+
+    # 3) 运行前已有，但本轮换成新进程 -> 关闭
+    pids_state["current"] = [111]
+    mode["action"] = "replace"
+    mod._execute(ctx, True)
+    assert closed == [str(profile)]
