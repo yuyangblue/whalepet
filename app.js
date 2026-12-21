@@ -8007,17 +8007,22 @@
     if (!DB.greet.n && DB.greet.lastN) DB.greet.n = DB.greet.lastN;
     return DB.greet;
   }
-  function greetLine(kind) {
-    const p = (typeof personaCfg === 'function') ? personaCfg() : {};
-    const nick = String((p && p.nick) || '').trim();
-    const n = nick ? '，' + nick : '';
-    const arr = kind === 'morning'
-      ? ['早安{N}，昨晚睡得好吗？', '早上好呀{N}，今天也慢慢来。', '早安{N}，记得吃点东西再忙。']
-      : ['已经这么晚啦{N}，收拾收拾准备休息吧。', '晚安{N}，今天辛苦了。', '快到睡觉时间啦{N}，别熬太晚呀。'];
+  function greetPrompt(kind) {
     const d = new Date();
-    const idx = (d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate()) % arr.length;
-    return arr[idx].replace(/\{N\}/g, n);
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    let head = '你是鲸鱼娘，用户的桌宠。';
+    try {
+      head = personaBundleText('')
+        + memoryPromptSection(kind === 'morning' ? '早安问候 ' : '晚安问候 ', { fallback: true });
+    } catch (e) { /* ignore */ }
+    return head
+      + '\n\n[能力] 这次是你自己主动开口问候，通常不需要调用工具，不要编数据，也不要提工具或系统。'
+      + (kind === 'morning'
+        ? '\n\n[早安问候] 现在 ' + hm + '，主人已经在电脑前。请只发一条自然、简短的早安消息（不超过 35 字）：像你本人随口打的招呼，可以关心昨晚睡得好不好、今天安排或提醒吃早饭，但别说教、别列清单、别用「提醒/建议」这种字眼，也别每次都用同一句。直接输出要对主人说的那句话，不要加引号、名字前缀或动作旁白。不要调用工具。'
+        : '\n\n[晚安问候] 现在 ' + hm + '，主人还在电脑前。请只发一条自然、简短的晚安消息（不超过 35 字）：关心主人别熬太晚，语气亲近自然，别说教、别列待办。直接输出要对主人说的那句话，不要加引号、名字前缀或动作旁白。不要调用工具。');
   }
+  /* v244：早安/晚安改由模型按人格、记忆和当下时间生成，不再用固定模板。
+     程序只负责判断时机和去重（m/n），模型结果由 __agentSay 落到聊天、气泡和通知。 */
   function greetTick(pr) {
     if (CHAT_ONLY) return '';
     if (chatBusy) return '';
@@ -8033,18 +8038,49 @@
       quiet: companionCfg().mode === 'quiet'
     });
     if (!kind) return '';
+    const a = api();
+    if (!a || typeof a.agent_bg !== 'function' || !chatReady()) {
+      // 没配模型或接口还没就绪时不发静态模板，也不占今天名额；就绪后下一轮轮询会再触发
+      return '';
+    }
     const day = todayKey();
-    if (kind === 'morning') cfg.m = day; else cfg.n = day;
+    const field = kind === 'morning' ? 'm' : 'n';
+    const before = cfg[field];
+    cfg[field] = day;
     saveDB();
-    const text = greetLine(kind);
-    pushMsg('pet', text);
-    chatRender();
-    try { if (!CHAT_ONLY) showBubble(text, 7000); } catch (e) {}
-    try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) {}
-    try { petReact && petReact(kind === 'morning' ? 'happy' : 'nod'); } catch (e) {}
+    const rollback = () => {
+      if (cfg[field] !== day) return;
+      if (before) cfg[field] = before; else delete cfg[field];
+      saveDB();
+    };
+    const onDispatch = (v) => {
+      if (v && v.ok === false) {
+        try { const a0 = api(); if (a0 && a0.log) a0.log('[greet] 模型问候没发起: ' + String((v && (v.err || v.code)) || '').slice(0, 140)); } catch (e) {}
+        rollback();
+      }
+    };
+    try {
+      const ret = a.agent_bg([{ role: 'system', content: greetPrompt(kind) }], chatCfg(), {
+        title: kind === 'morning' ? '早安问候' : '晚安问候',
+        notifyTitle: '鲸鱼娘',
+        maxMsgs: 1,
+        greetKind: kind,
+        run_id: 'greet:' + kind + ':' + day
+      });
+      if (ret && typeof ret.then === 'function') {
+        ret.then(onDispatch).catch(() => { rollback(); });
+      } else {
+        onDispatch(ret);
+      }
+    } catch (e) {
+      try { if (a && a.log) a.log('[greet] 模型问候异常: ' + String(e).slice(0, 140)); } catch (e2) {}
+      rollback();
+      return '';
+    }
     return kind;
   }
   window.__greetTick = greetTick;
+  window.__greetPrompt = greetPrompt;
   window.__greetState = function () { return { cfg: Object.assign({}, greetCfg()), presence: currentPresence() }; };
 
   function pollPresence() {
@@ -11053,8 +11089,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     if (em) setExp(em, 4200);
     if (!(meta && meta.quiet)) {        // 夜里的功课不弹泡、不弹通知，早上翻聊天能看到
       showBubble(plain.replace(/\n{2,}/g, '\n'), 7000);
-      petReact('alert');
-      notify((meta && meta.title) || '鲸鱼娘', plain.slice(0, 60));
+      const greetKind = meta && meta.greetKind;
+      petReact(greetKind === 'morning' ? 'happy' : (greetKind === 'night' ? 'nod' : 'alert'));
+      notify((meta && meta.notifyTitle) || (meta && meta.title) || '鲸鱼娘', plain.slice(0, 60));
     }
     bumpAffinity(1, 'sched');
   };
