@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import time
 import types
+from datetime import datetime
 from pathlib import Path
 
 from plugins import PluginHost
@@ -134,6 +135,129 @@ def test_checkin_plugin_runs_once_per_day_and_notifies(tmp_path, monkeypatch):
     manual = host.call_tool("px_ai_checkin_run", {"claim": False})
     assert manual["ok"] and "待签到" in manual["summary"]
     assert calls == ["refresh"]
+
+
+def test_qoder_daily_cycle_waits_before_10_then_marks_today(monkeypatch):
+    providers = _load_providers()
+    old_start = datetime(2026, 12, 20, 10, 0).timestamp()
+    new_start = datetime(2026, 12, 21, 10, 0).timestamp()
+
+    def camp(start_ts, status):
+        return {
+            "campaignId": "c1", "actionType": "CLAIM_BENEFIT", "claimStatus": status,
+            "startAt": start_ts, "endAt": start_ts + 86340,
+            "benefit": {"kind": "CREDITS", "amount": 100},
+            "placements": [{"content": {"zh": {"title": "每天领 100 Credits"}}}],
+        }
+
+    def make_provider(now_dt, campaigns):
+        p = providers.QoderProvider()
+        monkeypatch.setattr(p, "_load_token", lambda: "tok")
+        monkeypatch.setattr(p, "_get_usage", lambda token: (200, {"qoderUsage": {
+            "userQuota": {"total": 300, "remaining": 300},
+            "addOnQuota": {"total": 200, "remaining": 200},
+        }}))
+        monkeypatch.setattr(p, "_get_campaigns", lambda token: {"campaigns": campaigns})
+        monkeypatch.setattr(p, "_rewards_expiry_text", lambda: "")
+        monkeypatch.setattr(providers, "_request", lambda *a, **k: (
+            200, {"name": "u", "userType": "personal_professional_trial"}, "{}"))
+
+        class FixedDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now_dt
+
+        monkeypatch.setattr(providers, "datetime", FixedDT)
+        return p
+
+    # 12/21 08:45：接口还是 12/20 周期且已领，不能误报「今日已签到」，应等 10:00 新一轮。
+    p = make_provider(datetime(2026, 12, 21, 8, 45), [camp(old_start, "CLAIMED")])
+    st = p.refresh()
+    assert st.status == providers.WAIT
+    assert st.status_text == "待刷新"
+    assert st.cycle_day == "2026-12-21"
+    assert "上一轮" in st.note and "10:00" in st.note
+    st2, msg = p.claim()
+    assert st2.status == providers.WAIT
+    assert "10:00" in msg and "签到成功" not in msg
+
+    # 10:05 新一轮已领取 -> 今日已签到；可领 -> 待签到。
+    p = make_provider(datetime(2026, 12, 21, 10, 5), [camp(new_start, "CLAIMED")])
+    st = p.refresh()
+    assert st.status == providers.DONE and "今日已领取" in st.note
+    p = make_provider(datetime(2026, 12, 21, 10, 5), [camp(new_start, "CLAIMABLE")])
+    st = p.refresh()
+    assert st.status == providers.READY
+
+
+def test_qoder_wait_schedules_retry_and_notifies_when_ready(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "checkin_plugin_retry_test", PLUGIN_SRC / "checkin" / "plugin.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    providers = _load_providers()
+    now_ts = datetime(2026, 12, 21, 8, 45).timestamp()
+    assert mod._seconds_until_qoder_refresh(now_ts) == 4508.0
+    assert mod._seconds_until_qoder_refresh(datetime(2026, 12, 21, 10, 5).timestamp()) == 0.0
+
+    class FakeQoder:
+        key = "qoder"
+        name = "Qoder CN"
+        vendor = "阿里巴巴"
+        color = "#7B5CFF"
+        icon = "Q"
+        status = "wait"
+        status_text = "待刷新"
+        cycle_day = ""
+        balance = 500.0
+        balance_text = "500"
+        note = ""
+        def __init__(self):
+            self.calls = 0
+        def claim(self):
+            self.calls += 1
+            if self.calls == 1:
+                return providers.PlatformState(
+                    self.key, self.name, self.vendor, self.color, self.icon,
+                    status=providers.WAIT, status_text="待刷新", balance=500.0,
+                    balance_text="500", note="每日 10:00 刷新新一轮；上一轮 12-20 已领取 100 Credits",
+                    cycle_day="2026-12-21", updated_at=time.time(),
+                ), "新一轮每日 10:00 才开始（每日 10:00 刷新新一轮）"
+            return providers.PlatformState(
+                self.key, self.name, self.vendor, self.color, self.icon,
+                status=providers.DONE, status_text="已签到", balance=600.0,
+                balance_text="600", note="今日已领取 100 Credits",
+                cycle_day="2026-12-21", updated_at=time.time(),
+            ), "Qoder CN 签到成功，+100 Credits"
+
+    fake = FakeQoder()
+    monkeypatch.setattr(providers, "all_providers", lambda: [fake])
+    monkeypatch.setattr(mod, "_seconds_until_qoder_refresh", lambda now=None: 0.05)
+    sent = []
+    logs = []
+    ctx = types.SimpleNamespace(
+        host=types.SimpleNamespace(settings_path=tmp_path / "settings.json"),
+        dir=PLUGIN_SRC / "checkin",
+        log=lambda msg: logs.append(msg),
+        get_cfg=lambda: {"autoRun": True, "autoClaim": True, "restartDoubao": False},
+        to_pet=lambda payload: sent.append(payload),
+    )
+    mod._daily_worker(ctx, 0)
+    deadline = time.time() + 3
+    while time.time() < deadline and len(sent) < 2:
+        time.sleep(0.03)
+    assert fake.calls == 2
+    assert len(sent) == 2
+    assert sent[0]["kind"] == "notice" and "10:00" in sent[0]["text"]
+    assert sent[1]["title"] == "Qoder 每日签到"
+    assert "签到成功" in sent[1]["text"] and "600" in sent[1]["text"]
+    state = mod._read_json(tmp_path / "plugin_data" / "checkin" / "state.json", {})
+    snap = state["lastSnapshot"]["qoder"]
+    assert snap["status"] == providers.DONE and snap["cycle_day"] == "2026-12-21"
+    assert state.get("qoderWaitDate") == ""
+    assert state.get("qoderRetryTries") == 0
+    assert "· Qoder CN：签到成功，+100 Credits；余额 600" in state["lastSummary"]
+    assert "当前余额合计：600" in state["lastSummary"]
 
 
 def test_close_dedicated_doubao_only_targets_profile_process(tmp_path, monkeypatch):

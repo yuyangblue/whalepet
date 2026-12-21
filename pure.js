@@ -1411,11 +1411,12 @@
     var minutes = d.getHours() * 60 + d.getMinutes();
     var day = o.dayKey || greetDayKey(d);
     var st = state && typeof state === 'object' ? state : {};
-    if (o.morning !== false && st.m !== day) {
+    // v243：兼容旧字段 lastM/lastN（之前前端写错字段名导致每分钟重复发早安/晚安）
+    if (o.morning !== false && st.m !== day && st.lastM !== day) {
       var mf = greetHm(o.morningFrom, 7 * 60), mt = greetHm(o.morningTo, 11 * 60);
       if (minutes >= mf && minutes < mt) return 'morning';
     }
-    if (o.night !== false && st.n !== day) {
+    if (o.night !== false && st.n !== day && st.lastN !== day) {
       var nf = greetHm(o.nightFrom, 22 * 60 + 30), nt = greetHm(o.nightTo, 23 * 60 + 30);
       var inNight = nt > nf ? (minutes >= nf && minutes < nt) : (minutes >= nf || minutes < nt);
       if (inNight) return 'night';

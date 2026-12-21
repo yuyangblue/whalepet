@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import traceback
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +36,10 @@ DEFAULTS = {
 
 _PROVIDERS = None
 _LOCK = threading.Lock()
+_QODER_TIMER = None
+_QODER_TIMER_KEY = None
+_QODER_TIMER_LOCK = threading.Lock()
+_QODER_CYCLE_HOUR = 10  # Qoder 每日 10:00 刷新新一轮签到活动
 
 
 def _providers():
@@ -225,6 +230,164 @@ def _summarize(rows):
     return "AI 每日签到结果：\n" + "\n".join(lines)
 
 
+def _qoder_wait(st) -> bool:
+    return str(getattr(st, "status", "") or "") == "wait"
+
+
+def _qoder_refresh_ts(now=None) -> float:
+    d = datetime.fromtimestamp(time.time() if now is None else float(now))
+    return d.replace(hour=_QODER_CYCLE_HOUR, minute=0, second=8, microsecond=0).timestamp()
+
+
+def _seconds_until_qoder_refresh(now=None) -> float:
+    ts = time.time() if now is None else float(now)
+    return max(0.0, _qoder_refresh_ts(ts) - ts)
+
+
+def _qoder_line(msg, st) -> str:
+    m = str(msg or getattr(st, "status_text", "") or "完成").strip()
+    for prefix in ("Qoder CN：", "Qoder CN "):
+        if m.startswith(prefix):
+            m = m[len(prefix):].lstrip("： ")
+            break
+    m = _one_line(m, 200)
+    bt = str(getattr(st, "balance_text", "") or "").strip()
+    if bt and bt != "—":
+        m += "；余额 %s" % bt
+    return "· Qoder CN：%s" % m
+
+
+def _merge_qoder_summary(old_summary, msg, st, snap) -> str:
+    line = _qoder_line(msg, st)
+    lines = str(old_summary or "").splitlines()
+    if not lines or not lines[0].strip():
+        lines = ["AI 每日签到结果："]
+    out = []
+    replaced = False
+    for ln in lines:
+        if ln.startswith("当前余额合计："):
+            continue
+        if ln.startswith("· Qoder CN："):
+            if not replaced:
+                out.append(line)
+                replaced = True
+            continue
+        out.append(ln)
+    if not replaced:
+        out.append(line)
+    total = 0.0
+    has_total = False
+    for v in (snap or {}).values():
+        if not isinstance(v, dict) or v.get("balance") is None:
+            continue
+        try:
+            total += float(v.get("balance"))
+            has_total = True
+        except Exception:
+            pass
+    if has_total:
+        out.append("当前余额合计：%s" % _fmt_num(total))
+    return "\n".join(out)
+
+
+def _schedule_qoder_retry(ctx, delay=None) -> bool:
+    """安排 Qoder 新一轮刷新后再签一次（每日 10:00 刷新周期，早上首开可能只拿到上一轮）。"""
+    global _QODER_TIMER, _QODER_TIMER_KEY
+    if delay is None:
+        delay = _seconds_until_qoder_refresh()
+        if delay <= 0:
+            delay = 0.8
+    try:
+        delay = max(0.05, float(delay))
+    except Exception:
+        delay = 0.8
+    today = _today()
+    with _QODER_TIMER_LOCK:
+        if (_QODER_TIMER is not None and _QODER_TIMER.is_alive()
+                and _QODER_TIMER_KEY == (id(ctx), today)):
+            return False
+
+        def _fire():
+            global _QODER_TIMER, _QODER_TIMER_KEY
+            with _QODER_TIMER_LOCK:
+                _QODER_TIMER = None
+                _QODER_TIMER_KEY = None
+            _qoder_retry_worker(ctx)
+
+        t = threading.Timer(delay, _fire)
+        t.daemon = True
+        t.name = "whalepet-checkin-qoder"
+        _QODER_TIMER = t
+        _QODER_TIMER_KEY = (id(ctx), today)
+        t.start()
+    ctx.log("[checkin] Qoder 新一轮待刷新，已安排在 %.0f 秒后补签" % delay)
+    return True
+
+
+def _qoder_retry_worker(ctx):
+    if not _LOCK.acquire(blocking=False):
+        _schedule_qoder_retry(ctx, delay=3.0)
+        return
+    try:
+        pv = _providers()
+        cfg = _cfg(ctx)
+        data_dir = _data_dir(ctx)
+        provs = _make_providers(ctx, cfg, data_dir)
+        p = next((x for x in provs if getattr(x, "key", None) == "qoder"), None)
+        if p is None:
+            return
+        claim = bool(cfg.get("autoClaim", True))
+        if claim:
+            st, msg = p.claim()
+            if getattr(st, "status", None) == pv.NOLOGIN:
+                note = str(getattr(st, "note", "") or "").strip()
+                if note:
+                    msg = "%s：%s" % (getattr(st, "status_text", "") or "未登录", note)
+        else:
+            st = p.refresh()
+            msg = str(getattr(st, "status_text", "") or "")
+            note = str(getattr(st, "note", "") or "").strip()
+            if note:
+                msg += "（%s）" % note
+        state = _read_json(data_dir / "state.json", {})
+        snap = state.get("lastSnapshot") if isinstance(state.get("lastSnapshot"), dict) else {}
+        snap["qoder"] = st.to_dict()
+        state["lastSnapshot"] = snap
+        state["lastQoderRetryAt"] = time.time()
+        state["lastQoderSummary"] = msg
+        state["lastSummary"] = _merge_qoder_summary(state.get("lastSummary", ""), msg, st, snap)
+        state["qoderWaitDate"] = _today() if _qoder_wait(st) else ""
+        if _qoder_wait(st):
+            tries = int(state.get("qoderRetryTries") or 0) + 1
+            state["qoderRetryTries"] = tries
+            _write_json(data_dir / "state.json", state)
+            ctx.log("[checkin] Qoder 新一轮暂未刷新（第 %d 次）：%s" % (tries, _one_line(msg, 200)))
+            if tries <= 5 and time.time() >= _qoder_refresh_ts() - 1:
+                _schedule_qoder_retry(ctx, delay=180.0)
+            return
+        state["qoderRetryTries"] = 0
+        _write_json(data_dir / "state.json", state)
+        try:
+            _write_json(data_dir / "snapshot.json", snap)
+        except Exception:
+            pass
+        line = _qoder_line(msg, st)
+        text = "Qoder 每日签到（10:00 新一轮）：\n" + line
+        ctx.to_pet({
+            "kind": "notice",
+            "title": "Qoder 每日签到",
+            "text": text,
+            "toast": _one_line(text.replace("\n", "；"), 120),
+            "ms": 12000,
+        })
+        ctx.log("[checkin] Qoder 新一轮签到完成: %s" % _one_line(text.replace("\n", " | "), 500))
+    except Exception as e:  # noqa: BLE001
+        ctx.log("[checkin] Qoder 新一轮补签失败: %r" % (e,))
+        traceback.print_exc()
+    finally:
+        _LOCK.release()
+
+
 def _execute(ctx, claim):
     """跑完四个平台，返回 (summary, snapshot, rows)；调用方需持有 _LOCK。"""
     pv = _providers()
@@ -270,12 +433,15 @@ def _save_result(ctx, summary, snap, claim):
     data_dir = _data_dir(ctx)
     st_path = data_dir / "state.json"
     state = _read_json(st_path, {})
+    q = snap.get("qoder") if isinstance(snap, dict) else None
     state.update({
         "lastRunDate": _today(),
         "lastRunAt": time.time(),
         "lastSummary": summary,
         "lastClaim": bool(claim),
         "lastSnapshot": snap,
+        "qoderWaitDate": _today() if isinstance(q, dict) and str(q.get("status") or "") == "wait" else "",
+        "qoderRetryTries": 0,
     })
     _write_json(st_path, state)
     try:
@@ -303,7 +469,7 @@ def _daily_worker(ctx, delay):
             ctx.log("[checkin] 每日首次启动自动运行开始（claim=%s）" % claim)
             if claim:
                 _prepare_claim_window(ctx, cfg, data_dir)
-            summary, snap, _rows = _execute(ctx, claim)
+            summary, snap, rows = _execute(ctx, claim)
             _save_result(ctx, summary, snap, claim)
             ctx.to_pet({
                 "kind": "notice",
@@ -313,6 +479,8 @@ def _daily_worker(ctx, delay):
                 "ms": 12000,
             })
             ctx.log("[checkin] 自动签到完成: %s" % _one_line(summary.replace("\n", " | "), 600))
+            if any(_qoder_wait(st) for _name, st, _msg in rows):
+                _schedule_qoder_retry(ctx)
         finally:
             _LOCK.release()
     except Exception as e:      # noqa: BLE001
@@ -334,8 +502,11 @@ def setup(ctx):
             data_dir = _data_dir(ctx)
             if claim:
                 _prepare_claim_window(ctx, cfg, data_dir)
-            summary, snap, _rows = _execute(ctx, claim)
+            summary, snap, rows = _execute(ctx, claim)
             _save_result(ctx, summary, snap, claim)
+            if any(_qoder_wait(st) for _name, st, _msg in rows):
+                if _cfg(ctx).get("autoRun", True):
+                    _schedule_qoder_retry(ctx)
             return {"ok": True, "summary": summary}
         except Exception as e:      # noqa: BLE001
             return {"ok": False, "summary": "AI 签到运行失败：%s" % str(e)[:160]}
@@ -366,7 +537,14 @@ def setup(ctx):
         except Exception:
             state = {}
         if state.get("lastRunDate") == _today():
-            ctx.log("[checkin] 今天已运行过（%s），无需自动启动" % _today())
+            snap = state.get("lastSnapshot") if isinstance(state.get("lastSnapshot"), dict) else {}
+            q = snap.get("qoder") if isinstance(snap.get("qoder"), dict) else {}
+            # 早上 10:00 前 Qoder 仍是上一轮已领状态；或从旧版本缓存升级（没有 cycle_day）时补查一次。
+            if q and (str(q.get("status") or "") == "wait" or not q.get("cycle_day")):
+                ctx.log("[checkin] Qoder 新一轮待刷新/需补查，安排补签（10:00 后执行）")
+                _schedule_qoder_retry(ctx)
+            else:
+                ctx.log("[checkin] 今天已运行过（%s），无需自动启动" % _today())
             return
         try:
             delay = float(os.environ.get("WHALEPET_CHECKIN_DELAY", "1.8") or 0)

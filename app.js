@@ -8001,6 +8001,10 @@
     if (!DB.greet || typeof DB.greet !== 'object') DB.greet = {};
     if (typeof DB.greet.morning !== 'boolean') DB.greet.morning = true;
     if (typeof DB.greet.night !== 'boolean') DB.greet.night = true;
+    // v243：旧版把去重日期写到了 lastM/lastN，而 greetDue 读 m/n，导致每分钟重复。
+    // 迁移旧字段并统一用 m/n，避免今天已经发过的问候再补一条。
+    if (!DB.greet.m && DB.greet.lastM) DB.greet.m = DB.greet.lastM;
+    if (!DB.greet.n && DB.greet.lastN) DB.greet.n = DB.greet.lastN;
     return DB.greet;
   }
   function greetLine(kind) {
@@ -8030,7 +8034,7 @@
     });
     if (!kind) return '';
     const day = todayKey();
-    if (kind === 'morning') cfg.lastM = day; else cfg.lastN = day;
+    if (kind === 'morning') cfg.m = day; else cfg.n = day;
     saveDB();
     const text = greetLine(kind);
     pushMsg('pet', text);

@@ -37,6 +37,7 @@ UA = (
 # 状态枚举
 DONE = "done"            # 今日已签到
 READY = "ready"          # 待签到 / 有可领奖励
+WAIT = "wait"            # 新一轮还没刷新（如 Qoder 每日 10:00 刷新）
 NONE = "none"            # 无签到活动
 NOLOGIN = "nologin"      # 未登录 / 登录失效
 UNSUPPORTED = "unsupported"  # 暂未接入
@@ -63,6 +64,7 @@ class PlatformState:
     expiry_text: str = ""                # 到期提醒（如积分最早何时到期）
     note: str = ""                       # 备注/原因
     updated_at: float = 0.0
+    cycle_day: str = ""                  # 本轮签到周期标记（Qoder 每日 10:00 刷新）
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -395,9 +397,21 @@ class QoderProvider:
     OPENAPI = "https://openapi.qoder.com.cn"
     SECRET_KEY = "secret://aicoding.auth.userInfo"
     REWARDS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "qoder_rewards.json")
+    CYCLE_HOUR = 10  # 每日 10:00 刷新新一轮签到活动（到次日 09:59 结束）
 
     def _state(self) -> PlatformState:
         return PlatformState(self.key, self.name, self.vendor, self.color, self.icon)
+
+    @staticmethod
+    def _cycle_day(now_ts=None) -> str:
+        return datetime.fromtimestamp(time.time() if now_ts is None else now_ts).strftime("%Y-%m-%d")
+
+    @classmethod
+    def _campaign_day(cls, c: dict) -> str:
+        ts = cls._to_ts((c or {}).get("startAt"))
+        if not ts:
+            return ""
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
 
     def _load_token(self) -> str:
         appdir = os.path.expandvars(self.APP_DIR)
@@ -593,6 +607,7 @@ class QoderProvider:
     def refresh(self) -> PlatformState:
         st = self._state()
         st.updated_at = time.time()
+        st.cycle_day = self._cycle_day()
         try:
             token = self._load_token()
         except NotLoggedIn as exc:
@@ -649,17 +664,31 @@ class QoderProvider:
         if addon_left > 0.005:
             st.expiry_text = self._rewards_expiry_text()
 
+        today = st.cycle_day
+        today_claimed = [c for c in claimed_camps
+                         if (not self._campaign_day(c)) or self._campaign_day(c) == today]
+        old_claimed = [c for c in claimed_camps
+                       if self._campaign_day(c) and self._campaign_day(c) != today]
         if claimable_camps:
             amt = sum(self._campaign_amount(c) for c in claimable_camps) or 100
             titles = [self._campaign_title(c) for c in claimable_camps if self._campaign_title(c)]
             label = titles[0] if titles else "今日签到奖励"
             st.status, st.status_text = READY, "待签到"
             st.note = "%s：可领 %s Credits（每日 10:00 刷新，领取后 30 天有效）" % (label, _fmt_num(amt))
-        elif claimed_camps:
-            daily = [c for c in claimed_camps if self._is_daily_campaign(c)] or claimed_camps
+        elif today_claimed:
+            daily = [c for c in today_claimed if self._is_daily_campaign(c)] or today_claimed
             amt = sum(self._campaign_amount(c) for c in daily) or 100
             st.status, st.status_text = DONE, "已签到"
             st.note = "今日已领取 %s Credits（每日 10:00 刷新新一轮）" % _fmt_num(amt)
+        elif old_claimed:
+            # 每日 10:00 才刷新：早上 10 点前接口仍是上一轮已领状态，不能当今日已签到。
+            src = [c for c in old_claimed if self._is_daily_campaign(c)] or old_claimed
+            amt = sum(self._campaign_amount(c) for c in src) or 100
+            days = sorted({self._campaign_day(c) for c in src if self._campaign_day(c)})
+            day_txt = days[-1][5:] if days else "上一轮"
+            st.status, st.status_text = WAIT, "待刷新"
+            st.note = "每日 10:00 刷新新一轮；上一轮 %s 已领取 %s Credits，到点后会自动再签" % (
+                day_txt, _fmt_num(amt))
         else:
             st.status, st.status_text = NONE, "无签到活动"
             user_type = str((user or {}).get("userType") or "").lower() if isinstance(user, dict) else ""
@@ -682,6 +711,8 @@ class QoderProvider:
         before = self.refresh()
         if before.status == DONE:
             return before, "Qoder CN 今日已签到过"
+        if before.status == WAIT:
+            return before, "新一轮每日 10:00 才开始（%s）" % (before.note or "到点后会自动再签")
         if before.status != READY:
             return before, "Qoder CN 当前无可领取的签到奖励" + ("（%s）" % before.note if before.note else "")
         try:

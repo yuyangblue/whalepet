@@ -18,6 +18,9 @@ test('早安：上午在电脑前且当天没发过才发；下午/安静/离开
   assert.equal(P.greetDue(at('08:00'), {}, { ...base, present: false }), '');
   assert.equal(P.greetDue(at('08:00'), { m: '2026-12-21' }, base), '');
   assert.equal(P.greetDue(at('08:00'), { m: '2026-12-20' }, base), 'morning');
+  // v243 回归：旧存档 lastM 也要能阻止当天重复早安
+  assert.equal(P.greetDue(at('08:00'), { lastM: '2026-12-21' }, base), '');
+  assert.equal(P.greetDue(at('08:00'), { lastM: '2026-12-20' }, base), 'morning');
 });
 
 test('晚安：22:30–23:30 还在电脑前才提醒休息，同一晚只发一次', () => {
@@ -27,6 +30,7 @@ test('晚安：22:30–23:30 还在电脑前才提醒休息，同一晚只发一
   assert.equal(P.greetDue(at('23:29'), {}, base), 'night');
   assert.equal(P.greetDue(at('23:30'), {}, base), '');
   assert.equal(P.greetDue(at('22:45'), { n: '2026-12-21' }, base), '');
+  assert.equal(P.greetDue(at('22:45'), { lastN: '2026-12-21' }, base), '');
   assert.equal(P.greetDue(at('22:45'), {}, { ...base, night: false }), '');
 });
 
