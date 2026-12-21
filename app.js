@@ -10791,7 +10791,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       + memSection
       + '\n\n[能力] 你有工具权限，能查待办、查课表、打卡、开专注。需要数据就先调工具，别凭空猜。'
       + '\n\n[定时任务] 「' + r.title + '」到点了。要做的事：' + task + late
-      + '\n做完用你自己的语气说一两句，别写报告、别列清单，也别说这是定时任务。';
+      + '\n做完用你自己的语气跟主人说，别写报告、别堆成长清单，也别说这是定时任务；任务里另有展示要求的，按它说的用几条短句说清重点。';
     const msgs = [{ role: 'system', content: sys }];
     ctxTail().slice(-6)
       .forEach(m => msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
@@ -10935,7 +10935,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
   function schedSeed() {
     const list = schedList();
-    if ((DB.schedSeedV || 0) >= 6) return 0;
+    if ((DB.schedSeedV || 0) >= 7) return 0;
     const seeds = [
       { title: '久坐与熬夜', kind: 'interval', every: 1, action: 'local', op: 'rest' },
       { title: '上课前提醒', kind: 'interval', every: 1, action: 'local', op: 'course' },
@@ -10953,7 +10953,11 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         action: 'local', op: 'proactive' },
       // v242：晚上主动问今天学了什么，回答自动写进当天 day_log / 学习周报；规则面板里可改可关
       { title: '晚间学习复盘', kind: 'daily', time: '21:30', catchUp: true,
-        action: 'local', op: 'studyask' }
+        action: 'local', op: 'studyask' },
+      // v246：每天 20:00 自动展示一次好友最近的空间动态；错过可在当天补跑一次，规则面板里可改可关
+      { title: '每日好友动态', kind: 'daily', time: '20:00', catchUp: true, action: 'say',
+        prompt: (PURE.friendDigestTaskPrompt ? PURE.friendDigestTaskPrompt()
+          : '先调用 qq_qzone_friends 查看好友最近空间动态，再用自己的语气讲给主人听；没看到就如实说，不要编。') }
     ];
     let add = 0;
     seeds.forEach(s => {
@@ -10962,7 +10966,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       add++;
     });
     DB.schedSeeded = 1;
-    DB.schedSeedV = 6;
+    DB.schedSeedV = 7;
     saveDB();
     return add;
   }
@@ -12167,7 +12171,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     '',
     '[巡空间] 没人跟你说话，你自己去看看 QQ 空间最近的动静：好友动态用 qq_qzone_friends，主人自己或指定人的空间用 qq_qzone（可选 uin、pos 翻页）。',
     '挑 1–2 条值得知道的：熟人近况、有人提到他、重要的事，用 notify_user 汇报，level="info"，口气像随口提一句。',
-    '没什么值得说就什么都别发，别硬编、别把每条都念一遍。',
+    '没什么值得说就什么都别发，别硬编、别把每条都念一遍；如果最近已经分享过好友动态（比如今天的「每日好友动态」），就别重复，只写自用记录。',
     '最后写一句给自己看的记录，20 字以内。'
   ].join('\n');
   function qqZonePatrol() {

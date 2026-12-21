@@ -1497,9 +1497,14 @@
     return out;
   }
 
+  /* v246：每天自动展示一次 QQ 空间好友动态的定时任务提示（调度种子用，<=300 字）。 */
+  var FRIEND_DIGEST_PROMPT = '每天这一次，主动看看 QQ 空间好友们最近发了什么：先调用 qq_qzone_friends（count=8）查好友最近动态，再用自己的语气挑 1～6 条跟主人说清谁发了什么、配图或转发大意，像平时聊天分享，别只念工具结果。如果没看到可见动态或工具失败就如实说，不要编。这次回复会直接显示给主人：不要调用 notify_user，也不要只说“我去看看”。';
+  function friendDigestTaskPrompt() { return FRIEND_DIGEST_PROMPT; }
+
   return {
     RHYTHM: RHYTHM,
     greetDue: greetDue,
+    friendDigestTaskPrompt: friendDigestTaskPrompt,
     studyAnswerToLog: studyAnswerToLog,
     proactivePick: proactivePick,
     rhythmState: rhythmState,
