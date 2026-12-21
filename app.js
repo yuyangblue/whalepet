@@ -12165,7 +12165,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
      每隔几小时自己去翻一下空间，有值得说的才喊人。翻哪些、说什么，全交给模型。 */
   const ZONE_POLICY = [
     '',
-    '[巡空间] 没人跟你说话，你自己去看看主人 QQ 空间的动静（工具 qq_qzone，可选 uin、pos 翻页）。',
+    '[巡空间] 没人跟你说话，你自己去看看 QQ 空间最近的动静：好友动态用 qq_qzone_friends，主人自己或指定人的空间用 qq_qzone（可选 uin、pos 翻页）。',
     '挑 1–2 条值得知道的：熟人近况、有人提到他、重要的事，用 notify_user 汇报，level="info"，口气像随口提一句。',
     '没什么值得说就什么都别发，别硬编、别把每条都念一遍。',
     '最后写一句给自己看的记录，20 字以内。'
@@ -12178,7 +12178,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       const memSection = memoryPromptSection('QQ 空间 好友动态 熟人近况', { fallback: true });
       const sys = personaBundleText('巡空间')
         + memSection
-        + '\n\n[能力] 你有工具权限，qq_qzone 能读空间动态；notify_user 能喊他。'
+        + '\n\n[能力] 你有工具权限：qq_qzone_friends 能看好友最近的空间动态，qq_qzone 能读指定人或自己空间的说说；notify_user 能喊他。'
         + ZONE_POLICY;
       try { a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
                        { title: '空间巡检', quiet: true, zone: true }); } catch (e) { /* ignore */ }
@@ -12436,11 +12436,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
   window.__chatChunk = function (t, reqId) {
     if (reqId && (!streamCtx || String(reqId) !== String(streamCtx.req))) return;
-    const v = chatVue();
-    if (!v) return;
     streamText += String(t || '');
-    // 开头那个【情绪】标签先藏起来，等结束时统一处理
-    v.setProgress('streaming', stripStreamingToolTail(stripEmoteTag(stripToolXml(streamText))));
+    /* v245：桌宠的消息像真实聊天一样，等整条生成完再一次性出现；
+       chunk 只在这里攒全文（派发时已显示 typing），不把半截字挂进气泡。 */
   };
 
   window.__chatDone = function (full, think, secs, reqId) {
@@ -13173,6 +13171,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       + '要看图片/表情包/QQ 空间图片时用 image_see（传图片链接、dataUrl 或本地路径；show=true 会把图也发到聊天里）；'
       + '在 QQ 上发 QQ 表情包用 qq_sticker_send、把 QQ 里刚看到的图存进表情包库用 qq_sticker_add；'
       + '把本地/链接图片存成表情包用 sticker_save（会弹确认卡）。'
+      + '看 QQ 空间好友最近动态用 qq_qzone_friends（看指定人/自己用 qq_qzone）；'
+      + '给 QQ 群开/关免打扰用 qq_mute（group=群号或群名、enable=true/false，或 all=true 全群；会弹确认卡）。'
       + '没有真实工具调用和返回，不得声称“已递出、已发送、确认卡已弹出”；参数不足时先调用查询工具或明确询问缺的信息。'
       + '承接上一轮的“发你好、再试试、确认允许”等短句时，结合对话历史补全对象与内容，不要要求用户必须说固定关键词。'
       + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。'

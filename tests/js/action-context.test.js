@@ -27,6 +27,25 @@ test('QQ runtime status questions enter the plugin read route', () => {
   assert.equal(P.pluginActionIntent('qq在线状态'), 'plugin_read');
 });
 
+test('v245: QQ 群免打扰等群设置直接进入带工具的 Agent 路由', () => {
+  for (const s of [
+    '想给群 1007681145 开免打扰',
+    '给1007681145群加上免打扰',
+    '把群1007681145关掉免打扰',
+    '这个QQ群设为静音',
+  ]) {
+    assert.equal(P.pluginActionIntent(s), 'plugin_setting', s);
+  }
+  assert.equal(P.pluginActionIntent('今天天气不错'), '');
+  assert.equal(P.pluginActionIntent('我不小心静音了耳机'), '');
+});
+
+test('v245: 看好友最近空间动态进入插件读取路由', () => {
+  for (const s of ['看看最近好友的空间动态', '好友最近发了什么动态', '带我看看空间动态']) {
+    assert.equal(P.pluginActionIntent(s), 'plugin_read', s);
+  }
+});
+
 test('bare textual tool XML is detected as a leaked tool call', () => {
   const text = '<tool name="px_qq_status">\n\n</tool>';
   assert.equal(P.textualToolName(text), 'px_qq_status');

@@ -34,6 +34,8 @@ PLUGIN_CONFIRM = {
     "qq_send", "wx_send",
     # v234：QQ 表情包发送/存表情包也要过确认卡
     "qq_sticker_send", "qq_sticker_add",
+    # v245：QQ 群免打扰会改本机插件配置，也走确认卡
+    "qq_mute", "px_qq_mute",
     # 插件宿主对外暴露的是带 px_ 前缀的名字；两套都收，避免不同入口漏审批。
     "px_app_open", "px_clip_set", "px_code_run", "px_fs_write", "px_fs_trash",
     "px_qq_send", "px_wx_send",

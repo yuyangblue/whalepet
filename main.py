@@ -397,6 +397,16 @@ _TOOL_PROMISE_CLARIFY_RE = re.compile(r'^(?:我)?确认(?:一下|下)(?:你|您|
 _TOOL_PROMISE_WAIT_RE = re.compile(
     r'^(?:稍等(?:一下)?|等一下|等我(?:一下)?|马上回来|马上就好|马上来|很快|别急|一会儿|好了?告诉你|马上告诉你)$'
 )
+# v245：没工具时模型会说“我得切到工具模式，才能把设置写进去，我这就去试试”；
+# 这种计划/交接句不是答案，Agent 轮里若没真的调工具也要续推。
+_TOOL_PROMISE_META_RE = re.compile(
+    r'(?:切(?:到|换到|去)|进入|转(?:到|入)|换到).{0,8}(?:工具|Agent|执行)(?:模式|轮)?'
+    r'|需要.{0,6}(?:工具|Agent)(?:模式|轮|协助|处理|才能|才可|才可以)'
+    r'|(?:工具模式|带工具).{0,8}(?:才能|才可|才可以|才能把)'
+    r'|才能.{0,12}(?:把.{0,10})?(?:设置|配置|修改|参数|权限|东西|这条).{0,8}(?:写进去|写进|改|加|设|保存)'
+    r'|写进去'
+    r'|我这就(?:去|来)?(?:试试|试一下|试看|处理|操作|设置|改|弄)'
+)
 _TOOL_PROMISE_PUNCT_RE = re.compile(r'[\s，,。.!！、:：；;~～-]+')
 _TOOL_PROMISE_ACK_RE = re.compile(r'^(?:好的?|好嘞|嗯+|行|可以|没问题|收到|明白)[，,。.!！、:：\s]*')
 
@@ -419,6 +429,8 @@ def _looks_like_tool_promise(text):
         return False
     if _TOOL_PROMISE_CLARIFY_RE.match(t) or _TOOL_PROMISE_DONE_RE.search(t):
         return False
+    if _TOOL_PROMISE_META_RE.search(t):
+        return True
     if not _TOOL_PROMISE_RE.match(t):
         return False
     # 多分句时，除承诺句外若还带正常结论（如“让我看看，你今天没课”），说明已有结果。
@@ -579,7 +591,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v244'
+APP_VERSION = 'v245'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -3562,6 +3574,14 @@ class Api:
             if name in ('qq_send', 'wx_send'):
                 return '在 %s 上发给 %s' % ('QQ' if name == 'qq_send' else '微信',
                                              str(inner.get('to') or '')[:40])
+            if name in ('qq_mute', 'px_qq_mute'):
+                en = inner.get('enable', True)
+                off = en is False or str(en).strip().lower() in ('0', 'false', 'no', 'off', '关', '关闭', '取消')
+                if inner.get('all'):
+                    tgt = '所有 QQ 群'
+                else:
+                    tgt = 'QQ 群 %s' % str(inner.get('group') or inner.get('id') or '?')[:40]
+                return 'QQ 免打扰：%s%s' % ('取消 ' if off else '开启 ', tgt)
             return '执行插件工具：%s' % (name or '未知')
         if kind == 'ui_tool':
             if name == 'schedule_add':
@@ -6497,6 +6517,13 @@ class Api:
             )
         else:
             parts.append('“收到就自动回”关闭：群/私聊来信只进信箱与记录，不会自动替主人回话。')
+        parts.append(
+            '要改 QQ 群免打扰时调用 px_qq_mute（group=群号或群名，enable=true 开 / false 关；'
+            'all=true 是全群开关；bypass_at_all 控制 @全体成员 是否提醒）。它是写配置，'
+            '会先弹确认卡：只有工具真实返回 need_approve/action_id 后才说确认卡已出现，'
+            '别只口头说“我去设置”或假装已完成。看好友最近空间动态用 px_qq_qzone_friends；'
+            '看指定人或自己的空间用 px_qq_qzone。'
+        )
         parts.append(
             '若 qq_status 报连不上，多为本机 NapCat/LLBot 未启动、未登录或端口与上面不一致；'
             '扫码、登录与风控由用户本人处理，协议端未连通时不要声称已读到实时消息或空间。'

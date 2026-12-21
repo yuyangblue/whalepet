@@ -129,10 +129,15 @@ def test_looks_like_tool_promise_distinguishes_preamble_and_results():
               '我去查一下，马上回来', '我查一下，好了告诉你'):
         assert main._looks_like_tool_promise(s) is True, s
     for s in ('我去休息了', '我看了你的记忆，里面写着高数', '我已经查到了，明天没课',
-              '我查了一下，明天没课', '今天天气不错', '我看了一下代码',
-              '我帮你找到了', '我确认一下，你是说明天吗？',
-              '让我看看，你今天没有待办。', '查好了，一切正常。'):
+             '我查了一下，明天没课', '今天天气不错', '我看了一下代码',
+             '我帮你找到了', '我确认一下，你是说明天吗？',
+             '让我看看，你今天没有待办。', '查好了，一切正常。'):
         assert main._looks_like_tool_promise(s) is False, s
+    # v245：没工具时模型说“切到工具模式，才能把这条设置写进去，我这就去试试”要判为交接
+    assert main._looks_like_tool_promise(
+        '想给群 1007681145 开免打扰。我得切到工具模式，才能把这条设置写进去，我这就去试试。'
+    ) is True
+    assert main._looks_like_tool_promise('已经帮你把群免打扰开好了。') is False
 
 
 def test_agent_worker_nudges_promise_then_executes_tool(monkeypatch):

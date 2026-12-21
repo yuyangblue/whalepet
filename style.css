@@ -1010,6 +1010,11 @@ body.collapsed #miniClock{bottom:-54px}
   flex:1 1 auto;min-height:0;overflow-y:auto;
   display:flex;flex-direction:column;gap:6px;padding:2px 1px 4px;
 }
+/* v245：聊天文字允许鼠标/触屏选中（复制/追问）；按钮和操作区不跟着被选进去 */
+#chatLog,#chatLog .msg{-webkit-user-select:text;user-select:text;cursor:text}
+#chatLog .msg .m-act,#chatLog .msg .m-act *,#chatLog .msg .think b,#chatLog .msg .ap-b,#chatLog .msg button{
+  -webkit-user-select:none;user-select:none;cursor:pointer;
+}
 #chatLog::-webkit-scrollbar{width:7px}
 #chatLog::-webkit-scrollbar-thumb{background:rgba(120,150,190,.4);border-radius:4px}
 .msg{
@@ -5581,3 +5586,47 @@ html[data-theme="dark"] .task-b button{background:#263A58 !important;color:#CFE0
 html[data-theme="dark"] #miniChat input{background:#111926 !important;border-color:#35445E !important;color:#E8EEFA !important}
 html[data-theme="dark"] #miniSay{background:#1D2738 !important;color:#E7EEFA !important;border-color:#33445F !important;box-shadow:0 8px 22px -10px rgba(0,0,0,.65) !important}
 /* v242 dark end */
+
+/* ================= v245：聊天选中文字浮条 + 追问引用卡 ================= */
+#chatSelBar.chat-sel-bar{
+  position:fixed;z-index:90;transform:translateX(-50%);
+  display:flex;align-items:center;gap:4px;padding:4px;
+  background:var(--c-bg-2,#FFFFFF);border:1px solid var(--c-line-solid-2,#D3DBEF);
+  border-radius:11px;box-shadow:var(--sh-s2,0 6px 18px -6px rgba(34,51,92,.18));
+  animation:wpSelPop .12s ease-out;
+}
+@keyframes wpSelPop{from{opacity:0;transform:translateX(-50%) translateY(3px) scale(.97)}to{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
+.chat-sel-bar .sel-btn{
+  appearance:none;border:0;background:transparent;color:var(--c-ink,#22335C);
+  font:inherit;font-size:var(--fs-t5,12px);font-weight:600;line-height:1.2;
+  padding:5px 10px;border-radius:8px;cursor:pointer;white-space:nowrap;
+}
+.chat-sel-bar .sel-btn:hover{background:var(--c-primary-soft,#E9EFFA)}
+.chat-sel-bar .sel-btn:active{transform:translateY(1px)}
+.chat-sel-bar .sel-btn.primary{background:var(--c-primary,#3B5EA8);color:#fff}
+.chat-sel-bar .sel-btn.primary:hover{background:var(--c-primary-d,#2B477E)}
+#chatQuoteBar.quote-bar{
+  display:flex;align-items:center;gap:8px;min-width:0;flex:0 0 auto;
+  margin:0 2px 5px;padding:6px 9px;
+  background:var(--c-primary-soft,#E9EFFA);border:1px solid rgba(59,94,168,.18);
+  border-left:3px solid var(--c-primary,#3B5EA8);border-radius:9px;
+  color:var(--c-ink-2,#3C4E75);font-size:var(--fs-t6,11px);line-height:1.5;
+}
+.quote-bar .quote-kind{flex:0 0 auto;font-weight:600;color:var(--c-primary,#3B5EA8);white-space:nowrap}
+.quote-bar .quote-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quote-bar .quote-cancel{
+  flex:0 0 auto;appearance:none;border:0;background:transparent;cursor:pointer;
+  color:var(--c-mute,#64748F);font:inherit;font-size:15px;line-height:1;padding:2px 5px;border-radius:6px;
+}
+.quote-bar .quote-cancel:hover{background:rgba(59,94,168,.12);color:var(--c-ink)}
+body.chatonly #chatQuoteBar.quote-bar{
+  margin:0 22px 8px;padding:8px 11px;font-size:calc(13px * var(--cz,1));border-radius:11px;
+}
+html[data-theme="dark"] #chatSelBar.chat-sel-bar{background:#1A2435;border-color:#354660;box-shadow:0 8px 22px -8px rgba(0,0,0,.65)}
+html[data-theme="dark"] .chat-sel-bar .sel-btn{color:#DCE8FA}
+html[data-theme="dark"] .chat-sel-bar .sel-btn:hover{background:#263A58}
+html[data-theme="dark"] .chat-sel-bar .sel-btn.primary{background:#3E65AE;color:#F3F8FF}
+html[data-theme="dark"] #chatQuoteBar.quote-bar{background:#1B2A41;border-color:#344D70;border-left-color:#7FA6E0;color:#C9D7EC}
+html[data-theme="dark"] .quote-bar .quote-kind{color:#9EC2F4}
+html[data-theme="dark"] .quote-bar .quote-cancel{color:#9FB1CA}
+html[data-theme="dark"] .quote-bar .quote-cancel:hover{background:#263A58;color:#E8F0FB}

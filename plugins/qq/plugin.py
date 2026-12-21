@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 
 DEFAULTS = {"port": 8720, "api": "http://127.0.0.1:3000", "token": "", "allow": "",
@@ -49,6 +50,10 @@ BLACKLIST_ACTIONS = {
 QZONE_URL = ("https://h5.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/"
              "emotion_cgi_msglist_v6?uin=%s&ftype=0&sort=0&pos=0&num=%s&replynum=0"
              "&g_tk=%s&callback=_preloadCallback&code=1&format=jsonp&need_private_comment=1")
+# 好友动态（不是单个人的说说列表）：feeds3_html_more 是 H5 空间首页「好友动态」的接口。
+QZONE_FRIENDS_URL = ("https://h5.qzone.qq.com/proxy/domain/ic2.qzone.qq.com/cgi-bin/feeds/"
+                     "feeds3_html_more?uin=%s&scope=0&filter=all&flag=1&applist=all"
+                     "&pagenum=1&aisort=0&format=jsonp&g_tk=%s&callback=_Callback")
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 "
        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0")
 
@@ -554,6 +559,363 @@ def _jsonp(text):
         return None
 
 
+def _js_skip_string(s, i):
+    """s[i] 是引号，返回闭合引号后的下标（处理反斜杠转义）。"""
+    q = s[i]
+    i += 1
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == q:
+            return i + 1
+        i += 1
+    return n
+
+
+def _js_skip_balanced(s, i):
+    """s[i] 是 { 或 [，返回配对闭合后的下标。"""
+    stack = []
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c in "'\"":
+            i = _js_skip_string(s, i)
+            continue
+        if c in "{[":
+            stack.append("}" if c == "{" else "]")
+        elif c in "}]":
+            if stack and c == stack[-1]:
+                stack.pop()
+            elif not stack:
+                return i + 1
+            if not stack:
+                return i + 1
+        i += 1
+    return n
+
+
+def _js_unescape(raw):
+    out = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        c = raw[i]
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            break
+        e = raw[i]
+        i += 1
+        if e in ("x", "u"):
+            width = 2 if e == "x" else 4
+            hx = raw[i:i + width]
+            if len(hx) == width and all(ch in "0123456789abcdefABCDEF" for ch in hx):
+                cp = int(hx, 16)
+                i += width
+                # UTF-16 代理对：\uD83D\uDE00 合成一个字符
+                if e == "u" and 0xD800 <= cp <= 0xDBFF and raw[i:i + 2] == "\\u":
+                    low_hex = raw[i + 2:i + 6]
+                    if len(low_hex) == 4 and all(ch in "0123456789abcdefABCDEF" for ch in low_hex):
+                        low = int(low_hex, 16)
+                        if 0xDC00 <= low <= 0xDFFF:
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+                            i += 6
+                try:
+                    out.append(chr(cp))
+                except ValueError:
+                    out.append("?")
+            else:
+                out.append(e)
+            continue
+        mapping = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+        if e in mapping:
+            out.append(mapping[e])
+        elif e in ("'", '"', "\\", "/"):
+            out.append(e)
+        else:
+            out.append(e)
+    return "".join(out)
+
+
+def _js_top_fields(obj_src):
+    """只读 JS 对象字面量的第一层字段；嵌套值跳过，不执行任何脚本。"""
+    out = {}
+    s = str(obj_src or "")
+    n = len(s)
+    if not s.startswith("{"):
+        return out
+    i = 1
+    while i < n - 1:
+        while i < n and s[i] in " \t\r\n,":
+            i += 1
+        if i >= n - 1 or s[i] == "}":
+            break
+        if s[i] in "'\"":
+            end = _js_skip_string(s, i)
+            key = _js_unescape(s[i + 1:end - 1])
+            i = end
+        else:
+            m = re.match(r"[A-Za-z_$][\w$]*", s[i:])
+            if not m:
+                i += 1
+                continue
+            key = m.group(0)
+            i += len(key)
+        while i < n and s[i] in " \t\r\n":
+            i += 1
+        if i >= n or s[i] != ":":
+            continue
+        i += 1
+        while i < n and s[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            break
+        c = s[i]
+        if c in "'\"":
+            end = _js_skip_string(s, i)
+            inner = s[i + 1:end - 1]
+            # 多数顶层字段是字符串；只有 html/title 等长文本才需要解码，解码统一处理即可
+            out[key] = _js_unescape(inner)
+            i = end
+        elif c in "{[":
+            end = _js_skip_balanced(s, i)
+            out[key] = None
+            i = end
+        else:
+            j = i
+            while j < n and s[j] not in ",}":
+                if s[j] in "'\"":
+                    j = _js_skip_string(s, j)
+                elif s[j] in "{[":
+                    j = _js_skip_balanced(s, j)
+                else:
+                    j += 1
+            raw = s[i:j].strip()
+            if raw == "true":
+                out[key] = True
+            elif raw == "false":
+                out[key] = False
+            elif raw in ("null", "undefined"):
+                out[key] = None
+            else:
+                out[key] = raw
+            i = j
+    return out
+
+
+def _js_feed_array(s, start):
+    """s[start] 是 [，按第一层元素切出所有 {...} 片段（支持嵌套对象/字符串）。"""
+    items = []
+    i = start + 1
+    n = len(s)
+    while i < n:
+        while i < n and s[i] in " \t\r\n,":
+            i += 1
+        if i >= n or s[i] == "]":
+            break
+        if s[i] == "{":
+            end = _js_skip_balanced(s, i)
+            items.append(s[i:end])
+            i = end
+        elif s[i] in "'\"":
+            i = _js_skip_string(s, i)
+        elif s[i] in "{[":
+            i = _js_skip_balanced(s, i)
+        else:
+            while i < n and s[i] not in ",]":
+                i += 1
+    return items
+
+
+class _QzoneFeedHTMLParser(HTMLParser):
+    """从好友动态 item.html 里取正文/转发语和图片，不把点赞评论区混进正文。"""
+    VOID = {"img", "br", "hr", "input", "meta", "link", "source"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.txt = []
+        self.info = []
+        self.images = []
+
+    def _has_class(self, name):
+        return any(name in classes for _tag, classes in self.stack)
+
+    def _has_tag(self, tag):
+        return any(t == tag for t, _classes in self.stack)
+
+    def _add_image(self, attrs):
+        if not (self._has_class("img-box") or self._has_class("img-item")
+                or self._has_class("video-box") or self._has_class("photo-box")):
+            return
+        u = (attrs.get("src") or attrs.get("data-src") or attrs.get("data-originurl")
+             or attrs.get("data-url") or "").strip()
+        if not u:
+            return
+        u = html.unescape(u.replace("\\/", "/"))
+        if not u.startswith(("http://", "https://")):
+            return
+        if "/ac/" in u or "qzonestyle.gtimg.cn" in u or "qlogo" in u:
+            return
+        if u not in self.images:
+            self.images.append(u)
+
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs or [])
+        classes = (d.get("class") or "").split()
+        if tag in self.VOID:
+            if tag == "img":
+                self._add_image(d)
+            elif tag == "br":
+                if self._has_class("txt-box"):
+                    self.txt.append("\n")
+                elif self._has_class("f-info"):
+                    self.info.append(" ")
+            return
+        self.stack.append((tag, classes))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        if not data or self._has_class("qzonestyle") or self._has_tag("script") or self._has_tag("style"):
+            return
+        if self._has_class("txt-box") or self._has_class("txt-box-title"):
+            self.txt.append(data)
+        elif self._has_class("f-info") or self._has_class("f-ct-text"):
+            self.info.append(data)
+
+
+def _feed_clean(s):
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def _extract_qzone_feed_html(raw_html):
+    p = _QzoneFeedHTMLParser()
+    try:
+        p.feed(str(raw_html or ""))
+        p.close()
+    except Exception:
+        pass
+    raw_text = " ".join(p.txt)
+    info_text = " ".join(p.info)
+    text = _feed_clean(raw_text)
+    info = _feed_clean(info_text)
+    if info and info not in text:
+        text = (info + " " + text).strip()
+    had_url = bool(re.search(r"https?://", text))
+    text = _feed_clean(re.sub(r"https?://\S+", "", text))
+    if not text and had_url:
+        text = "分享了一个链接"
+    if not text and p.images:
+        text = "分享了图片"
+    imgs = p.images[:9]
+    return text[:600], imgs
+
+
+def _qzone_feed_time(fields):
+    raw = fields.get("abstime") or fields.get("feedstime") or fields.get("time") or ""
+    try:
+        ts = float(str(raw).strip())
+        if ts > 1e12:
+            ts /= 1000.0
+        if ts > 1e8:
+            return time.strftime("%m-%d %H:%M", time.localtime(ts))
+    except Exception:
+        pass
+    s = _feed_clean(raw)
+    # feedstime 形如 "12-21 09:30"；截掉多余字段
+    m = re.search(r"(?:\d{4}-)?\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}", s)
+    if m:
+        return m.group(0)
+    m = re.search(r"\d{1,2}:\d{2}", s)
+    return m.group(0) if m else s[:24]
+
+
+def parse_qzone_friends(text):
+    """解析 feeds3_html_more 返回（JS 字面量，也兼容 JSON）；返回 (feeds, err)。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return [], "好友动态返回为空"
+    m = re.search(r"^[^(]*\(\s*(.*?)\s*\)\s*;?\s*$", raw, re.S)
+    js = m.group(1).strip() if m else raw
+    data_obj = None
+    try:
+        data_obj = json.loads(js)
+    except Exception:
+        data_obj = None
+    if isinstance(data_obj, dict):
+        code = data_obj.get("code")
+        if code not in (0, None, "0"):
+            return [], "好友动态返回 code=%s %s" % (code, data_obj.get("message") or "")
+        inner = data_obj.get("data")
+        items = inner.get("data") if isinstance(inner, dict) else (inner if isinstance(inner, list) else [])
+        raw_items = []
+        for it in items if isinstance(items, list) else []:
+            if isinstance(it, dict):
+                raw_items.append(it)
+    else:
+        cm = re.search(r"(?:^|[,{\s])[\"']?code[\"']?\s*:\s*(-?\d+)", js)
+        if cm and int(cm.group(1)) not in (0,):
+            mm = re.search(r"[\"']?message[\"']?\s*:\s*(['\"])(.*?)\1", js)
+            return [], "好友动态返回 code=%s %s" % (cm.group(1), _feed_clean(mm.group(2)) if mm else "")
+        main_m = re.search(r"\bmain\s*:\s*\{", js)
+        pos = main_m.start() if main_m else 0
+        am = re.search(r",\s*data\s*:\s*\[", js[pos:])
+        if not am:
+            am = re.search(r"(?:^|[,{\s])[\"']?data[\"']?\s*:\s*\[", js)
+            arr_start = am.end() - 1 if am else -1
+        else:
+            arr_start = pos + am.end() - 1
+        if arr_start < 0 or arr_start >= len(js) or js[arr_start] != "[":
+            return [], "好友动态返回格式没看懂"
+        raw_items = _js_feed_array(js, arr_start)
+    feeds = []
+    for it in raw_items:
+        if isinstance(it, dict):
+            fields = it
+            raw_html = it.get("html") or ""
+        else:
+            fields = _js_top_fields(it)
+            raw_html = fields.get("html") or ""
+        uin = str(fields.get("uin") or fields.get("uid") or "").strip()
+        name = _feed_clean(fields.get("nickname") or fields.get("remark") or fields.get("name") or "")
+        appid = str(fields.get("appid") or "").strip()
+        # 广告位/系统推荐的 uin 为 0 或没有昵称，跳过，避免“好友动态”里混广告
+        if not uin or uin == "0" or not name:
+            continue
+        if appid in ("6600",) and not raw_html:
+            continue
+        text_one, imgs = _extract_qzone_feed_html(raw_html)
+        if not text_one:
+            direct = _feed_clean(fields.get("content") or fields.get("summary") or fields.get("title") or "")
+            text_one = _feed_clean(re.sub(r"https?://\S+", "", direct))
+        if not text_one and not imgs:
+            text_one = "分享了一条动态"
+        feeds.append({
+            "uin": uin,
+            "name": name,
+            "time": _qzone_feed_time(fields),
+            "text": text_one,
+            "images": imgs,
+        })
+    return feeds, ""
+
+
 def setup(ctx):
     def conf():
         return _cfg(ctx)
@@ -1035,6 +1397,149 @@ def setup(ctx):
             return None, "空间返回 code=%s %s" % (code, msg)
         return d, ""
 
+    def qzone_friends_fetch(num):
+        cookie, bkn, err = _cookies()
+        if err:
+            return None, err
+        g_tk, skey, cookie_uin = qzone_auth(cookie, bkn)
+        if not g_tk:
+            return None, "cookies 里既没有 bkn 也没有 p_skey/skey，算不出 g_tk"
+        ok, me = call("get_login_info")
+        if not ok:
+            return None, "LLOneBot 没连上：%s" % me
+        uin = str((me or {}).get("user_id") or "").strip()
+        if not uin:
+            return None, "拿不到自己的 QQ 号"
+        target = QZONE_FRIENDS_URL % (str(uin), str(g_tk))
+        header_uin = cookie_uin or ("o" + uin if uin.isdigit() else uin)
+        cookie_header = cookie
+        if skey and "skey=" not in cookie_header:
+            cookie_header = "skey=%s; %s" % (skey, cookie_header)
+        if header_uin and "uin=" not in cookie_header:
+            cookie_header = "uin=%s; %s" % (header_uin, cookie_header)
+        req = urllib.request.Request(target, headers={
+            "User-Agent": UA,
+            "Cookie": cookie_header,
+            "Referer": "https://h5.qzone.qq.com/mqzone/index",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                body = r.read(1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return None, ("QQ 空间拒绝访问好友动态（HTTP %s）：网页登录态缺失或过期。"
+                              "请在插件 qzoneCookie 中粘贴已登录 qzone.qq.com 的 Cookie；"
+                              "协议端 QQ 在线不等于有空间网页登录态。" % e.code)
+            return None, "空间好友动态接口 HTTP %s：%s" % (
+                e.code, e.read(160).decode("utf-8", "replace"))
+        except Exception as e:      # noqa: BLE001
+            return None, "空间好友动态抓不到：%s" % str(e)[:120]
+        feeds, perr = parse_qzone_friends(body)
+        if perr:
+            return None, perr
+        return feeds[:num], ""
+
+    def tool_qzone_friends(args):
+        try:
+            n = max(3, min(30, int(args.get("count") or 10)))
+        except Exception:
+            n = 10
+        feeds, err = qzone_friends_fetch(n)
+        if err:
+            return {"ok": False, "summary": err}
+        if not feeds:
+            return {"ok": True, "summary": "好友最近没有可见的 QQ 空间动态（也可能空间好友动态为空）"}
+        rows = []
+        all_images = []
+        for f in feeds:
+            extra = " [图×%d]" % len(f.get("images") or []) if f.get("images") else ""
+            rows.append("%s %s：%s%s" % (
+                f.get("name") or "?", f.get("time") or "", (f.get("text") or "")[:120], extra))
+            for u in f.get("images") or []:
+                if u not in all_images and len(all_images) < 40:
+                    all_images.append(u)
+        hint = "\n图片链接已放在 data 里；想看某张图就让我看它的链接。" if all_images else ""
+        return {
+            "ok": True,
+            "summary": "QQ 空间好友最近动态 %d 条：\n%s%s" % (
+                len(rows), "\n".join(rows), hint),
+            "data": {"owner": "QQ 空间好友动态", "feeds": feeds, "images": all_images},
+        }
+
+    def tool_mute(args):
+        qcfg = conf()
+        raw_ids = str(qcfg.get("muteGroups") or "")
+        ids = []
+        for x in re.split(r"[,，\s]+", raw_ids):
+            x = x.strip()
+            if x and x not in ids:
+                ids.append(x)
+        en = args.get("enable", True)
+        enable = not (en is False or str(en).strip().lower() in ("0", "false", "no", "off", "关", "关闭", "取消"))
+        all_groups = bool(args.get("all"))
+        group = str(args.get("group") or args.get("id") or "").strip()
+        group_id = ""
+        group_name = ""
+        if group:
+            m = re.match(r"^\s*(\d{5,12})(?:群|群聊|的群)?\s*$", group)
+            if m:
+                group_id = m.group(1)
+            else:
+                ok, data = call("get_group_list")
+                if not ok:
+                    return {"ok": False, "summary": "查群列表失败，没法按群名找群：%s" % str(data)[:120]}
+                groups = data if isinstance(data, list) else []
+                exact = [g for g in groups
+                         if str(g.get("group_name") or "").strip() == group
+                         or str(g.get("group_id") or "").strip() == group]
+                cand = exact or [g for g in groups if group in str(g.get("group_name") or "")]
+                if not cand:
+                    return {"ok": False, "summary": "没在 QQ 群列表里找到「%s」；可以说群号再试" % group[:40]}
+                if len(cand) > 1:
+                    opts = "、".join("%s(%s)" % (g.get("group_name") or "?", g.get("group_id"))
+                                    for g in cand[:6])
+                    return {"ok": False, "summary": "「%s」匹配到多个群：%s；请告诉我要哪一个群号" % (
+                        group[:40], opts)}
+                group_id = str(cand[0].get("group_id") or "").strip()
+                group_name = str(cand[0].get("group_name") or "").strip()
+        patch = {}
+        msgs = []
+        if all_groups:
+            patch["muteAllGroups"] = enable
+            qcfg["muteAllGroups"] = enable
+            msgs.append("已开启所有群的免打扰（仅 @我 时提醒）" if enable
+                        else "已关闭所有群的免打扰")
+        if group:
+            if not group_id:
+                return {"ok": False, "summary": "没解析出群号，请用群号或群名再试"}
+            if enable:
+                if group_id not in ids:
+                    ids.append(group_id)
+            else:
+                ids = [x for x in ids if x != group_id]
+            patch["muteGroups"] = ",".join(ids)
+            label = "群 %s%s" % (group_id, "（%s）" % group_name if group_name else "")
+            msgs.append(("已把%s 加入免打扰（仅 @我 时提醒）" % label) if enable
+                        else ("已把%s 移出免打扰，恢复普通提醒" % label))
+        if "bypass_at_all" in args and args.get("bypass_at_all") is not None:
+            bypass = bool(args.get("bypass_at_all"))
+            patch["muteAtAllBypass"] = bypass
+            qcfg["muteAtAllBypass"] = bypass
+            msgs.append("免打扰群里 @全体成员 会提醒" if bypass else "免打扰群里 @全体成员 也不提醒")
+        if not patch:
+            return {"ok": False, "summary": "要指定群（group=群号或群名）或 all=true 才能设置免打扰"}
+        ctx.set_cfg(patch)
+        cur_all = bool(patch.get("muteAllGroups", qcfg.get("muteAllGroups")))
+        cur_ids = ids if group else [
+            x.strip() for x in re.split(r"[,，\s]+", str(patch.get("muteGroups", raw_ids))) if x.strip()]
+        extra = "；当前全群免打扰=%s，单独免打扰群 %d 个" % ("开" if cur_all else "关", len(cur_ids))
+        return {
+            "ok": True,
+            "summary": "；".join(msgs) + extra,
+            "data": {"muteGroups": cur_ids, "muteAllGroups": cur_all,
+                     "muteAtAllBypass": bool(patch.get("muteAtAllBypass", qcfg.get("muteAtAllBypass")))},
+        }
+
     def tool_qzone(args):
         target = str(args.get("uin") or args.get("qq") or "").strip()
         ok, me = call("get_login_info")
@@ -1239,6 +1744,25 @@ def setup(ctx):
             "uin": {"type": "string", "description": "要看的空间主人 QQ 号或好友备注/昵称；留空=自己的空间"},
             "count": {"type": "integer", "description": "要几条，默认 10"}},
         "required": []}, tool_qzone)
+    ctx.register_tool("qq_qzone_friends", (
+        "看 QQ 空间最近好友动态：好友们最新发的说说/图片/转发，按时间列出文字和图数，"
+        "data.images 里带真实图片链接（想看就用 image_see）。"
+        "用户说“看看空间动态/好友最近发了什么/朋友圈/空间好友动态”时用这个；"
+        "只看某一个人（或自己的空间）才用 qq_qzone。"),
+        {"type": "object", "properties": {
+            "count": {"type": "integer", "description": "最多看几条，默认 10"}},
+        "required": []}, tool_qzone_friends)
+    ctx.register_tool("qq_mute", (
+        "设置 QQ 群免打扰（本机 QQ 插件过滤普通群消息，仅 @我 仍提醒）："
+        "group 填群号或群名，enable=true 开免打扰（默认），enable=false 取消；"
+        "all=true 对全部群开/关免打扰；bypass_at_all 控制免打扰群里 @全体成员 是否提醒。"
+        "这是写配置的动作，会先弹确认卡；没拿到执行结果前别跟用户说已经设置好了。"),
+        {"type": "object", "properties": {
+            "group": {"type": "string", "description": "群号或群名；设单个群必填，all=true 时可不填"},
+            "enable": {"type": "boolean", "description": "true=加入免打扰，false=移出免打扰；默认 true"},
+            "all": {"type": "boolean", "description": "true=对全部群开启/关闭免打扰"},
+            "bypass_at_all": {"type": "boolean", "description": "免打扰群里 @全体成员 是否仍然提醒，可空"},
+        }, "required": []}, tool_mute)
     ctx.register_tool("qq_sticker_add", (
         "把一张图存进本机 LLBot 表情包库（以后聊天和 QQ 都能发）。"
         "用户说「把这张/刚才群里的图存成表情包」时用；source 不填就自动取最近 QQ 里出现的那张图。"

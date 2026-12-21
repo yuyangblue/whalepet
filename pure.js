@@ -60,8 +60,10 @@
      ctx.recent 传最近对话文本：用户常在 QQ 语境里只说“帮我发个消息”，
      句子本身不带 QQ 字样，需要结合上文判断。 */
   var PLUGIN_SEND_RE = /(发|发送|回|转告|告诉|留言|私聊|群发|通知).{0,16}(qq|QQ|群|消息|信息|微信|好友|他|她|他们|大家)|(qq|QQ|微信|群).{0,16}(发|回|告诉|留言|通知)|在.{0,8}群.{0,8}(说|发|回)|群里.{0,6}(说|发|回)|发个?消息|发消息/;
-  var PLUGIN_READ_RE = /(qq|QQ|空间|qzone|群|私聊|消息|好友列表|聊天记录|群成员)/;
+  var PLUGIN_READ_RE = /(qq|QQ|空间|qzone|空间动态|好友动态|好友.{0,10}(?:动态|近况|发了什么)|群|私聊|消息|好友列表|聊天记录|群成员)/;
   var PLUGIN_READ_ACT_RE = /(看|读|查|拉|最近|有哪些|列表|记录|动态|状态|在线|登录|启动|开着|开了|在跑|运行|连上|连接|通不通|cookie| Cookies)/;
+  // v245：给 QQ 群免打扰/静音等群设置也是插件写操作，直接进带工具的 Agent，由模型判断并调用 qq_mute。
+  var PLUGIN_SETTING_RE = /(?:群|QQ群|qq群|群聊|QQ|qq).{0,18}(?:免打扰|静音|不提醒|屏蔽|提醒设置|群设置)|(?:给|把|将|对).{0,12}(?:群|QQ群|qq群|群聊).{0,18}(?:免打扰|静音|屏蔽|不提醒|提醒)|(?:免打扰|静音).{0,10}(?:群|QQ群|qq群)/;
   var QQ_CTX_RE = /(qq|QQ|LLOneBot|LLBot|OneBot|群|私聊|空间|小号|协议端|Jowls|blue)/;
   var QQ_PENDING_CTX_RE = /(qq|QQ|LLOneBot|LLBot|OneBot|群|私聊|空间|小号|协议端|Jowls|blue|确认卡|授权卡|审批卡|允许|群名|代发|发消息|发一条|发到|发给|递出去|递了|弹卡|卡片)/;
   var GENERIC_SEND_RE = /(帮我|帮忙|能不能|可不可以|可以|给我|我想|要|去).{0,10}(发|回|告诉|转告|留言)|发个?消息|发消息|回他|回她|回一句|告诉他们|跟他们说/;
@@ -76,6 +78,7 @@
   function pluginActionIntent(text, ctx) {
     var t = String(text == null ? '' : text).replace(/\s+/g, '');
     if (!t) return '';
+    if (PLUGIN_SETTING_RE.test(t)) return 'plugin_setting';
     if (PLUGIN_SEND_RE.test(t)) return 'plugin_send';
     if (PLUGIN_READ_RE.test(t) && PLUGIN_READ_ACT_RE.test(t)) return 'plugin_read';
     var recent = ctx && ctx.recent ? String(ctx.recent) : '';
@@ -555,6 +558,9 @@
   var TOOL_PROMISE_DONE_RE = /已经|查到了?|查过了?|看过了?|看完了?|搜到了?|找到了?|读完了?|确认了|结果是|显示|发现|完成了|搞定了|完毕|成功|没有找到|没找到|找不到|(?:查|看|搜|找|读|翻|试|检查|改|写|处理|确认|核实|记录|整理|发|安排|设置)(?:了|过|到|完|好|清楚|明白|妥)|完成/;
   var TOOL_PROMISE_CLARIFY_RE = /^(?:我)?确认(?:一下|下)(?:你|您|是不是|是否)/;
   var TOOL_PROMISE_WAIT_RE = /^(?:稍等(?:一下)?|等一下|等我(?:一下)?|马上回来|马上就好|马上来|很快|别急|一会儿|好了?告诉你|马上告诉你)$/;
+  // v245：快速轮没工具时，模型会解释“我得切到工具模式，才能把设置写进去，我这就去试试”；
+  // 这类不是给用户的答案，要当成工具交接信号，静默升级到 Agent 真调工具后再回复。
+  var TOOL_PROMISE_META_RE = /(?:切(?:到|换到|去)|进入|转(?:到|入)|换到).{0,8}(?:工具|Agent|执行)(?:模式|轮)?|需要.{0,6}(?:工具|Agent)(?:模式|轮|协助|处理|才能|才可|才可以)|(?:工具模式|带工具).{0,8}(?:才能|才可|才可以|才能把)|才能.{0,12}(?:把.{0,10})?(?:设置|配置|修改|参数|权限|东西|这条).{0,8}(?:写进去|写进|改|加|设|保存)|写进去|我这就(?:去|来)?(?:试试|试一下|试看|处理|操作|设置|改|弄)/;
   function _promiseStripPunct(s) {
     return String(s == null ? '' : s).replace(/[\s，,。.!！、:：；;~～-]+/g, '');
   }
@@ -573,6 +579,7 @@
     var t = _promiseStripAck(_promiseStripPunct(raw));
     if (!t || t.length > 120) return false;
     if (TOOL_PROMISE_CLARIFY_RE.test(t) || TOOL_PROMISE_DONE_RE.test(t)) return false;
+    if (TOOL_PROMISE_META_RE.test(raw)) return true;
     if (!TOOL_PROMISE_RE.test(t)) return false;
     // 多分句时，除了“承诺句”外如果还夹着正常结论（如“让我看看，你今天没课”），
     // 就说明模型已经给了结果，不按空承诺处理。

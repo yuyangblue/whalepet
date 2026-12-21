@@ -12,6 +12,11 @@
     <span v-if="uploading" class="attach-tip">正在放进收件箱…</span>
     <span v-else-if="err" class="attach-err">{{ err }}</span>
   </div>
+  <div v-if="quote" id="chatQuoteBar" class="quote-bar" role="region" aria-label="引用选中内容追问">
+    <span class="quote-kind">追问引用</span>
+    <span class="quote-text" :title="quote">{{ quotePreview }}</span>
+    <button type="button" class="quote-cancel" title="取消引用" aria-label="取消引用" @click="clearQuote">×</button>
+  </div>
   <form id="chatInputRow" @submit.prevent="submit" @dragover.prevent="over = true" @dragleave="over = false"
     @drop.prevent="onDrop">
     <div ref="permRoot" class="perm-quick">
@@ -87,7 +92,8 @@
         <div v-if="stickerNote" class="sticker-note">{{ stickerNote }}</div>
       </div>
     </div>
-    <textarea id="chatInput" ref="input" v-model="draft" rows="1" placeholder="说点什么…"
+    <textarea id="chatInput" ref="input" v-model="draft" rows="1"
+      :placeholder="quote ? '接着问这段…（Enter 发送）' : '说点什么…'"
       aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行" maxlength="400" @keydown="onKeydown"
       @paste="onPaste"></textarea>
     <div class="ci-btns">
@@ -130,6 +136,13 @@ const props = defineProps<{
 const input = ref<HTMLTextAreaElement>()
 const picker = ref<HTMLInputElement>()
 const draft = ref('')
+/* v245：选中文字点「追问」时把原文作为引用挂在输入区上方，输入框留空直接问；
+   发送时把引用片段一起带给模型（不再预填“关于「…」：”让用户接着删改）。 */
+const quote = ref('')
+const quotePreview = computed(() => {
+  const one = quote.value.replace(/\s+/g, ' ').trim()
+  return one.length > 72 ? one.slice(0, 72) + '…' : one
+})
 const files = ref<ChatFile[]>([])
 const uploading = ref(false)
 const err = ref('')
@@ -447,11 +460,18 @@ watchPostEffect(() => {
   if (draft.value) el.style.height = Math.min(el.scrollHeight, 132) + 'px'
 })
 
+function outgoing(text: string) {
+  const q = quote.value.trim()
+  if (!q) return text
+  return '引用：' + q + '\n' + text
+}
+
 function submit() {
   if (props.busy) return
   if (!draft.value.trim() && !files.value.length) return
-  if (props.onSend(draft.value, files.value.slice())) {
+  if (props.onSend(outgoing(draft.value), files.value.slice())) {
     draft.value = ''
+    quote.value = ''
     files.value = []
     err.value = ''
     props.onSent()
@@ -463,6 +483,11 @@ function sendPrompt(query: string) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && quote.value) {
+    event.preventDefault()
+    clearQuote()
+    return
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault()
     submit()
@@ -569,5 +594,20 @@ async function setDraft(text: string) {
   input.value?.setSelectionRange(text.length, text.length)
 }
 
-defineExpose({ setDraft, addFiles, files })
+async function setQuote(text: string) {
+  const full = String(text || '').replace(/\r\n/g, '\n').trim()
+  if (!full) return
+  quote.value = full.slice(0, 800)
+  await nextTick()
+  input.value?.focus()
+  const end = draft.value.length
+  input.value?.setSelectionRange(end, end)
+}
+
+function clearQuote() {
+  quote.value = ''
+  void nextTick(() => input.value?.focus())
+}
+
+defineExpose({ setDraft, setQuote, clearQuote, addFiles, files })
 </script>
