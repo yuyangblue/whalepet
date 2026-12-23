@@ -36,6 +36,8 @@
   let SEL_DAY = '';     // 日历总览选中日期
   let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
   let SUBJECT = '';     // 错题科目筛选
+  let TODO_SORT = 'time-asc'; // 待办排序：time-asc / time-desc / default
+  let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
   let FOCUS_PLAN_ID = '';
   try { FOCUS_PLAN_ID = localStorage.getItem('study-focus-plan') || ''; } catch (e) {}
   let REFRESHING = null, REFRESH_PENDING = false;
@@ -115,8 +117,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
   }
-  function modal(html) {
-    $('#modal-box').innerHTML = html;
+  function modal(html, cls) {
+    const box = $('#modal-box');
+    box.className = 'modal' + (cls ? ' ' + cls : '');
+    box.innerHTML = html;
     $('#modal').hidden = false;
   }
   function closeModal() { $('#modal').hidden = true; }
@@ -234,6 +238,94 @@
   }
   function byDateFlat(id) { return ((S.reviewPlans || {}).items || []).find(r => r.id === id) || null; }
   function planLabel(r) { return [r.subject, r.chapter].filter(Boolean).join(' · ') || '学习任务'; }
+  // ---------- 课表周次（和桌宠 courseActive 同一套规则） ----------
+  function weekOfDate(week1, ds) {
+    if (!week1 || !ds) return null;
+    const a = new Date(String(week1).slice(0, 10) + 'T00:00:00');
+    const b = new Date(String(ds).slice(0, 10) + 'T00:00:00');
+    if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+    const n = Math.floor((b - a) / 86400000 / 7) + 1;
+    return n >= 1 && n <= 30 ? n : null;
+  }
+  function parseWeekTextInput(text) {
+    let s = String(text == null ? '' : text).trim();
+    if (!s) return [];
+    if (s.indexOf('全周') >= 0 || s.indexOf('每周') >= 0) return [];
+    s = s.replace(/[，、；;]/g, ',').replace(/[～~—–]/g, '-').replace(/\s+/g, '');
+    const odd = s.indexOf('单') >= 0, even = s.indexOf('双') >= 0 && !odd;
+    s = s.replace(/[周第()（）单双]/g, '').replace(/星期/g, '');
+    if (!s) return [];
+    const out = new Set();
+    let bad = false;
+    s.split(',').forEach(part => {
+      if (!part) return;
+      let m = part.match(/^(\d+)-(\d+)$/);
+      if (m) {
+        let a = Number(m[1]), b = Number(m[2]);
+        if (b < a) { const t = a; a = b; b = t; }
+        for (let w = a; w <= Math.min(b, 30); w++) if (w >= 1) out.add(w);
+      } else if (/^\d+$/.test(part)) {
+        const w = Number(part);
+        if (w >= 1 && w <= 30) out.add(w);
+      } else {
+        bad = true;
+      }
+    });
+    if (bad) return null;
+    let arr = Array.from(out).sort((a, b) => a - b);
+    if (odd) arr = arr.filter(w => w % 2 === 1);
+    else if (even) arr = arr.filter(w => w % 2 === 0);
+    return arr.length ? arr : null;
+  }
+  function fmtWeeksLabel(ws) {
+    const arr = Array.from(new Set((ws || []).map(Number).filter(x => x >= 1 && x <= 30))).sort((a, b) => a - b);
+    if (!arr.length) return '';
+    const parts = [];
+    let a = arr[0], p = arr[0];
+    arr.slice(1).concat([null]).forEach(n => {
+      if (n !== null && n === p + 1) { p = n; return; }
+      parts.push(a === p ? String(a) : a + '-' + p);
+      if (n !== null) a = p = n;
+    });
+    return parts.join(',') + '周';
+  }
+  function courseWeekText(c) {
+    const raw = String((c && (c.rawWeek || c.weekText)) || '').trim();
+    if (raw) return /周/.test(raw) ? raw : raw + '周';
+    return fmtWeeksLabel(c && c.weeks) || '每周';
+  }
+  function courseActiveInWeek(c, week) {
+    if (!c) return false;
+    if (week == null) return true;
+    const ws = Array.isArray(c.weeks) ? c.weeks.map(Number).filter(x => x >= 1) : [];
+    if (!ws.length) return true;
+    return ws.indexOf(Number(week)) >= 0;
+  }
+  function courseActiveOnDate(c, dateKey) {
+    if (!c) return false;
+    if (c.onlyDate) return String(c.onlyDate).slice(0, 10) === String(dateKey).slice(0, 10);
+    const week1 = S.week1 || '';
+    const week = week1 ? weekOfDate(week1, dateKey) : null;
+    return courseActiveInWeek(c, week);
+  }
+  // 待办按时间排序：有具体提醒用提醒时间，否则用日期当天末尾，没有日期排最后
+  function todoSortKey(t) {
+    const at = String((t && t.at) || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at)) return at.slice(0, 16).replace('T', ' ');
+    const d = String((t && t.date) || '').trim() || at.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d + ' 23:59';
+    return '9999-99-99 99:99';
+  }
+  function sortTodosByTime(list, mode) {
+    const arr = list.slice();
+    if (mode === 'default') return arr;
+    const NONE = '9999-99-99 99:99';
+    const dated = arr.filter(t => todoSortKey(t) !== NONE);
+    const undated = arr.filter(t => todoSortKey(t) === NONE);
+    const dir = mode === 'time-desc' ? -1 : 1;
+    dated.sort((a, b) => dir * todoSortKey(a).localeCompare(todoSortKey(b)));
+    return dated.concat(undated); // 没写时间的永远排在最后
+  }
   function weekdayOf(dateStr) {
     if (!dateStr) return '';
     const d = new Date(dateStr + 'T00:00:00');
@@ -323,7 +415,7 @@
         <div class="pd-sec-h"><b>记录</b><span class="muted">${records.length} 条</span></div>
         <div class="pd-recs">${recHtml}</div>
       </div>
-      <div class="foot"><button class="btn danger" id="pd-del">删除</button><button class="btn" id="pd-edit">编辑</button><button class="btn" id="pd-close">关闭</button><button class="btn pri" id="pd-focus">进入专注</button></div>`);
+      <div class="foot"><button class="btn danger" id="pd-del">删除</button><button class="btn" id="pd-edit">编辑</button><button class="btn" id="pd-close">关闭</button><button class="btn pri" id="pd-focus">进入专注</button></div>`, 'modal-wide');
     const keepVal = () => { const i = $('#pd-stage-input'); return i ? i.value : ''; };
     $('#pd-close').onclick = closeModal;
     $('#pd-focus').onclick = () => { closeModal(); gotoFocusPlan(id); };
@@ -444,18 +536,28 @@
   // ---------- 视图 2：任务与待办 ----------
   function renderTodo() {
     const all = S.todos || [];
-    const open = all.filter(t => !t.done), done = all.filter(t => t.done);
+    const open = sortTodosByTime(all.filter(t => !t.done), TODO_SORT);
+    const done = sortTodosByTime(all.filter(t => t.done), TODO_SORT);
     const today = (S.now && S.now.date) || ymd(new Date());
     const overdue = open.filter(t => (t.date && t.date < today) || (t.at && t.at.slice(0, 10) < today));
     let html = `<div class="card"><h2>新增待办</h2>
       <div class="row"><input id="td-text" class="grow" placeholder="要做的事…"><input id="td-date" type="date" style="width:150px"><button class="btn pri" id="td-add">添加</button></div></div>`;
-    html += `<div class="card"><h2>待完成 <span class="hint">${open.length} 件${overdue.length ? ' · ' + overdue.length + ' 件逾期' : ''}</span></h2>`;
+    html += `<div class="card"><h2>待完成 <span class="hint">${open.length} 件${overdue.length ? ' · ' + overdue.length + ' 件逾期' : ''}</span></h2>
+      <div class="row td-toolbar"><span class="muted">排序</span>
+        <select id="td-sort" style="width:auto">
+          <option value="time-asc"${TODO_SORT === 'time-asc' ? ' selected' : ''}>按时间：最早在前</option>
+          <option value="time-desc"${TODO_SORT === 'time-desc' ? ' selected' : ''}>按时间：最晚在前</option>
+          <option value="default"${TODO_SORT === 'default' ? ' selected' : ''}>添加顺序</option>
+        </select>
+        <span class="muted">没写日期/提醒的排在最后</span></div>`;
     html += open.length ? open.map(t => itemRow(t, 'todo')).join('') : `<div class="empty">暂无待办</div>`;
     html += `</div>`;
     html += `<div class="card"><h2>已完成 <span class="hint">${done.length} 件</span></h2>`;
     html += done.length ? done.map(t => itemRow(t, 'todo')).join('') : `<div class="empty">还没有完成的</div>`;
     html += `</div>`;
     $('#view').innerHTML = html;
+    const ts = $('#td-sort');
+    if (ts) ts.onchange = () => { TODO_SORT = ts.value || 'time-asc'; renderTodo(); };
     $('#td-add').onclick = async () => {
       const text = $('#td-text').value.trim(), date = $('#td-date').value;
       if (!text) { toast('先写要做的事'); return; }
@@ -601,12 +703,16 @@
             <div class="muted" style="margin-top:8px">正计时不暂停就一直往上加，可随时暂停或结束；结束会按实际专注时长记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。</div>
           </div>
           <div class="fx-task">
+            <div class="fx-plan-kicker">${livePlan ? '正在学的计划' : '本轮专注'}</div>
             ${livePlan ? `<div class="fx-task-title">${esc(planLabel(livePlan))}</div>
               ${planMetaLine(livePlan, today)}
-              ${livePlan.note ? `<div class="pd-note">${esc(livePlan.note)}</div>` : ''}
+              <div class="fx-plan-content">
+                <div class="pd-sec-h"><b>计划内容</b></div>
+                ${livePlan.note ? `<div class="pd-note fx-plan-note">${esc(livePlan.note)}</div>` : '<div class="muted">这条计划没有写备注内容</div>'}
+              </div>
               <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(livePlan)}</span></div>
               ${planStageList(livePlan, 'fx-stage', false)}
-              <div class="muted" style="margin-top:6px">打勾会立刻记录完成时间，并写进任务记录。</div>`
+              <div class="muted" style="margin-top:8px">打勾会立刻记录完成时间，并写进任务记录。</div>`
               : `<div class="muted">${live.kind === 'plan' ? '关联的学习计划已删除，仍可继续本轮专注。' : '本轮专注没有关联学习计划。'}</div>`}
           </div>
         </div></div>`;
@@ -615,12 +721,16 @@
         html += `<div class="card fx-card fx-standby"><h2>准备专注 <span class="hint">任务已就绪，点「开始专注」开始正计时</span></h2>
           <div class="fx-layout">
             <div class="fx-task">
+              <div class="fx-plan-kicker">计划详情</div>
               <div class="fx-task-title">${esc(planLabel(sel))}</div>
               ${planMetaLine(sel, today)}
-              ${sel.note ? `<div class="pd-note">${esc(sel.note)}</div>` : '<div class="muted">（没有备注）</div>'}
+              <div class="fx-plan-content">
+                <div class="pd-sec-h"><b>计划内容</b></div>
+                ${sel.note ? `<div class="pd-note fx-plan-note">${esc(sel.note)}</div>` : '<div class="muted">这条计划没有写备注内容</div>'}
+              </div>
               <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(sel)}</span></div>
               ${planStageList(sel, 'fx-stage', false)}
-              <div class="muted" style="margin-top:6px">开始前后都可以打勾小阶段；打勾会记下完成时间。</div>
+              <div class="muted" style="margin-top:8px">开始前后都可以打勾小阶段；打勾会记下完成时间。</div>
             </div>
             <div class="fx-start-side">
               <button class="btn pri" id="fx-start-plan">开始专注</button>
@@ -754,19 +864,46 @@
   // ---------- 视图 6：课表与目标 ----------
   function renderPlan() {
     const courses = S.courses || [], goals = S.goals || [], dues = S.dues || [];
+    const today = (S.now && S.now.date) || ymd(new Date());
+    const week1 = String(S.week1 || '');
+    const curWeek = Number(S.currentWeek) || (week1 ? weekOfDate(week1, today) : null);
+    const maxCourseWeek = courses.reduce((m, c) => {
+      const ws = Array.isArray(c.weeks) ? c.weeks.map(Number) : [];
+      return Math.max(m, ws.length ? Math.max.apply(null, ws) : 0);
+    }, 0);
+    const maxWeek = Math.min(30, Math.max(18, maxCourseWeek, Number(curWeek) || 0));
+    const viewWeek = week1 ? (PLAN_WEEK != null ? Math.min(maxWeek, Math.max(1, PLAN_WEEK)) : (curWeek || 1)) : null;
+    const activeCourses = courses.filter(c => !c.tba && c.start
+      && (viewWeek == null || courseActiveInWeek(c, viewWeek)));
+    const tbaCourses = courses.filter(c => c.tba || !c.start);
+    const term = String(S.term || '');
     let html = `<div class="card"><h2>加课程 / 倒数日</h2>
       <div class="row"><input id="co-name" style="width:150px" placeholder="课程名"><select id="co-day" style="width:90px">${WD.map((w, i) => `<option value="${i + 1}">周${w}</option>`).join('')}</select>
-      <input id="co-start" type="time" style="width:110px"><input id="co-place" style="width:130px" placeholder="地点"><button class="btn pri" id="co-add">加课</button></div>
+      <input id="co-start" type="time" style="width:110px"><input id="co-weeks" style="width:160px" placeholder="1-8周（留空=每周）"><input id="co-place" style="width:120px" placeholder="地点"><button class="btn pri" id="co-add">加课</button></div>
+      <div class="muted" style="margin-top:6px">周次可填「1-8周」「1-4周,6-8周」「1-8周(单)」或「每周」；导入的教务课程会保留各自实际周次。</div>
       <div class="row" style="margin-top:8px"><input id="du-name" style="width:180px" placeholder="倒数日事件"><input id="du-date" type="date" style="width:150px"><button class="btn" id="du-add">加倒数日</button></div></div>`;
-    html += `<div class="card"><h2>本周课表 <span class="hint">${courses.length} 门</span></h2>`;
-    html += courses.length ? WD.map((w, i) => {
-      const cs = courses.filter(c => Number(c.day) === i + 1);
+    html += `<div class="card"><h2>课表${viewWeek != null ? ' · 第 ' + viewWeek + ' 周' : ''} <span class="hint">${term ? esc(term) + ' · ' : ''}${viewWeek != null ? (viewWeek === curWeek ? '本周' : '查看周次') + ' ' : ''}${activeCourses.length} 门${tbaCourses.length ? ' · 另 ' + tbaCourses.length + ' 门待安排' : ''}</span></h2>`;
+    if (week1) {
+      html += `<div class="row co-weekbar"><button class="btn sm" id="co-prev"${viewWeek <= 1 ? ' disabled' : ''}>‹ 上一周</button>
+        <select id="co-week" style="width:150px">${Array.from({ length: maxWeek }, (_, i) => i + 1).map(w =>
+          `<option value="${w}"${w === viewWeek ? ' selected' : ''}>第 ${w} 周${w === curWeek ? '（本周）' : ''}</option>`).join('')}</select>
+        <button class="btn sm" id="co-next"${viewWeek >= maxWeek ? ' disabled' : ''}>下一周 ›</button>
+        <button class="btn sm" id="co-now"${curWeek == null || viewWeek === curWeek ? ' disabled' : ''}>回到本周${curWeek ? '（第 ' + curWeek + ' 周）' : ''}</button>
+        <span class="muted">第 1 周周一：${esc(week1)} · 只显示所选周实际要上的课</span></div>`;
+    } else {
+      html += `<div class="muted" style="margin-bottom:8px">还没设置第 1 周日期，课表暂时按所有周显示；在桌宠课表页填好「第 1 周」后会按周自动过滤，已导入课程都带自己的周次范围。</div>`;
+    }
+    html += courses.length ? (activeCourses.length ? WD.map((w, i) => {
+      const cs = activeCourses.filter(c => Number(c.day) === i + 1);
       if (!cs.length) return '';
       return `<div class="row" style="margin-top:6px"><span class="tag" style="width:38px;text-align:center">周${w}</span><div class="grow">${cs.map(c =>
         `<div class="item" style="margin-bottom:5px"><div class="body"><div class="t">${esc(c.name)}</div>
-          <div class="meta"><span>${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>
+          <div class="meta"><span>${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span><span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>
           <div class="ops"><button class="btn sm danger" data-op="co-del" data-id="${esc(c.id)}">删</button></div></div>`).join('')}</div></div>`;
-    }).join('') : `<div class="empty">课表是空的</div>`;
+    }).join('') : `<div class="empty">第 ${viewWeek} 周没有要上的课，可切换其他周查看</div>`) : `<div class="empty">课表是空的</div>`;
+    if (tbaCourses.length) {
+      html += `<div class="muted" style="margin-top:10px">未排时间/待安排（${tbaCourses.length} 门）：${tbaCourses.slice(0, 8).map(c => esc(c.name)).join('、')}${tbaCourses.length > 8 ? ' 等' : ''}</div>`;
+    }
     html += `</div>`;
     html += `<div class="card"><h2>目标 <span class="hint">${goals.length} 个</span></h2>`;
     html += `<div class="row" style="margin-bottom:10px"><input id="go-title" class="grow" placeholder="新目标…"><button class="btn pri" id="go-add">加目标</button></div>`;
@@ -790,9 +927,21 @@
       const name = $('#co-name').value.trim(), day = Number($('#co-day').value),
         start = $('#co-start').value, place = $('#co-place').value.trim();
       if (!name || !start) { toast('课程名和时间要填'); return; }
-      const r = await apply('course_add', { name, day, start, place });
-      if (r.ok) { $('#co-name').value = ''; $('#co-place').value = ''; toast(r.summary); await refresh(); }
+      const weekText = $('#co-weeks').value.trim();
+      const weeks = parseWeekTextInput(weekText);
+      if (weeks === null) { toast('周次格式不对，如 1-8周、1-4,6-8周 或 单周'); return; }
+      const payload = { name, day, start, place };
+      if (weekText) { payload.rawWeek = weekText; payload.weeks = weeks; }
+      const r = await apply('course_add', payload);
+      if (r.ok) {
+        $('#co-name').value = ''; $('#co-place').value = ''; $('#co-weeks').value = '';
+        toast(r.summary); await refresh();
+      } else toast(r.err || '添加课程失败');
     };
+    if ($('#co-prev')) $('#co-prev').onclick = () => { PLAN_WEEK = Math.max(1, viewWeek - 1); renderPlan(); };
+    if ($('#co-next')) $('#co-next').onclick = () => { PLAN_WEEK = Math.min(maxWeek, viewWeek + 1); renderPlan(); };
+    if ($('#co-week')) $('#co-week').onchange = () => { PLAN_WEEK = Number($('#co-week').value) || 1; renderPlan(); };
+    if ($('#co-now')) $('#co-now').onclick = () => { PLAN_WEEK = null; renderPlan(); };
     $('#du-add').onclick = async () => {
       const name = $('#du-name').value.trim(), date = $('#du-date').value;
       if (!name || !date) { toast('事件和日期要填'); return; }
@@ -846,7 +995,7 @@ POST ${esc(base)}/api/study/review/stage_delete  删小阶段（id/stage_id）
 GET  ${esc(base)}/api/study/todos     只读待办（含今天/逾期）
 GET  ${esc(base)}/api/study/checkins  只读打卡
 GET  ${esc(base)}/api/study/mistakes  只读错题本
-GET  ${esc(base)}/api/study/courses   只读课表
+GET  ${esc(base)}/api/study/courses   只读课表（含 weeks/rawWeek 周次；state 含 week1/currentWeek/term）
 GET  ${esc(base)}/api/study/goals     只读目标
 POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
 GET  ${esc(base)}/api/study/export    导出学习计划与待办
@@ -855,7 +1004,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=4');
+      const r = await fetch('/study_skill.md?v=5');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -915,7 +1064,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <button class="chk${r.done ? ' on' : ''}" data-op="td-done" data-id="${esc(r.id)}">✓</button>
       <div class="body"><div class="t">${esc(r.text)}</div>
         <div class="meta">${r.date ? `<span class="tag${overdue ? ' danger' : ''}">${esc(r.date)}</span>` : ''}
-          ${r.at ? `<span>${esc(r.at)}</span>` : ''}
+          ${r.at ? `<span>${esc(/^\d{4}-\d{2}-\d{2}T/.test(String(r.at)) ? String(r.at).slice(11, 16) : String(r.at))}</span>` : ''}
           ${r.entryTotal ? `<span>子项 ${r.entryDone}/${r.entryTotal}</span>` : ''}</div></div>
       <div class="ops"><button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">+子项</button>
         <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">删</button></div></div>`;
@@ -959,9 +1108,12 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     (S.todos || []).forEach(t => {
       if (t.date === day || (t.at && t.at.slice(0, 10) === day)) b.todo.push(t);
     });
+    b.todo = sortTodosByTime(b.todo, 'time-asc');
     (S.checkinTasks || []).forEach(c => { if (c.days && c.days[day]) b.checkin.push(c); });
     (S.mistakes || []).forEach(m => { if (!m.archived && m.next === day) b.mistake.push(m); });
-    (S.courses || []).forEach(c => { if (Number(c.day) === dow) b.course.push(c); });
+    (S.courses || []).forEach(c => {
+      if (!c.tba && c.start && Number(c.day) === dow && courseActiveOnDate(c, day)) b.course.push(c);
+    });
     (S.dues || []).forEach(x => { if (x.date === day) b.due.push(x); });
     (S.weekRounds || []).forEach(r => { if (r.d === day) b.focus.push(r); });
     const log = (S.daylog || {})[day];
@@ -1038,9 +1190,10 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       `<div class="dp-row"><div class="t${t.done ? ' done' : ''}">${esc(t.text)}</div>
        <div class="meta">${t.done ? '<span class="tag ok">已完成</span>' : ''}
          ${t.entryTotal ? `<span>子项 ${t.entryDone}/${t.entryTotal}</span>` : ''}</div></div>`).join('')]);
-    if (b.course.length) secs.push(['课程（每周此日）', 'c', b.course.map(c =>
+    if (b.course.length) secs.push(['课程（按周次）', 'c', b.course.map(c =>
       `<div class="dp-row"><div class="t">${esc(c.name)}</div>
-       <div class="meta"><span class="tag">${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>`).join('')]);
+       <div class="meta"><span class="tag">${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>
+         <span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>`).join('')]);
     if (b.mistake.length) secs.push(['错题复习', 'w', b.mistake.map(m =>
       `<div class="dp-row"><div class="t">${esc(m.text)}</div>
        <div class="meta"><span class="tag">${esc(m.subject)}</span><span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div></div>`).join('')]);

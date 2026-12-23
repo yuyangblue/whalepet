@@ -2021,7 +2021,47 @@ class DomainService:
                 continue
             if 1 <= n <= 30:
                 out.append(n)
-        return out
+        return sorted(set(out))
+
+    @staticmethod
+    def _weeks_label(ws):
+        ws = sorted(set(int(x) for x in (ws or []) if isinstance(x, int) or str(x).isdigit()))
+        ws = [x for x in ws if 1 <= x <= 30]
+        if not ws:
+            return ''
+        parts, start, prev = [], ws[0], ws[0]
+        for n in ws[1:] + [None]:
+            if n is not None and n == prev + 1:
+                prev = n
+                continue
+            parts.append(str(start) if start == prev else '%d-%d' % (start, prev))
+            if n is not None:
+                start = prev = n
+        return ','.join(parts) + '周'
+
+    @classmethod
+    def _course_weeks_from_op(cls, op, prev_weeks=None, prev_raw=''):
+        """支持 weeks 数组，也支持 rawWeek / weekText 中文周次文本。"""
+        has_weeks = isinstance(op.get('weeks'), list)
+        raw = str(op.get('rawWeek') or op.get('weekText') or op.get('weeksText') or '').strip()[:40]
+        if has_weeks:
+            weeks = cls._weeks(op.get('weeks'))
+        elif raw:
+            weeks = []
+            try:
+                from schedule_import import parse_weeks
+                weeks = cls._weeks(parse_weeks(raw) or [])
+            except Exception:
+                weeks = []
+        else:
+            weeks = cls._weeks(prev_weeks or [])
+        if raw:
+            raw_out = raw
+        elif has_weeks:
+            raw_out = cls._weeks_label(weeks) or '每周'
+        else:
+            raw_out = str(prev_raw or '')
+        return weeks, raw_out
 
     def _op_todo_delete(self, op):
         items = self._todos()
@@ -2112,16 +2152,18 @@ class DomainService:
             return {'ok': False, 'err': msg, 'summary': msg}
         end_raw = str(op.get('end') or '').strip()
         end = self._pad_hm(end_raw) if re.match(r'^\d{1,2}:\d{2}$', end_raw) else ''
+        weeks, raw_week = self._course_weeks_from_op(op)
         c = {'id': new_id('c'), 'name': name[:40], 'day': day, 'start': self._pad_hm(start),
              'end': end, 'place': str(op.get('place') or '')[:40],
-             'weeks': self._weeks(op.get('weeks')), 'from': 'agent'}
+             'weeks': weeks, 'rawWeek': raw_week, 'from': 'agent'}
         items = self._list('courses')
         items.append(c)
         rev = self._save_domain('courses', items, 'course_add', op.get('op_id'))
         wd = ['', '一', '二', '三', '四', '五', '六', '日'][day]
-        summary = '课表加了「%s」周%s %s%s%s' % (
+        summary = '课表加了「%s」周%s %s%s%s%s' % (
             c['name'], wd, c['start'], ('–' + c['end']) if c['end'] else '',
-            (' · ' + c['place']) if c['place'] else '')
+            (' · ' + c['place']) if c['place'] else '',
+            (' · ' + raw_week) if raw_week and raw_week != '每周' else '')
         return {'ok': True, 'summary': summary, 'data': {'id': c['id']},
                 'sync': {'domain': 'courses', 'items': items, 'rev': rev, 'kind': 'course_add'}}
 
@@ -2155,8 +2197,10 @@ class DomainService:
         if isinstance(op.get('place'), str) and op.get('place') != c.get('place'):
             c['place'] = op.get('place')[:40]
             changed.append('地点')
-        if isinstance(op.get('weeks'), list):
-            c['weeks'] = self._weeks(op.get('weeks'))
+        if isinstance(op.get('weeks'), list) or any(
+                str(op.get(k) or '').strip() for k in ('rawWeek', 'weekText', 'weeksText')):
+            c['weeks'], c['rawWeek'] = self._course_weeks_from_op(
+                op, c.get('weeks') or [], c.get('rawWeek') or '')
             changed.append('周次')
         if not changed:
             msg = '要改哪一项？'

@@ -30,6 +30,17 @@ PLAN_FORMAT = "whalepet-study-plan"
 PLAN_VERSION = 1
 
 
+def _week_of_day(week1, day_key):
+    """第 1 周周一 + 某天 -> 第几周（1..30），算不出返回 None。"""
+    try:
+        a = datetime.strptime(str(week1 or "")[:10], "%Y-%m-%d").date()
+        b = datetime.strptime(str(day_key or "")[:10], "%Y-%m-%d").date()
+        n = (b - a).days // 7 + 1
+        return n if 1 <= n <= 30 else None
+    except Exception:
+        return None
+
+
 # ---------- 本地 token ----------
 def token_path(app_dir):
     return Path(app_dir) / TOKEN_FILE
@@ -166,13 +177,16 @@ MCP_TOOLS = [
               {"text": _STR, "at": _INT, "base_rev": _INT}),
     _mcp_tool("study_focus_decide", "对刚结束的专注做决定。action=done 完成待办 / again 再来一轮 / later 等下再说。",
               {"action": {**_STR, "enum": ["done", "again", "later"]}, "at": _INT}, ["action"]),
-    _mcp_tool("study_course_list", "查看课表（按星期/节次）。"),
-    _mcp_tool("study_course_add", "加一门课。name=课程名，day=1..7（周一到周日），start=HH:MM，end/place/weeks 可选。",
+    _mcp_tool("study_course_list", "查看课表（按星期/节次，含 weeks/rawWeek 周次；按第 1 周 week1 换算当前周）。"),
+    _mcp_tool("study_course_add",
+              "加一门课。name=课程名，day=1..7（周一到周日），start=HH:MM；可选 end/place；"
+              "周次可传 weeks 数组（如 [1,2,3,4,6,7,8]）或 rawWeek 文本（如 '1-8周'、'1-4周,6-8周'、'单周'，不传=每周）。",
               {"name": _STR, "day": _INT, "start": _STR, "end": _STR, "place": _STR,
-               "weeks": _STR_ARR}, ["name", "day", "start"]),
-    _mcp_tool("study_course_update", "改课表条目（按 id 或 keyword 定位课程名）。可改 name/day/start/end/place/weeks。",
+               "weeks": _STR_ARR, "rawWeek": _STR}, ["name", "day", "start"]),
+    _mcp_tool("study_course_update",
+              "改课表条目（按 id 或 keyword 定位课程名）。可改 name/day/start/end/place/weeks/rawWeek。",
               {"id": _STR, "keyword": _STR, "name": _STR, "day": _INT, "start": _STR,
-               "end": _STR, "place": _STR, "weeks": _STR_ARR}),
+               "end": _STR, "place": _STR, "weeks": _STR_ARR, "rawWeek": _STR}),
     _mcp_tool("study_course_delete", "删掉课表里的一门课。id 或 keyword（课程名）二选一。",
               {"id": _STR, "keyword": _STR}),
     _mcp_tool("study_goal_list", "查看目标列表（含步骤、完成进度与状态）。"),
@@ -249,6 +263,9 @@ class StudyHub:
         snap = self.dsvc.snapshot()
         _list = self.dsvc._list
         tk = snap.get('now', {}).get('date') or ''
+        data_obj = self.dsvc._data_obj()
+        week1 = str(data_obj.get('week1') or '')
+        term = str(data_obj.get('whuTerm') or '')
 
         # 打卡连续天数：每个打卡任务最近连续打了几天
         def streak(days):
@@ -310,6 +327,9 @@ class StudyHub:
             'courses': courses,
             'goals': goals,
             'daylog': daylog_map,
+            'week1': week1,
+            'currentWeek': _week_of_day(week1, tk),
+            'term': term,
             'token': self.token,
             'apiBase': 'http://127.0.0.1:%d' % getattr(self, 'port', 18761),
         })

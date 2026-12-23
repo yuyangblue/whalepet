@@ -36,7 +36,7 @@ MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支
 **打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
 **错题**：`study_mistake_list` / `study_mistake_add` / `study_mistake_review` / `study_mistake_delete`
 **专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`。带任务专注：`study_focus_start` 传 `plan_id` 绑学习计划（也可 `id/keyword/text` 绑待办或 `ck_id` 绑打卡，`free:true` 为自由专注）；传 `countup:true` 用正计时（从 0 开始，不暂停就一直累计，忽略 `minutes`），不传则按 `minutes` 倒计时。结束不用留反馈；`study_focus_end` 按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划的专注记录；之后用 `study_focus_decide`（`done/again/later`）收尾。
-**课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）
+**课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）。课程条目含 `weeks=[生效周次]` 与 `rawWeek`（如「9-14周」「1-4周,6-8周」「每周」）；新增/修改可传 `weeks` 数组或 `rawWeek` 文本；`study_snapshot` / `/api/study/state` 会带 `week1`（第 1 周周一日期）、`currentWeek`（当前第几周）、`term`（学期名），据此只取某周实际生效的课程，不要把所有课程每周重复。
 **目标**：`study_goal_list` / `study_goal_add` / `study_goal_update` / `study_goal_done` / `study_goal_delete`
 **学习日志**：`study_daylog_list` / `study_daylog_add`（`day` 或 `date`、`study_min`、`play_min`、`topics`、`note`、`mode`）
 **倒数日**：`study_due_add` / `study_due_update` / `study_due_delete`
@@ -50,7 +50,7 @@ GET  {apiBase}/api/study/review      只读学习计划（含小阶段 stages、
 GET  {apiBase}/api/study/todos       只读待办（含今天/逾期）
 GET  {apiBase}/api/study/checkins    只读打卡
 GET  {apiBase}/api/study/mistakes    只读错题本
-GET  {apiBase}/api/study/courses     只读课表
+GET  {apiBase}/api/study/courses     只读课表（含 weeks/rawWeek；state 另含 week1/currentWeek/term）
 GET  {apiBase}/api/study/goals       只读目标
 GET  {apiBase}/api/study/dues        只读倒数日
 GET  {apiBase}/api/study/daylog      只读学习日志（可加 ?day=YYYY-MM-DD 取单天）

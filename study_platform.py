@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -38,6 +39,18 @@ def _app_dir() -> Path:
     return Path(os.environ.get('APPDATA') or Path.home()) / 'WhalePet'
 
 
+def read_shared_data(app_dir):
+    """独立进程也读一下共享的 data.json，拿到 week1 / whuTerm 这些周次信息。"""
+    try:
+        p = Path(app_dir) / 'data.json'
+        if p.exists():
+            d = json.loads(p.read_text(encoding='utf-8'))
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
 def main():
     import webview
     import static_server
@@ -51,7 +64,7 @@ def main():
     except Exception:
         pass
     store = DomainStore(app_dir / 'domain.db', data_path=app_dir / 'data.json')
-    svc = DomainService(store, data_provider=lambda: {})
+    svc = DomainService(store, data_provider=lambda: read_shared_data(app_dir))
     hub = study_hub.StudyHub(svc, app_dir)
 
     port = static_server.start_local_server(BASE, api_handler=hub.handle, preferred_port=18761)
