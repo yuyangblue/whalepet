@@ -1,8 +1,8 @@
 ---
 name: whalepet-study
-description: 操作「鲸鱼娘」桌面宠物的学习平台（本机 HTTP + MCP）：学习计划与小阶段、待办、打卡、错题、专注计时与专注成果（可选文字+图片）、课表、目标、学习日志、倒数日。当用户要查今天该复习什么、拆任务排计划、勾小阶段、记错题/打卡/日志、待办直接开始专注、记录或修改专注成果、顺延逾期计划、导入导出计划 JSON 时使用。
-version: 1.1
-applies_to: 鲸鱼娘 v262 及以上
+description: 操作「鲸鱼娘」桌面宠物的学习平台（本机 HTTP + MCP）：学习计划与小阶段、待办、打卡、错题与疑惑、专注计时与专注成果（可选文字+图片）、课表、目标、学习日志、倒数日。当用户要查今天该复习什么、拆任务排计划、勾小阶段、记错题/疑惑/打卡/日志、待办直接开始专注、记录或修改专注成果、顺延逾期计划、导入导出计划 JSON 时使用。
+version: 1.2
+applies_to: 鲸鱼娘 v265 及以上
 ---
 
 # 鲸鱼娘 · 学习平台（可移植版）
@@ -114,11 +114,12 @@ applies_to: 鲸鱼娘 v262 及以上
 
 **打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
 
-**错题**：`study_mistake_list` / `study_mistake_add`（`subject` / `text` / `why`）/ `study_mistake_review` / `study_mistake_delete`
+**错题与疑惑**：`study_mistake_list` / `study_mistake_add`（`subject` / `text` / `why` / `kind`）/ `study_mistake_review` / `study_mistake_delete`
+`kind` 区分两类：`mistake`（做错的题，默认）或 `doubt`（没弄懂的疑惑）。两类共用同一本，按 1/3/7/15/30 天间隔复习；`study_mistake_list` 可按 `kind`、`subject`、`due:true` 筛选，返回每条 `kind` / `kindLabel`（错题/疑惑）和 `counts`（各类数量）；老数据没有 `kind` 一律按错题（`mistake`）处理。
 
 **专注**：`study_focus_status` / `start` / `pause` / `resume` / `end` / `cancel` / `recall` / `result_save` / `decide`
 `start` 传 `plan_id` 绑学习计划（或 `id`/`keyword`/`text` 绑待办、`ck_id` 绑打卡、`free:true` 自由专注）；`countup:true` 正计时（忽略 `minutes`）。`end` 按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划 `records`。收尾用 `study_focus_decide`（`done`/`again`/`later`）。
-`study_focus_result_save` 给某轮专注记「成果」：`text` 文字（≤1000 字）、`images` 图片引用数组（先 `POST /api/study/upload_image` 上传，返回 `{file,name,mime}`；最多 6 张），两者都可选，都为空表示清空；`at` 是轮次时间戳（省略=当前轮/今天最后一轮）。成果随 `focus_end` 自动进专注记录、今日 `focusRounds[].result` 与关联计划 `records[].result`；结束后也可继续改/清。
+`study_focus_result_save` 给某轮专注记「成果」：`text` 文字（≤1000 字）、`images` 图片引用数组（先 `POST /api/study/upload_image` 上传，返回 `{file,name,mime}`；最多 6 张），两者都可选，都为空表示清空；界面支持点选或直接把图片拖进「记录成果」区域；`at` 是轮次时间戳（省略=当前轮/今天最后一轮）。成果随 `focus_end` 自动进专注记录、今日 `focusRounds[].result` 与关联计划 `records[].result`；结束后也可继续改/清。
 
 **课表**：`study_course_list` / `add` / `update` / `delete`（后两个支持 `id` 或 `keyword` 课程名）。条目含 `weeks=[生效周次]` 与 `rawWeek`（如「9-14周」「1-4周,6-8周」「第5周」「每周」）。快照里带 `week1`（第 1 周周一）、`currentWeek`、`term`，用它判断当前周实际生效课程，不要把课程每周重复。
 
@@ -137,7 +138,7 @@ GET  {apiBase}/api/study/state        全部数据
 GET  {apiBase}/api/study/review       只读计划（含 stages、records、今日到期/逾期）
 GET  {apiBase}/api/study/todos        只读待办
 GET  {apiBase}/api/study/checkins     只读打卡
-GET  {apiBase}/api/study/mistakes     只读错题本
+GET  {apiBase}/api/study/mistakes     只读错题与疑惑（支持 ?kind=mistake|doubt&subject=...&due=1）
 GET  {apiBase}/api/study/courses      只读课表
 GET  {apiBase}/api/study/goals        只读目标
 GET  {apiBase}/api/study/dues         只读倒数日
@@ -168,7 +169,7 @@ POST {apiBase}/mcp                    MCP 入口
 - `review_shift`：`days` / `only_overdue` / `ids` / `include_done`
 - `todo_add`：`text` + `date` 或 `at`；`todo_update`：`id`/`keyword` + 字段（`at:""` 或 `clear_at:true` 清时间，`date:""` 清日期）；`todo_done`：`id`/`keyword` + `done`；`todo_delete`
 - `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id`/`keyword` + `name`；`checkin_delete`：`id`
-- `mistake_add`：`subject`/`text`/`why`；`mistake_review`：`id`；`mistake_delete`：`id`
+- `mistake_add`：`subject`/`text`/`why` + `item_kind`（`mistake` 或 `doubt`，默认 `mistake`；REST `/api/study/apply` 里不能用 `kind`，因为顶层 `kind` 是操作名）；MCP `study_mistake_add` 用 `kind`，由 MCP 转成 `item_kind`；`mistake_review` / `mistake_delete`：`id`
 - `focus_start`：`minutes` 或 `countup:true`；绑定 `plan_id`（或 `planId`/`review_id`）/ `id`·`keyword`·`text`（待办）/ `ck_id`（打卡）/ `free:true`
 - `focus_pause` / `focus_resume` / `focus_end` / `focus_cancel` / `focus_recall` / `focus_decide`（`done`/`again`/`later`）
 - `focus_result_save`：`at`（可选，默认当前轮/今天最后一次）+ `text`（可选）+ `images`（可选，`/api/study/upload_image` 返回的 `{file,name,mime}` 数组，最多 6 张）；文字与图片都空即清空，不删专注记录；界面里待办条目的「专注」会直接 `focus_start` 绑这条待办
@@ -208,13 +209,19 @@ POST {apiBase}/mcp                    MCP 入口
 ## 6. 工作规范（帮用户排计划时按这个来）
 
 1. **先草稿，后写入。** 任何写操作前把草稿给用户看：一个任务一行，带具体日期和星期，任务下缩进列出小阶段。用户确认后再调接口。
-2. **一个任务拆 3–6 个小阶段。** 阶段写「动作 + 对象」，不写章节号。好：「手推一遍快排 partition 的划分过程」；差：「9.3」。少了说明拆得不够，多了说明该拆任务。
-3. **复习和作业放同一天。** 一个章节通常是两条计划：`<章节> · 学习`（学习当天）、`<章节> · 复习与作业`（隔一天，阶段里最后一个才是「做课后作业」）。不要把复习和作业拆到两天。
-4. **只排用户说过的。** 用户只说"明天学图论"就只排学习那一条，别自动补复习和作业。
-5. **跨天用多条计划**，因为小阶段没有日期。
-6. **排之前先查**，看已有计划和逾期，别排重复；逾期堆积用 `review_shift` 的 `only_overdue:true, days:0` 一键顺延，别逐条改。
-7. **排完复核**：回读列表确认条数和 `stageTotal` 对不对。
-8. **讲述结果**要口语化：哪天做什么、分几步，别念 JSON 或工具返回原文。
-9. **专注场景**：用户说"开始专注/正计时做某任务"，计划绑 `plan_id`、待办绑 `id`/`keyword`；`focus_start` 传 `countup:true`。结束直接 `focus_end`，不让用户写反馈；要重来用 `focus_decide` 的 `again`，别再 `focus_start`。
-10. **专注成果**：成果完全可选（文字、图片或留空都行），不要强制用户填；用户说“记一下成果/这几张图放专注里/成果写错了/清掉成果”时用 `study_focus_result_save`（图片先上传拿 `file`）；结束前已填未保存的草稿界面会自动保存，结束后也可用 `focus_result_save` 改或清空。
-11. **课表问题**：先用 `week1` 和当天日期算出当前周，再按 `weeks.includes(当前周)` 判断，不要假设每周都上；`week1` 未设置时说明情况，别臆测周次。
+2. **一个任务拆 3–6 个小阶段，每段写成「阅读 §X.X 标题 → 会：…」。** 前半给定位（读哪个小节），后半给可验收的能力。
+   好：`阅读 §3.3 握手定理，会：独立证明握手定理并解度序列题`；
+   差：`掌握握手定理`（没法验收）、`9.3`（只有编号没有动作）。
+   一次读 1–2 个小节，别把整章塞进一段。
+3. **节号用用户笔记里的编号**，不要用别的版本：离散数学按 `08-图论 §1–§8`、`10-特殊图 §4–§5`、`09-树`；数据结构按 `第10章 内排序 一–八`、`第11章 查找 一–七`。不确定时先读笔记的标题再看，别凭教材目录猜。
+4. **作业类阶段**写成「做第 X 章课后题（哪几类题）+ 核对答案 + 错题进错题本」，别只写"做作业"。
+5. **复习和作业放同一天。** 一个章节通常是两条计划：`<章节> · 学习`（学习当天）、`<章节> · 复习与作业`（隔一天，阶段里最后一个才是「做课后作业」）。不要把复习和作业拆到两天。
+6. **只排用户说过的。** 用户只说"明天学图论"就只排学习那一条，别自动补复习和作业。
+7. **跨天用多条计划**，因为小阶段没有日期。
+8. **排之前先查**，看已有计划和逾期，别排重复；逾期堆积用 `review_shift` 的 `only_overdue:true, days:0` 一键顺延，别逐条改。
+9. **排完复核**：回读列表确认条数和 `stageTotal` 对不对。
+10. **讲述结果**要口语化：哪天做什么、分几步，别念 JSON 或工具返回原文。
+11. **专注场景**：用户说"开始专注/正计时做某任务"，计划绑 `plan_id`、待办绑 `id`/`keyword`；`focus_start` 传 `countup:true`。结束直接 `focus_end`，不让用户写反馈；要重来用 `focus_decide` 的 `again`，别再 `focus_start`。
+12. **专注成果**：成果完全可选（文字、图片或留空都行），不要强制用户填；界面可点选图片或直接拖入成果区域；用户说“记一下成果/这几张图放专注里/成果写错了/清掉成果”时用 `study_focus_result_save`（图片先上传拿 `file`）；结束前已填未保存的草稿界面会自动保存，结束后也可用 `focus_result_save` 改或清空。
+13. **错题与疑惑**：用户说做错的题/错题记 `kind=mistake`；说没弄懂、疑问、卡住的知识点记 `kind=doubt`，都可用 `study_mistake_add`（别把疑惑记成错题，也不要另开一套待办）；查某类用 `study_mistake_list` 的 `kind` 筛选，回复时说清是「错题」还是「疑惑」。
+14. **课表问题**：先用 `week1` 和当天日期算出当前周，再按 `weeks.includes(当前周)` 判断，不要假设每周都上；`week1` 未设置时说明情况，别臆测周次。

@@ -27,6 +27,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from domain_service import mistake_kind, mistake_kind_label
+
 TOKEN_FILE = "study_token.json"
 PLAN_FORMAT = "whalepet-study-plan"
 PLAN_VERSION = 1
@@ -95,7 +97,7 @@ _BOOL = {"type": "boolean"}
 _STR_ARR = {"type": "array", "items": {"type": "string"}}
 
 MCP_TOOLS = [
-    _mcp_tool("study_snapshot", "读取完整学习快照：复习计划、待办、打卡、错题、专注、课表、目标、倒数日、学习日志与今日/逾期统计。"),
+    _mcp_tool("study_snapshot", "读取完整学习快照：复习计划、待办、打卡、错题与疑惑、专注、课表、目标、倒数日、学习日志与今日/逾期统计。"),
     _mcp_tool("study_review_list", "只看学习计划列表（科目/章节/日期/提醒/完成状态/小阶段 stages 与完成数/记录 records/今日到期与逾期数）。"),
     _mcp_tool("study_review_add",
               "新增一条学习计划并排到某一天。subject=科目，chapter=章节/主题，date=复习日期 YYYY-MM-DD（必填），"
@@ -157,12 +159,18 @@ MCP_TOOLS = [
     _mcp_tool("study_checkin_rename", "给打卡任务改名。id 或 keyword 定位，name=新名字。",
               {"id": _STR, "keyword": _STR, "name": _STR}, ["name"]),
     _mcp_tool("study_checkin_delete", "删除一个打卡任务（连同历史打卡记录）。", {"id": _STR}, ["id"]),
-    _mcp_tool("study_mistake_list", "查看错题本列表（含下次复习日/阶段/到期状态）。"),
-    _mcp_tool("study_mistake_add", "记一道错题。text=题目/错因，subject=科目，why=为什么错。",
-              {"text": _STR, "subject": _STR, "why": _STR}, ["text"]),
-    _mcp_tool("study_mistake_review", "把一条错题过一遍（按间隔进入下一档或归档）。id 从列表拿。",
+    _mcp_tool("study_mistake_list",
+              "查看错题与疑惑列表（含 kind=mistake/doubt、下次复习日、阶段、到期状态）。"
+              "可按 kind（mistake=错题，doubt=疑惑）、subject、due=true 筛选。",
+              {"kind": _STR, "subject": _STR, "due": _BOOL}),
+    _mcp_tool("study_mistake_add",
+              "记一条错题或疑惑。kind=mistake（默认，做错的题）/doubt（没弄懂的疑惑）；"
+              "text=题目/错在哪或疑惑内容，subject=科目，why=错因/正确思路或卡点（可选）。",
+              {"text": _STR, "subject": _STR, "why": _STR, "kind": _STR}, ["text"]),
+    _mcp_tool("study_mistake_review",
+              "把一条错题或疑惑过一遍（按间隔进入下一档或归档）。id 从列表拿。",
               {"id": _STR}, ["id"]),
-    _mcp_tool("study_mistake_delete", "删除一条错题。", {"id": _STR}, ["id"]),
+    _mcp_tool("study_mistake_delete", "删除一条错题或疑惑。", {"id": _STR}, ["id"]),
     _mcp_tool("study_focus_status", "查看当前专注状态：正在走/暂停/结束后待决定、今日与本周专注统计。"),
     _mcp_tool("study_focus_start",
               "开始一轮专注。默认倒计时：minutes=分钟数（默认25）；传 countup=true 改成正计时"
@@ -366,8 +374,10 @@ class StudyHub:
 
         mistakes = []
         for m in _list('mistakes'):
+            kind = mistake_kind(m.get('kind'))
             mistakes.append({
                 'id': m.get('id'), 'subject': m.get('subject') or '未分类',
+                'kind': kind, 'kindLabel': mistake_kind_label(kind),
                 'text': m.get('text') or '', 'why': m.get('why') or '',
                 'stage': int(m.get('stage') or 0), 'hits': int(m.get('hits') or 0),
                 'next': m.get('next') or '', 'archived': bool(m.get('archived')),
@@ -465,8 +475,24 @@ class StudyHub:
             out["code"] = "E_VALIDATION"
         return out
 
+    def _filter_mistakes(self, items, args):
+        """按 kind/subject/due 过滤错题与疑惑（MCP 与 REST 共用）。"""
+        out = list(items or [])
+        args = args if isinstance(args, dict) else {}
+        kind_raw = str(args.get('kind') or args.get('type') or '').strip()
+        if kind_raw and kind_raw.lower() not in ('all', '全部'):
+            k = mistake_kind(kind_raw)
+            out = [x for x in out if mistake_kind(x.get('kind')) == k]
+        subject = str(args.get('subject') or '').strip()
+        if subject:
+            out = [x for x in out if subject in str(x.get('subject') or '')]
+        due = args.get('due')
+        if due is True or str(due or '').strip().lower() in ('1', 'true', 'yes', 'on'):
+            out = [x for x in out if x.get('due')]
+        return out
+
     def _full_snapshot(self):
-        """snapshot 补齐打卡/错题/课表/目标/日志等完整数据（MCP/REST 共用）。"""
+        """snapshot 补齐打卡/错题与疑惑/课表/目标/日志等完整数据（MCP/REST 共用）。"""
         snap = dict(self.dsvc.snapshot())
         try:
             full = self.full_state().get('state') or {}
@@ -495,7 +521,13 @@ class StudyHub:
             return {"ok": True, "items": st.get("checkinTasks") or []}
         if name == "study_mistake_list":
             st = self.full_state().get("state") or {}
-            return {"ok": True, "items": st.get("mistakes") or []}
+            all_items = st.get("mistakes") or []
+            items = self._filter_mistakes(all_items, args)
+            return {"ok": True, "items": items,
+                    "counts": {"total": len(all_items),
+                               "mistake": sum(1 for x in all_items if x.get("kind") != "doubt"),
+                               "doubt": sum(1 for x in all_items if x.get("kind") == "doubt"),
+                               "archived": sum(1 for x in all_items if x.get("archived"))}}
         if name == "study_course_list":
             st = self.full_state().get("state") or {}
             return {"ok": True, "items": st.get("courses") or []}
@@ -558,7 +590,11 @@ class StudyHub:
         kind = kind_map.get(name)
         if not kind:
             return {"ok": False, "code": "E_VALIDATION", "err": "不认识的工具：" + str(name)}
-        op = {"kind": kind, **{k: v for k, v in args.items() if k != "op_id"}}
+        raw = {k: v for k, v in args.items() if k != "op_id"}
+        # MCP 的 study_mistake_add 用 kind 区分错题/疑惑；apply 顶层的 kind 是操作名，这里改名为 item_kind
+        if name == "study_mistake_add" and "kind" in raw:
+            raw["item_kind"] = raw.pop("kind")
+        op = {"kind": kind, **raw}
         op["op_id"] = str(args.get("op_id") or _stable_op_id(kind, op))
         return self.dsvc.apply(op)
 
@@ -607,7 +643,8 @@ class StudyHub:
             return resp(200, {"ok": True, "items": st.get("checkinTasks") or []})
         if method == "GET" and path in ("/api/study/mistake", "/api/study/mistakes"):
             st = self.full_state().get("state") or {}
-            return resp(200, {"ok": True, "items": st.get("mistakes") or []})
+            items = self._filter_mistakes(st.get("mistakes") or [], query)
+            return resp(200, {"ok": True, "items": items})
         if method == "GET" and path in ("/api/study/course", "/api/study/courses"):
             st = self.full_state().get("state") or {}
             return resp(200, {"ok": True, "items": st.get("courses") or []})

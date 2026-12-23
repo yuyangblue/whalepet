@@ -206,6 +206,22 @@ def trim_text(s, n=26):
     return t[:k] if len(t) > k else t
 
 
+MISTAKE_KINDS = ('mistake', 'doubt')
+MISTAKE_KIND_LABELS = {'mistake': '错题', 'doubt': '疑惑'}
+
+
+def mistake_kind(v):
+    """错题与疑惑共用一本：mistake=做错的题（默认），doubt=没弄懂的疑惑。"""
+    s = str(v or '').strip().lower()
+    if s in ('doubt', 'question', '疑惑', '疑问', '不会'):
+        return 'doubt'
+    return 'mistake'
+
+
+def mistake_kind_label(v):
+    return MISTAKE_KIND_LABELS.get(mistake_kind(v), '错题')
+
+
 def mistake_due(items, day):
     t = str(day or '')
     out = []
@@ -2404,16 +2420,20 @@ class DomainService:
             msg = '得先说清是哪道题'
             return {'ok': False, 'err': msg, 'summary': msg}
         subject = str(op.get('subject') or '').strip()[:12] or '未分类'
+        # apply 顶层的 kind 是操作名，条目类型用 item_kind（兼容 category/type 别名）
+        kind = mistake_kind(op.get('item_kind') or op.get('category') or op.get('type'))
+        label = mistake_kind_label(kind)
         tk = today_key()
-        m = {'id': new_id('mk'), 'subject': subject, 'text': text[:200],
+        m = {'id': new_id('mk'), 'subject': subject, 'kind': kind, 'text': text[:200],
              'why': str(op.get('why') or '').strip()[:120], 'stage': 0, 'hits': 0,
              'at': datetime.now().isoformat(timespec='milliseconds'),
              'next': mistake_next(0, tk)}
         items = self._list('mistakes')
         items.append(m)
         rev = self._save_domain('mistakes', items, 'mistake_add', op.get('op_id'))
-        summary = '记进错题本了（%s），%s 再来过一遍' % (subject, m['next'][5:])
-        return {'ok': True, 'summary': summary, 'data': {'id': m['id'], 'next': m['next']},
+        summary = '记进%s本了（%s），%s 再来过一遍' % (label, subject, m['next'][5:])
+        return {'ok': True, 'summary': summary,
+                'data': {'id': m['id'], 'kind': kind, 'kindLabel': label, 'next': m['next']},
                 'sync': {'domain': 'mistakes', 'items': items, 'rev': rev, 'kind': 'mistake_add'}}
 
     def _op_mistake_delete(self, op):
@@ -2421,7 +2441,7 @@ class DomainService:
         items = self._list('mistakes')
         hit = next((m for m in items if m.get('id') == mid), None)
         if hit is None:
-            msg = '没找到这道题'
+            msg = '没找到这条记录'
             return {'ok': False, 'err': msg, 'summary': msg}
         items = [m for m in items if m.get('id') != mid]
         rev = self._save_domain('mistakes', items, 'mistake_delete', op.get('op_id'))
@@ -2434,8 +2454,9 @@ class DomainService:
         items = self._list('mistakes')
         m = next((x for x in items if x.get('id') == mid), None)
         if m is None:
-            msg = '没找到这道题'
+            msg = '没找到这条记录'
             return {'ok': False, 'err': msg, 'summary': msg}
+        m['kind'] = mistake_kind(m.get('kind'))
         r = mistake_review(m, today_key())
         m['stage'] = r['stage']
         m['hits'] = int(m.get('hits') or 0) + 1
@@ -3596,6 +3617,8 @@ class DomainService:
                         if not c.get('tba') and c.get('start')
                         and course_active(c, week, today, week1)],
             'mistakes': [{'id': m.get('id'), 'subject': m.get('subject') or '',
+                          'kind': mistake_kind(m.get('kind')),
+                          'kindLabel': mistake_kind_label(m.get('kind')),
                           'text': m.get('text') or ''}
                          for m in mistake_due(self._list('mistakes'), raw or today)],
             'goals': [{'id': g.get('id') or '', 'title': g.get('title') or '',

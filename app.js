@@ -937,9 +937,10 @@
     box.innerHTML = list.map(m => {
       const due = !m.archived && m.next && m.next <= tk;
       const when = m.archived ? '记住了' : (due ? '今天该过' : (m.next ? m.next.slice(5).replace('-', '/') : '—'));
+      const kindLabel = m.kind === 'doubt' ? '疑惑' : '错题';
       return '<div class="task' + (m.archived ? ' off' : '') + '">'
         + '<div class="task-h"><b>' + esc(String(m.text || '').slice(0, 60)) + '</b><em>' + esc(when) + '</em></div>'
-        + '<div class="task-m">' + esc(m.subject || '未分类')
+        + '<div class="task-m">' + kindLabel + ' · ' + esc(m.subject || '未分类')
         + (m.why ? ' · ' + esc(String(m.why).slice(0, 40)) : '')
         + (m.hits ? ' · 过了 ' + m.hits + ' 遍' : '') + '</div>'
         + '<div class="task-b">'
@@ -8517,29 +8518,38 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
     mistake_add(a) {
       const text = String((a && a.text) || '').trim();
-      if (!text) return { ok: false, summary: '得先说清是哪道题' };
+      if (!text) return { ok: false, summary: '得先说清是哪道题或疑惑是什么' };
       const subject = String((a && a.subject) || '').trim().slice(0, 12) || '未分类';
+      const kr = String((a && (a.kind || a.item_kind)) || '').trim().toLowerCase();
+      const kind = ['doubt', 'question', '疑惑', '疑问', '不会'].indexOf(kr) >= 0 ? 'doubt' : 'mistake';
+      const label = kind === 'doubt' ? '疑惑' : '错题';
       const tk = todayKey();
-      const m = { id: 'mk' + Date.now().toString(36), subject: subject,
+      const m = { id: 'mk' + Date.now().toString(36), subject: subject, kind: kind,
                   text: text.slice(0, 200), why: String((a && a.why) || '').trim().slice(0, 120),
                   stage: 0, hits: 0, at: new Date().toISOString(), next: PURE.mistakeNext(0, tk) };
       DB.mistakes.push(m);
       saveDB(); renderMistake();
-      return { ok: true, summary: '记进错题本了（' + subject + '），' + m.next.slice(5) + ' 再来过一遍',
-               data: { id: m.id, next: m.next } };
+      return { ok: true, summary: '记进' + label + '本了（' + subject + '），' + m.next.slice(5) + ' 再来过一遍',
+               data: { id: m.id, kind: kind, kindLabel: label, next: m.next } };
     },
     mistake_list(a) {
       const tk = todayKey();
       const all = DB.mistakes || [];
       const subj = String((a && a.subject) || '').trim();
+      const kr = String((a && a.kind) || '').trim().toLowerCase();
+      const wantKind = ['doubt', 'question', '疑惑', '疑问', '不会'].indexOf(kr) >= 0 ? 'doubt' : (kr ? 'mistake' : '');
       let list = all.slice();
       if (subj) list = list.filter(m => String(m.subject || '').indexOf(subj) >= 0);
+      if (wantKind) list = list.filter(m => (m.kind === 'doubt' ? 'doubt' : 'mistake') === wantKind);
       if (a && a.due) list = PURE.mistakeDue(list, tk);
       const st = PURE.mistakeStats(all, tk);
-      const head = st.total ? ('错题 ' + st.total + ' 道，今天该过 ' + st.due + ' 道，记住 ' + st.learned + ' 道')
+      const nDoubt = all.filter(m => m && m.kind === 'doubt').length;
+      const nMis = all.length - nDoubt;
+      const head = st.total ? ('错题与疑惑 ' + st.total + ' 条（错题 ' + nMis + '、疑惑 ' + nDoubt + '），今天该过 ' + st.due + ' 条，记住 ' + st.learned + ' 条')
         : '错题本还是空的';
       const show = list.slice().sort((x, y) => String(x.next || '9').localeCompare(String(y.next || '9'))).slice(0, 12)
-        .map(m => ({ id: m.id, subject: m.subject, text: m.text, next: m.next, stage: m.stage || 0, archived: !!m.archived }));
+        .map(m => ({ id: m.id, subject: m.subject, text: m.text, next: m.next, stage: m.stage || 0,
+                     kind: m.kind === 'doubt' ? 'doubt' : 'mistake', archived: !!m.archived }));
       return { ok: true, summary: head + (show.length ? '；先看：' + show.slice(0, 3).map(m => m.text.slice(0, 12)).join('、') : ''),
                data: { stats: st, list: show } };
     },
@@ -8596,7 +8606,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         (groups[subj] = groups[subj] || []).push({ m: m, next: next, overdue: next < tk });
       });
       const names = Object.keys(groups).sort((x, y) => groups[y].length - groups[x].length || x.localeCompare(y));
-      const lines = ['# 错题本周该过', '', start.slice(5) + ' ~ ' + end.slice(5), ''];
+      const lines = ['# 错题与疑惑本周该过', '', start.slice(5) + ' ~ ' + end.slice(5), ''];
       if (!names.length) {
         lines.push('这周没有到期的错题，先把记过的错题顺一遍。');
       } else {
@@ -8605,15 +8615,16 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
           lines.push('## ' + subj + ' · ' + rows.length + ' 道', '');
           rows.forEach((r, i) => {
             const tag = r.overdue ? ' · 已到期' : '';
-            lines.push((i + 1) + '. ' + String(r.m.text || '').slice(0, 80) + '（' + r.next.slice(5) + tag + '）');
-            if (r.m.why) lines.push('   错因：' + String(r.m.why).slice(0, 100));
+            const kl = r.m.kind === 'doubt' ? '【疑惑】' : '【错题】';
+            lines.push((i + 1) + '. ' + kl + String(r.m.text || '').slice(0, 80) + '（' + r.next.slice(5) + tag + '）');
+            if (r.m.why) lines.push((r.m.kind === 'doubt' ? '   疑问/卡点：' : '   错因：') + String(r.m.why).slice(0, 100));
           });
           lines.push('');
         });
       }
       const count = names.reduce((n, s) => n + groups[s].length, 0);
-      const summary = count ? ('本周该过 ' + count + ' 道：' + names.map(s => s + ' ' + groups[s].length).join('、'))
-        : '这周没有到期的错题';
+      const summary = count ? ('本周该过 ' + count + ' 条（错题/疑惑）：' + names.map(s => s + ' ' + groups[s].length).join('、'))
+        : '这周没有到期的错题或疑惑';
       return { ok: true, summary: summary, data: { start: start, end: end, count: count,
         subjects: names.map(s => ({ subject: s, count: groups[s].length })), markdown: lines.join('\n') } };
     },

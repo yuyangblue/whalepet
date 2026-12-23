@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v264'
+APP_VERSION = 'v265'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -891,34 +891,39 @@ AGENT_TOOLS += [
 AGENT_TOOLS += [
     {'type': 'function', 'function': {
         'name': 'mistake_add',
-        'description': ('把一道错题记进错题本。用户说「这题我又错了」「记下来」时用；'
+        'description': ('把一道错题或疑惑记进「错题与疑惑」本。用户说「这题我又错了」「记下来」用'
+                        'kind=mistake（默认）；用户说「这里没弄懂」「记个疑惑/疑问」用 kind=doubt；'
                         '之后按 1/3/7/15/30 天自动排复习。'),
         'parameters': {'type': 'object', 'properties': {
             'subject': {'type': 'string', 'description': '科目，比如 离散数学 / 线代'},
-            'text': {'type': 'string', 'description': '哪道题、错在哪，一句话说清'},
-            'why': {'type': 'string', 'description': '错因（可选），比如 同余关系方向搞反'}},
+            'text': {'type': 'string', 'description': '哪道题/错在哪，或没弄懂的知识点/卡在哪'},
+            'why': {'type': 'string', 'description': '错因（可选）或疑惑/想查什么（可选）'},
+            'kind': {'type': 'string', 'enum': ['mistake', 'doubt'],
+                     'description': 'mistake=错题（默认），doubt=疑惑'}},
             'required': ['text']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_list',
-        'description': ('看错题本：一共几道、今天该过几道、记住几道。用户问「错题本里有什么」'
-                        '「今天该复习什么」时用；due=true 只看今天该过的。'),
+        'description': ('看错题与疑惑本：一共几条、错题/疑惑各多少、今天该过几条、记住几条。'
+                        '用户问「错题本里有什么」「今天该复习什么」时用；due=true 只看今天该过的。'),
         'parameters': {'type': 'object', 'properties': {
             'due': {'type': 'boolean', 'description': '只要今天该过的'},
-            'subject': {'type': 'string', 'description': '按科目筛，可空'}}}}},
+            'subject': {'type': 'string', 'description': '按科目筛，可空'},
+            'kind': {'type': 'string', 'enum': ['mistake', 'doubt'],
+                     'description': 'mistake=只看错题，doubt=只看疑惑，空=全部'}}}}},
     {'type': 'function', 'function': {
         'name': 'mistake_review',
-        'description': ('用户过完一道错题就调这个，推进到下一档间隔；翻满五遍自动归到「记住了」。'
+        'description': ('用户过完一道错题或疑惑就调这个，推进到下一档间隔；翻满五遍自动归到「记住了」。'
                         'id 从 mistake_list 里拿。'),
         'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
+            'id': {'type': 'string', 'description': '错题/疑惑 id'}}, 'required': ['id']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_delete',
-        'description': '把一道错题从错题本里删掉（记错了、题不考了）。',
+        'description': '把一道错题或疑惑从错题与疑惑本里删掉（记错了、题不考了）。',
         'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
+            'id': {'type': 'string', 'description': '错题/疑惑 id'}}, 'required': ['id']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_quiz',
-        'description': ('按科目从错题本抽几道出来做小测（默认 3 道，最多 8）。抽到手后一道一道问用户，'
+        'description': ('按科目从错题与疑惑本抽几道出来做小测（默认 3 道，最多 8）。抽到手后一道一道问用户，'
                         '别一次把答案倒出来；答完一道用 mistake_review 记。'),
         'parameters': {'type': 'object', 'properties': {
             'subject': {'type': 'string', 'description': '科目，比如 离散数学；不填就全体'},
@@ -931,8 +936,8 @@ AGENT_TOOLS += [
             'id': {'type': 'string', 'description': '错题 id'}}, 'required': ['id']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_week',
-        'description': ('按科目生成「本周该过」错题单页总结：过期未过和本周到期的都算，'
-                        '返回可直接展示的 Markdown 和统计。用户问「这周错题怎么安排」「按科目给我一页」时用。'),
+        'description': ('按科目生成「本周该过」错题与疑惑单页总结：过期未过和本周到期的都算，'
+                        '返回可直接展示的 Markdown 和统计。用户问「这周错题/疑惑怎么安排」「按科目给我一页」时用。'),
         'parameters': {'type': 'object', 'properties': {
             'subject': {'type': 'string', 'description': '只看某个科目，可空'}}}}},
 ]

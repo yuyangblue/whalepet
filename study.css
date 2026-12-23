@@ -296,7 +296,9 @@ textarea{resize:vertical;min-height:66px}
 .co-weekbar{align-items:center;margin-bottom:10px;flex-wrap:wrap}
 .pd-rec{flex-wrap:wrap}
 .pd-rec-result{flex-basis:100%;min-width:0;margin-top:2px}
-.fx-result{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line2);text-align:left}
+.fx-result{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line2);text-align:left;border-radius:10px;transition:background .15s,outline-color .15s}
+.fx-result.fx-drag{outline:2px dashed var(--blue);outline-offset:4px;background:var(--blue2)}
+.fx-result.fx-busy{opacity:.72}
 .fx-result-h{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .fx-result-h b{font-size:14px}
 .fx-result textarea{width:100%;min-height:76px;resize:vertical;line-height:1.65}

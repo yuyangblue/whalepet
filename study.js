@@ -35,7 +35,9 @@
   let CAL_VIEW = new Date(); // 日历总览当前月
   let SEL_DAY = '';     // 日历总览选中日期
   let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
-  let SUBJECT = '';     // 错题科目筛选
+  let SUBJECT = '';     // 错题/疑惑科目筛选
+  let MK_KIND = '';     // ''=全部, mistake=错题, doubt=疑惑
+  let MK_ADD_KIND = 'mistake';
   let TODO_SORT = 'time-asc'; // 待办排序：time-asc / time-desc / default
   let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
   let FOCUS_PLAN_ID = '';
@@ -160,7 +162,7 @@
       { k: '未完成待办', v: todos.length, u: '件', c: '' },
       { k: '今日打卡', v: cksDone + '/' + cks.length, u: '', c: 'g' },
       { k: '今日专注', v: focus.mins, u: '分钟', c: 'w' },
-      { k: '今日到期错题', v: mkDue, u: '道', c: 'b' }
+      { k: '今日到期错题/疑惑', v: mkDue, u: '道', c: 'b' }
     ];
     $('#stats').innerHTML = cards.map(c =>
       `<div class="stat ${c.c}"><div class="k">${c.k}</div><div class="v">${c.v}<small>${c.u}</small></div></div>`).join('');
@@ -634,42 +636,69 @@
     });
   }
 
-  // ---------- 视图 4：错题本 ----------
+  // ---------- 视图 4：错题与疑惑 ----------
+  function mistakeKind(m) { return m && m.kind === 'doubt' ? 'doubt' : 'mistake'; }
+  function mistakeKindLabel(m) { return mistakeKind(m) === 'doubt' ? '疑惑' : '错题'; }
   function renderMistake() {
     const all = S.mistakes || [];
+    const active = all.filter(m => !m.archived);
+    const nMis = active.filter(m => mistakeKind(m) === 'mistake').length;
+    const nDou = active.filter(m => mistakeKind(m) === 'doubt').length;
+    const nArch = all.filter(m => m.archived).length;
     const subjects = Array.from(new Set(all.map(m => m.subject))).sort();
-    const list = SUBJECT ? all.filter(m => m.subject === SUBJECT) : all;
-    let html = `<div class="card"><h2>记一道错题</h2>
-      <div class="row"><input id="mk-subject" style="width:130px" placeholder="科目"><input id="mk-text" class="grow" placeholder="题目/错在哪"><button class="btn pri" id="mk-add">记下</button></div>
-      <div class="row" style="margin-top:8px"><input id="mk-why" class="grow" placeholder="原因 / 正确思路（可选）"></div></div>`;
-    html += `<div class="card"><h2>错题列表 <span class="hint">${all.filter(m => !m.archived).length} 道在复习 · ${all.filter(m => m.archived).length} 道已记住</span></h2>
-      <div class="chips"><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部</span>${subjects.map(s =>
+    const list = all.filter(m => (!MK_KIND || mistakeKind(m) === MK_KIND) && (!SUBJECT || m.subject === SUBJECT));
+    const addDoubt = MK_ADD_KIND === 'doubt';
+    let html = `<div class="card"><h2>记一条错题或疑惑</h2>
+      <div class="row"><span class="chips" style="margin:0"><span class="chip${!addDoubt ? ' on' : ''}" data-add-kind="mistake">错题</span><span class="chip${addDoubt ? ' on' : ''}" data-add-kind="doubt">疑惑</span></span>
+        <input id="mk-subject" style="width:120px" placeholder="科目"><input id="mk-text" class="grow" placeholder="${addDoubt ? '哪里没弄懂/卡在哪' : '题目/错在哪'}"><button class="btn pri" id="mk-add">记下</button></div>
+      <div class="row" style="margin-top:8px"><input id="mk-why" class="grow" placeholder="${addDoubt ? '我的疑问/想查什么（可选）' : '原因 / 正确思路（可选）'}"></div>
+      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}</div></div>`;
+    html += `<div class="card"><h2>错题与疑惑 <span class="hint">${nMis} 道错题 · ${nDou} 条疑惑在复习 · ${nArch} 道已记住</span></h2>
+      <div class="chips"><span class="chip${!MK_KIND ? ' on' : ''}" data-kind="">全部</span><span class="chip${MK_KIND === 'mistake' ? ' on' : ''}" data-kind="mistake">错题 ${nMis}</span><span class="chip${MK_KIND === 'doubt' ? ' on' : ''}" data-kind="doubt">疑惑 ${nDou}</span></div>
+      <div class="chips" style="margin-top:0"><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部科目</span>${subjects.map(s =>
         `<span class="chip${SUBJECT === s ? ' on' : ''}" data-sub="${esc(s)}">${esc(s)}</span>`).join('')}</div>`;
-    html += list.length ? list.map(m => `<div class="item${m.archived ? ' done' : ''}">
-      <div class="body"><div class="t">${esc(m.text)}</div>
-        ${m.why ? `<div class="muted" style="margin-top:3px">${esc(m.why)}</div>` : ''}
-        <div class="meta"><span class="tag">${esc(m.subject)}</span>
-          ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
-          <span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div>
-      </div><div class="ops">
-        ${m.archived ? '' : `<button class="btn sm" data-op="mk-review" data-id="${esc(m.id)}">过一遍</button>`}
-        <button class="btn sm danger" data-op="mk-del" data-id="${esc(m.id)}">删</button></div></div>`).join('')
-      : `<div class="empty">还没有错题</div>`;
+    html += list.length ? list.map(m => {
+      const kind = mistakeKind(m), label = mistakeKindLabel(m);
+      return `<div class="item${m.archived ? ' done' : ''}">
+        <div class="body"><div class="t">${esc(m.text)}</div>
+          ${m.why ? `<div class="muted" style="margin-top:3px">${esc(m.why)}</div>` : ''}
+          <div class="meta"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span><span class="tag">${esc(m.subject)}</span>
+            ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
+            <span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div>
+        </div><div class="ops">
+          ${m.archived ? '' : `<button class="btn sm" data-op="mk-review" data-id="${esc(m.id)}">过一遍</button>`}
+          <button class="btn sm danger" data-op="mk-del" data-id="${esc(m.id)}">删</button></div></div>`;
+    }).join('') : `<div class="empty">${all.length ? '这个筛选下还没有记录' : '还没有错题或疑惑'}</div>`;
     html += `</div>`;
     $('#view').innerHTML = html;
+    $$('.chip[data-add-kind]').forEach(c => c.onclick = () => {
+      MK_ADD_KIND = c.dataset.addKind === 'doubt' ? 'doubt' : 'mistake';
+      const doubt = MK_ADD_KIND === 'doubt';
+      $$('.chip[data-add-kind]').forEach(x => x.classList.toggle('on', x.dataset.addKind === MK_ADD_KIND));
+      $('#mk-text').placeholder = doubt ? '哪里没弄懂/卡在哪' : '题目/错在哪';
+      $('#mk-why').placeholder = doubt ? '我的疑问/想查什么（可选）' : '原因 / 正确思路（可选）';
+    });
     $('#mk-add').onclick = async () => {
       const subject = $('#mk-subject').value.trim(), text = $('#mk-text').value.trim(), why = $('#mk-why').value.trim();
-      if (!text) { toast('先写清是哪道题'); return; }
-      const r = await apply('mistake_add', { subject, text, why });
-      if (r.ok) { $('#mk-text').value = ''; $('#mk-why').value = ''; toast(r.summary); await refresh(); }
+      if (!text) { toast(MK_ADD_KIND === 'doubt' ? '先写清哪里没弄懂' : '先写清是哪道题'); return; }
+      const r = await apply('mistake_add', { subject, text, why, item_kind: MK_ADD_KIND });
+      if (r.ok) {
+        $('#mk-text').value = ''; $('#mk-why').value = '';
+        MK_KIND = '';
+        if (SUBJECT && SUBJECT !== (subject || '未分类')) SUBJECT = '';
+        toast(r.summary); await refresh();
+      } else if (r) toast(r.err || r.summary || '没记上');
     };
+    $$('.chip[data-kind]').forEach(c => c.onclick = () => { MK_KIND = c.dataset.kind; renderMistake(); });
     $$('.chip[data-sub]').forEach(c => c.onclick = () => { SUBJECT = c.dataset.sub; renderMistake(); });
     $$('[data-op="mk-review"]').forEach(b => b.onclick = async () => {
       const r = await apply('mistake_review', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
     $$('[data-op="mk-del"]').forEach(b => b.onclick = async () => {
-      if (!confirm('删掉这道错题？')) return;
+      const m = (S.mistakes || []).find(x => x.id === b.dataset.id);
+      const label = m ? mistakeKindLabel(m) : '记录';
+      if (!confirm('删掉这条' + label + '？')) return;
       const r = await apply('mistake_delete', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
@@ -745,13 +774,13 @@
   }
   function resultEditorHtml(prefix, draft) {
     return `<div class="fx-result" id="${prefix}-wrap">
-      <div class="fx-result-h"><b>记录成果</b><span class="muted">可选：上传图片和写文字，也可以留空</span></div>
+      <div class="fx-result-h"><b>记录成果</b><span class="muted">可选：写文字、上传或拖入图片，也可以留空</span></div>
       <textarea id="${prefix}-text" placeholder="记下这轮专注学到了什么、做完了哪些题…（也可以留空）">${esc(draft.text || '')}</textarea>
       <div class="fx-thumbs" id="${prefix}-thumbs">${resultThumbsHtml(prefix, draft)}</div>
       <div class="fx-result-actions">
         <input type="file" id="${prefix}-file" accept="image/*" multiple hidden>
         <button class="btn sm" type="button" data-result-pick="${prefix}">＋ 上传图片</button>
-        <span class="muted">最多 ${RESULT_MAX_IMGS} 张，图片会自动压缩</span>
+        <span class="muted">最多 ${RESULT_MAX_IMGS} 张，自动压缩；图片可直接拖进来</span>
         <button class="btn pri sm" type="button" id="${prefix}-save">保存成果</button>
       </div>
     </div>`;
@@ -803,46 +832,87 @@
     if (allowPreview) $$('img.fx-thumb', wrap).forEach(img => img.onclick = () =>
       previewResultImage(img.dataset.previewSrc || img.getAttribute('src')));
   }
+  async function addResultImageFiles(draft, files, setBusy, redraw) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    if ((draft.images || []).length >= RESULT_MAX_IMGS) {
+      toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); return;
+    }
+    if (setBusy) setBusy(true);
+    try {
+      for (const f of list) {
+        if ((draft.images || []).length >= RESULT_MAX_IMGS) {
+          toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); break;
+        }
+        if (!/^image\//.test(String(f.type || ''))) { toast('只能放图片文件'); continue; }
+        if (f.size > 20 * 1024 * 1024) { toast('「' + (f.name || '图片') + '」太大了（20MB 内）'); continue; }
+        try {
+          const dataUrl = await readResultImage(f);
+          if (Math.floor(dataUrl.length * 3 / 4) > 6 * 1024 * 1024) {
+            toast('「' + (f.name || '图片') + '」压缩后还是太大，换一张或截图小一点'); continue;
+          }
+          draft.images.push({ name: f.name || 'image', mime: 'image/jpeg', dataUrl });
+          draft.dirty = true;
+          redraw();
+        } catch (e) { toast('「' + (f.name || '图片') + '」读不出来，换一张试试'); }
+      }
+    } finally { if (setBusy) setBusy(false); }
+  }
   function bindResultEditor(prefix, draft, saveFn, opts) {
     const ta = $('#' + prefix + '-text'), fileIn = $('#' + prefix + '-file'),
       pick = $('[data-result-pick="' + prefix + '"]'), save = $('#' + prefix + '-save');
-    const thumbs = $('#' + prefix + '-thumbs');
+    const thumbs = $('#' + prefix + '-thumbs'), wrap = $('#' + prefix + '-wrap');
     const allowPreview = !(opts && opts.noPreview);
     const redraw = () => {
       if (!thumbs) return;
       thumbs.innerHTML = resultThumbsHtml(prefix, draft);
       wireResultThumbs(prefix, draft, allowPreview);
     };
+    const addFiles = files => addResultImageFiles(draft, files, busy => {
+      if (pick) pick.disabled = busy;
+      if (wrap) wrap.classList.toggle('fx-busy', busy);
+    }, redraw);
     if (ta) ta.oninput = () => { draft.text = ta.value; draft.dirty = true; };
     if (thumbs) wireResultThumbs(prefix, draft, allowPreview);
     if (pick && fileIn) pick.onclick = () => fileIn.click();
     if (fileIn) fileIn.onchange = async () => {
       const files = Array.from(fileIn.files || []);
       fileIn.value = '';
-      if (!files.length) return;
-      if ((draft.images || []).length >= RESULT_MAX_IMGS) {
-        toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); return;
-      }
-      if (pick) pick.disabled = true;
-      try {
-        for (const f of files) {
-          if ((draft.images || []).length >= RESULT_MAX_IMGS) {
-            toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); break;
-          }
-          if (!/^image\//.test(String(f.type || ''))) { toast('只能选图片文件'); continue; }
-          if (f.size > 20 * 1024 * 1024) { toast('「' + (f.name || '图片') + '」太大了（20MB 内）'); continue; }
-          try {
-            const dataUrl = await readResultImage(f);
-            if (Math.floor(dataUrl.length * 3 / 4) > 6 * 1024 * 1024) {
-              toast('「' + (f.name || '图片') + '」压缩后还是太大，换一张或截图小一点'); continue;
-            }
-            draft.images.push({ name: f.name || 'image', mime: 'image/jpeg', dataUrl });
-            draft.dirty = true;
-            redraw();
-          } catch (e) { toast('「' + (f.name || '图片') + '」读不出来，换一张试试'); }
-        }
-      } finally { if (pick) pick.disabled = false; }
+      await addFiles(files);
     };
+    if (wrap) {
+      const hasFiles = e => {
+        const dt = e && e.dataTransfer;
+        if (!dt) return false;
+        try { return Array.from(dt.types || []).indexOf('Files') >= 0; } catch (err) { return false; }
+      };
+      let dragDepth = 0;
+      wrap.ondragenter = e => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth += 1;
+        wrap.classList.add('fx-drag');
+      };
+      wrap.ondragover = e => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { e.dataTransfer.dropEffect = 'copy'; } catch (err) {}
+        wrap.classList.add('fx-drag');
+      };
+      wrap.ondragleave = () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) wrap.classList.remove('fx-drag');
+      };
+      wrap.ondrop = async e => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth = 0;
+        wrap.classList.remove('fx-drag');
+        await addFiles(e.dataTransfer ? e.dataTransfer.files : []);
+      };
+    }
     if (save) save.onclick = async () => {
       if (!saveFn) return;
       const old = save.textContent;
@@ -1277,7 +1347,7 @@ POST ${esc(base)}/api/study/review/stage_toggle  打勾/取消小阶段（id/sta
 POST ${esc(base)}/api/study/review/stage_delete  删小阶段（id/stage_id）
 GET  ${esc(base)}/api/study/todos     只读待办（含今天/逾期）
 GET  ${esc(base)}/api/study/checkins  只读打卡
-GET  ${esc(base)}/api/study/mistakes  只读错题本
+GET  ${esc(base)}/api/study/mistakes  只读错题与疑惑（?kind=mistake|doubt 筛选）
 GET  ${esc(base)}/api/study/courses   只读课表（含 weeks/rawWeek 周次；state 含 week1/currentWeek/term）
 GET  ${esc(base)}/api/study/goals     只读目标
 POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
@@ -1287,7 +1357,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=8');
+      const r = await fetch('/study_skill.md?v=9');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -1503,9 +1573,9 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       `<div class="dp-row"><div class="t">${esc(c.name)}</div>
        <div class="meta"><span class="tag">${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>
          <span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>`).join('')]);
-    if (b.mistake.length) secs.push(['错题复习', 'w', b.mistake.map(m =>
+    if (b.mistake.length) secs.push(['错题与疑惑复习', 'w', b.mistake.map(m =>
       `<div class="dp-row"><div class="t">${esc(m.text)}</div>
-       <div class="meta"><span class="tag">${esc(m.subject)}</span><span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div></div>`).join('')]);
+       <div class="meta"><span class="tag${mistakeKind(m) === 'doubt' ? ' warn' : ''}">${mistakeKindLabel(m)}</span><span class="tag">${esc(m.subject)}</span><span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div></div>`).join('')]);
     if (b.checkin.length) secs.push(['当日打卡', 'g', b.checkin.map(c =>
       `<div class="dp-row"><div class="t">✓ ${esc(c.name)}</div><div class="meta"><span class="tag ok">已打卡</span></div></div>`).join('')]);
     if (b.focus.length) secs.push(['专注', 'w', b.focus.map(r =>
@@ -1533,7 +1603,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     calendar: ['日历总览', '查看每天安排，并可给某一天添加学习任务'],
     todo: ['任务与待办', '和桌宠、模型共用同一份待办'],
     checkin: ['打卡与习惯', '连续天数与完成率，和桌宠同步'],
-    mistake: ['错题本', '按间隔重复推进，到期提醒'],
+    mistake: ['错题与疑惑', '错题和没弄懂的疑惑共用间隔复习，到期提醒'],
     focus: ['专注与统计', '学习时长与近 7 天趋势'],
     plan: ['课表与目标', '课程表、目标步骤、倒数日'],
     ai: ['AI 与外部接入', 'MCP 与计划导入导出']
