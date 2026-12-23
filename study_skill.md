@@ -32,11 +32,11 @@ MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支
 - `study_review_plan`：**批量排学习计划**，传 `items` 数组，按「科目+章节+日期+提醒时间」自动去重（同一天同一章想排两轮，给不同 `at` 即可）
 - `study_review_shift`：**批量调整日期**。`days` 整数可负，默认所有未完成整体平移；`only_overdue:true` 只把逾期未完成的顺延到「今天+days」（`days:0` = 一键顺延到今天）；`ids` 限定条目；`include_done:true` 才带上已完成
 
-**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`（`study_todo_done` 默认标完成，传 `done:false` 可恢复为未完成；`study_todo_update` 可改 `date`/`at`，`clear_at:true` 清提醒时间）
+**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`。日期和提醒分开：只写日期 `date:"YYYY-MM-DD"`；有具体时间用 `at:"YYYY-MM-DDTHH:MM"`（`date` 留空），列表 `when` 会返回完整日期时间；改时间用 `study_todo_update`（不要删了重加），改回只写日期用 `date:"YYYY-MM-DD", clear_at:true`；`study_todo_done` 默认标完成，传 `done:false` 可把误点的恢复为未完成并保留原时间。界面排序里只写日期的排当天最前、写了具体时间的按时间排，没写日期/提醒的排最后。
 **打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
 **错题**：`study_mistake_list` / `study_mistake_add` / `study_mistake_review` / `study_mistake_delete`
 **专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`。带任务专注：`study_focus_start` 传 `plan_id` 绑学习计划（也可 `id/keyword/text` 绑待办或 `ck_id` 绑打卡，`free:true` 为自由专注）；传 `countup:true` 用正计时（从 0 开始，不暂停就一直累计，忽略 `minutes`），不传则按 `minutes` 倒计时。结束不用留反馈；`study_focus_end` 按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划的专注记录；之后用 `study_focus_decide`（`done/again/later`）收尾。
-**课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）。课程条目含 `weeks=[生效周次]` 与 `rawWeek`（如「9-14周」「1-4周,6-8周」「每周」）；新增/修改可传 `weeks` 数组或 `rawWeek` 文本；`study_snapshot` / `/api/study/state` 会带 `week1`（第 1 周周一日期）、`currentWeek`（当前第几周）、`term`（学期名），据此只取某周实际生效的课程，不要把所有课程每周重复。
+**课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）。课程条目含 `weeks=[生效周次]` 与 `rawWeek`（如「9-14周」「1-4周,6-8周」「第5周」「每周」）；新增/修改可传 `weeks` 数组或 `rawWeek` 文本（文本支持 `1-8周`、`1-4,6-8周`、`1-8周(单)`、`每周`，留空/不传表示每周）；`study_snapshot` / `/api/study/state` 会带 `week1`（第 1 周周一日期）、`currentWeek`（当前第几周）、`term`（学期名），据此只取某周实际生效的课程，不要把所有课程每周重复。
 **目标**：`study_goal_list` / `study_goal_add` / `study_goal_update` / `study_goal_done` / `study_goal_delete`
 **学习日志**：`study_daylog_list` / `study_daylog_add`（`day` 或 `date`、`study_min`、`play_min`、`topics`、`note`、`mode`）
 **倒数日**：`study_due_add` / `study_due_update` / `study_due_delete`
@@ -78,12 +78,14 @@ POST {apiBase}/mcp                   MCP（tools/list、tools/call）
 - `review_stage_delete`：`id` / `stage_id`
 - `review_plan_ai`：`items`（批量，按 科目+章节+日期+提醒时间 去重）
 - `review_shift`：`days`（必填）/ `only_overdue` / `ids` / `include_done`
-- `todo_add` / `todo_update` / `todo_done` / `todo_delete`（均支持 `id`，查/删也可用 `keyword`/`text`）
+- `todo_add`：`text` / `date` 或 `at`；`todo_update`：`id` 或 `keyword` + 要改的 `text`/`date`/`at`（`at:""` 或 `clear_at:true` 清具体时间，`date:""` 清日期）；`todo_done`：`id` 或 `keyword` + `done`（默认 true；`done:false` 恢复未完成并清除 `doneAt`，保留原日期/提醒）；`todo_delete`：`id` 或 `keyword`
+- `todo_list` / 只读接口返回每条待办含 `date`、`at`、`done`、`doneAt`、`when`（`when` 对未来 `at` 显示完整 `YYYY-MM-DD HH:MM`）
 - `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id` 或 `keyword` + `name`；`checkin_delete`：`id`
 - `mistake_add`：`subject` / `text` / `why`；`mistake_review`：`id`；`mistake_delete`：`id`
 - `focus_start`：`minutes`（倒计时分钟数）或 `countup:true`（正计时，不暂停就一直累计，忽略 `minutes`）；四种绑定任选：不传=自由专注 / `plan_id`（或 `planId`/`review_id`）绑学习计划 / `id`/`keyword`/`text` 绑待办 / `ck_id` 绑打卡；`free:true` 强制自由专注（忽略计划与待办关键词）
 - `focus_pause` / `focus_resume` / `focus_end`（按实际经过秒数记 `sec`，暂停不计；关联计划时同步写进计划 `records` 的专注记录）/ `focus_cancel` / `focus_recall`（旧的补/改回顾接口，关联计划时同步更新计划记录）/ `focus_decide`（`done` 时绑定待办或计划会被标完成，`again` 重开一轮，`later` 只收尾）
-- `course_add`：`name` / `day`(1-7) / `start` / `end` / `place`；`course_update` / `course_delete`：`id` 或 `keyword`
+- `course_add`：`name` / `day`(1-7) / `start` / `end` / `place` + 可选 `rawWeek` 文本（如 `1-8周`、`1-4,6-8周`、`第5周`、`每周`）或 `weeks` 数组（如 `[1,2,3,5,6]`；不传表示每周）；`course_update`：`id` 或 `keyword` + 要改的字段（不传周次则保留原周次）；`course_delete`：`id` 或 `keyword`
+- `course_list` / 只读课表返回每条课程含 `weeks`、`rawWeek`；`state` 或快照中的 `week1` 用于换算某一周实际生效课程
 - `goal_add`：`title`（兼容别名 `text`）/ `why` / `steps`；`goal_update`：`id` 或 `keyword`/`title` + `add_step`/`done_step`/`status`/`why`
 - `goal_done`：`id` 或 `keyword`/`title` + `done`；`goal_delete`：`id` 或 `keyword`/`title`
 - `day_log`（别名 `daylog_add`）：`day`（或 `date`）/ `study_min` / `play_min` / `topics` / `note` / `mode`
@@ -118,3 +120,6 @@ POST {apiBase}/mcp                   MCP（tools/list、tools/call）
 6. 帮用户拆任务时，可以在 `study_review_add` 里用 `stages` 写好小阶段，或之后逐条 `study_review_stage_add`；完成一个小阶段用 `study_review_stage_toggle`（会记完成时间与 `records`）。
 7. 用户说「开始专注/正计时做某任务」时：先 `study_review_list` 找到计划 id，`study_focus_start` 传 `plan_id` + `countup:true`（正计时会一直往上累计，不暂停就不停）；结束时直接 `study_focus_end`，不需要让用户写反馈；之后需要重来用 `study_focus_decide` 的 `again`，不用再 `study_focus_start`。暂停用 `study_focus_pause` / `study_focus_resume`。桌面端「专注与统计」页也会显示该任务细节、小阶段勾选与正计时。
 8. 小阶段写入除 MCP 工具外，也可直接 POST `/api/study/review/stage_add|stage_toggle|stage_delete`（见上）；新建计划时可在 `review_add` / `study_review_plan` / 导入 JSON 的条目里带 `stages: ["看例题", "默写公式"]`。
+9. 用户说待办时间错了/想加具体时间：用 `study_todo_update` 改 `date`/`at`（或 `clear_at:true` 回到只写日期），别删掉重加；用户误点完成说恢复某条：用 `study_todo_done` 传 `done:false`，不要新建重复待办。
+10. 用户问课表为什么没课/某门课哪几周上：先读 `study_course_list` 和状态里的 `week1/currentWeek`，按 `weeks.includes(当前周)` 判断；课程本身已有 `rawWeek/weeks`，不要假设每周都上。新增/修改课程时把真实周次传给 `rawWeek` 或 `weeks`。
+11. 用户要查「今天/这周实际课表」时，用 `week1` 与当天日期算出当前周，再过滤 `day` 和 `weeks`；第 1 周周一未设置时不要臆测周次，先说明并按已有字段展示。
