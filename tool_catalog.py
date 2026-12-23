@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Sequence
 # ---------------------------------------------------------------------------
 TOOL_GROUPS: "OrderedDict[str, tuple]" = OrderedDict([
     ("待办与计划", ("todo_", "due_", "schedule_", "plan_")),
-    ("学习、专注与周报", ("day_", "focus_", "checkin_", "sprint_", "mistake_", "week_", "month_")),
+    ("学习、专注与周报", ("day_", "focus_", "checkin_", "sprint_", "mistake_", "week_", "month_", "review_")),
     ("课表与教务", ("course_", "jwgl_")),
     ("目标与记忆", ("goal_", "memory_", "persona_")),
     ("联网与文档解析", ("web_", "pdf_", "docx_", "xlsx_", "attach_")),
@@ -33,6 +33,7 @@ CHAT_PINNED: "OrderedDict[str, str]" = OrderedDict([
     ("todo_add", "记待办"),
     ("day_log", "记学习/娱乐时长和学了什么"),
     ("day_report", "查学习时长汇总"),
+    ("review_list", "查今天该复习什么"),
     ("day_brief", "查今日课表与安排"),
     ("focus_start", "开专注计时"),
     ("checkin_mark", "打卡"),
@@ -49,6 +50,7 @@ CORE_AGENT = {
     "todo_entry_add", "todo_entry_toggle",
     "due_add", "day_brief", "day_log", "day_report",
     "sprint_start", "sprint_day", "sprint_check", "sprint_report",
+    "review_list", "review_add", "review_done", "review_plan_ai",
     "checkin_list", "checkin_mark", "focus_start", "focus_recall",
     "schedule_add", "schedule_list",
     "memory_add", "memory_list", "memory_update", "memory_delete",
@@ -107,7 +109,8 @@ STABLE_CHAT_RULES = (
     "【你的能力与工具】你可以帮用户记待办、打卡、开专注、记录与汇总学习/娱乐时长、"
     "查课表和今日安排、管理日程目标、联网查资料、读写笔记文件、给自己换装换配色，以及通过插件操作 QQ 等。"
     "聊天里发表情包用 chat_sticker（气氛合适时也可以主动发一张，别连发）；"
-    "要看图片、表情包或 QQ 空间图片时用 image_see（链接/dataUrl/本地路径都行）。"
+    "要看图片、表情包或 QQ 空间图片时用 image_see（链接/dataUrl/本地路径都行）；"
+    "复习计划用 review_list 查、review_add / review_plan_ai 排、review_done 标记，和独立学习平台共用同一份数据。"
     "真正读写数据或执行命令时，系统会自动进入带完整参数和确认卡的执行模式；"
     "因此不要回答“我没有工具 / 加不进去 / 只能先存着 / 等能用了再补”，"
     "也不要让用户自己换个时间手动补记。需要确认时系统会弹出卡片，用户批准后即落库。"
@@ -150,6 +153,8 @@ STABLE_AGENT_RULES = (
     "不要在等待批准时重复发起同一写入。\n"
     "7. 有期限的小计划用 sprint_start 建立，每日打卡/进度用 sprint_check，补排或修改某一天用 sprint_day，"
     "查询连打/断档/剩余天数用 sprint_report；它和 day_log 是两笔账，不要互相写。\n"
+    "8. 复习计划用 review_list 查今天该过/逾期几条、review_add 排单条、review_plan_ai 批量帮排、"
+    "review_done 标记完成；它和独立学习平台、外部 AI 共用同一份数据，别用 shell 翻库，也别重复排同样的科目+章节+日期。\n"
     "4. 若当前工具列表里没有某个低频工具的参数，先调用 tool_describe 按名称或关键词取回参数说明，"
     "再在后续步骤调用它；tool_describe 本身不执行业务操作。\n"
     "5. 没有真实工具调用和工具返回，不得声称已经发送、已经写入、已经弹出确认卡或已经执行成功；"

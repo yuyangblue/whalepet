@@ -412,7 +412,7 @@
       <p class="muted">学习平台和桌宠共用同一份数据。除了在桌宠里直接让模型排期，也可以让别的 AI（Cursor、Claude、GPT、豆包等）通过本机接口改计划。</p>
       <div class="field" style="margin-top:12px"><label>MCP 地址（支持 MCP 的客户端直接挂这个）</label><div class="code">${esc(base)}/mcp</div></div>
       <div class="field"><label>本机 token（请求头 X-Study-Token，重置后旧的立即失效）</label><div class="code">${esc(TOKEN)}</div></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button></div></div>`;
+      <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button><button class="btn" id="ai-skill">查看 AI 接入说明</button></div></div>`;
     html += `<div class="card"><h2>接口速查</h2><div class="code">GET  ${esc(base)}/api/study/state     读取全部学习数据
 POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
 GET  ${esc(base)}/api/study/export    导出复习计划与待办
@@ -420,6 +420,14 @@ POST ${esc(base)}/api/study/import    一键导入计划 JSON
 POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
+    $('#ai-skill').onclick = async () => {
+      const r = await fetch('/study_skill.md?v=1');
+      const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
+      modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
+        <div class="code" style="max-height:340px">${esc(txt)}</div>
+        <div class="foot"><button class="btn" id="m_cancel">关闭</button></div>`);
+      $('#m_cancel').onclick = closeModal;
+    };
     $('#ai-export').onclick = async () => {
       const r = await api('GET', '/api/study/export');
       modal(`<h3>导出计划 JSON</h3><div class="code">${esc(JSON.stringify(r.plan, null, 2))}</div>

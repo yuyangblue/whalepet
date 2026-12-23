@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v249'
+APP_VERSION = 'v250'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1021,6 +1021,44 @@ AGENT_TOOLS += [
             'scope': {'type': 'string', 'enum': ['day', 'week']},
             'day': {'type': 'string', 'description': '参考日期 YYYY-MM-DD（周/日所在），留空取今天'}},
         }}},
+    # ---- v250：学习平台 · 复习计划（督促学习，与独立窗口/外部 AI 共用同一份数据） ----
+    {'type': 'function', 'function': {
+        'name': 'review_list',
+        'description': ('看复习计划：一共几条、今天该过几条、逾期几条、已完成几条，'
+                        '以及每条的科目/章节/复习日期/完成状态/备注。'
+                        '用户问「今天该复习什么/复习计划排得怎么样/有没有过期的」，'
+                        '或要按计划督促、提醒复习时先用它查。直接读本地学习库。'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'review_add',
+        'description': ('排一条复习计划（科目/章节/复习日期）。用户说「X 月 X 日复习高数第三章」'
+                        '「帮我排个复习」时用；这是写入，会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'subject': {'type': 'string', 'description': '科目，如 高数 / 英语'},
+            'chapter': {'type': 'string', 'description': '章节或主题'},
+            'date': {'type': 'string', 'description': '复习日期 YYYY-MM-DD'},
+            'priority': {'type': 'integer', 'description': '0 普通 / 1 重要 / 2 紧急'},
+            'note': {'type': 'string', 'description': '备注，如做哪几道题'}},
+            'required': ['date']}}},
+    {'type': 'function', 'function': {
+        'name': 'review_done',
+        'description': ('把一条复习计划标记完成（或重新排上）。id 从 review_list 拿。'
+                        '用户说「高数第三章复习完了」时用；写入会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '复习计划 id'},
+            'done': {'type': 'boolean', 'description': 'true 完成 / false 取消完成，默认 true'}},
+            'required': ['id']}}},
+    {'type': 'function', 'function': {
+        'name': 'review_plan_ai',
+        'description': ('一次帮用户批量排多条复习计划，按科目+章节+日期自动去重。'
+                        '用户说「帮我把这周复习排一下/按艾宾浩斯给我排/这几章每天复习一点」时用；'
+                        '先结合 review_list 看已有安排，别排重复。写入会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'items': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'subject': {'type': 'string'}, 'chapter': {'type': 'string'},
+                'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+                'priority': {'type': 'integer'}, 'note': {'type': 'string'}}}}},
+            'required': ['items']}}},
     # ---- 总表 §15：有期限小计划与每日打卡 ----
     {'type': 'function', 'function': {
         'name': 'sprint_start',
@@ -1127,6 +1165,7 @@ TOOL_TAG_SUBSET = {
     'web': ['web_search', 'web_fetch', 'notify_user'],
     'schedule': ['schedule_list', 'schedule_add', 'schedule_update', 'schedule_delete', 'notify_user'],
     'course': ['course_add', 'course_update', 'course_delete', 'day_brief', 'plan_draft', 'notify_user'],
+    'review': ['review_list', 'review_add', 'review_done', 'review_plan_ai', 'day_brief', 'notify_user'],
 }
 
 
@@ -1146,6 +1185,8 @@ TOOL_ALWAYS = {
     'chat_sticker', 'sticker_list', 'sticker_save',
     # v242：换装/衣柜随随口一句发生，记忆改写也不应受窄标签限制
     'wardrobe_list', 'pet_dress', 'memory_update',
+    # v250：复习计划随时可随口查/排/标记完成，不受窄标签过滤
+    'review_list', 'review_add', 'review_done', 'review_plan_ai',
 }
 
 
@@ -3271,13 +3312,15 @@ class Api:
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
         'mistake_check', 'mistake_week', 'memory_delete', 'memory_update',
         'sprint_start', 'sprint_day', 'sprint_check',
+        'review_add', 'review_done', 'review_plan_ai',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
     # v223：打卡创建/标记也走 Python 学习域确认卡，避免批准后误调被 Python 接管禁用的网页工具。
     LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'todo_entry_add',
                      'todo_entry_toggle', 'todo_entry_delete', 'checkin_add', 'checkin_mark',
                      'focus_start', 'focus_recall', 'plan_apply', 'day_log',
-                     'sprint_start', 'sprint_day', 'sprint_check'}
+                     'sprint_start', 'sprint_day', 'sprint_check',
+                     'review_add', 'review_done', 'review_plan_ai'}
     # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
     FILE_CONFIRM = {'file_write', 'note_append', 'sticker_save'}
     # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
@@ -3375,6 +3418,16 @@ class Api:
             verb = '打卡' if name == 'sprint_check' else '更新'
             return '%s小计划 %s：%s' % (verb, day[5:] if len(day) == 10 else day,
                                        '，'.join(bits) or '今日状态')
+        if name == 'review_add':
+            label = ' · '.join(x for x in (str(args.get('subject') or '').strip(),
+                                           str(args.get('chapter') or '').strip()) if x)
+            return '排一条复习「%s」%s' % (label or '计划',
+                                      ('（' + str(args.get('date'))[:10] + '）') if args.get('date') else '')
+        if name == 'review_done':
+            return '把复习计划标成%s' % ('完成' if args.get('done', True) else '未完成')
+        if name == 'review_plan_ai':
+            items = args.get('items') if isinstance(args.get('items'), list) else []
+            return '批量排 %d 条复习计划' % len(items)
         return '动一下学习记录（%s）' % name
 
     def _action_target(self, win=None, win_tag=None):
@@ -3828,7 +3881,8 @@ class Api:
         for k in ('text', 'name', 'date', 'at', 'clear_at', 'keyword', 'id', 'entry_id', 'minutes',
                   'blocks', 'task', 'from', 'to', 'day', 'study_min', 'play_min', 'topics',
                   'mode', 'messages', 'source',
-                  'title', 'start', 'end', 'daily', 'why', 'sid', 'active', 'done'):
+                  'title', 'start', 'end', 'daily', 'why', 'sid', 'active', 'done',
+                  'subject', 'chapter', 'priority', 'items'):
             v = args.get(k)
             if v not in (None, ''):
                 op[k] = v
@@ -5810,6 +5864,8 @@ class Api:
                      'proc_list', 'proc_log', 'proc_stop',
                      # v211：学习自述只读汇总；教务状态/刷新/关闭直跑，打开登录走确认门
                      'day_report', 'sprint_report',
+                     # v250：复习计划只读汇总（督促学习）
+                     'review_list',
                      'jwgl_open', 'jwgl_status', 'jwgl_refresh', 'jwgl_close',
                      # v234：LLBot 表情包（sticker_save 在 _tool_backend 内走确认卡）
                      'sticker_list', 'chat_sticker', 'sticker_save',
@@ -6354,6 +6410,23 @@ class Api:
                 if svc is None:
                     return {'ok': False, 'summary': '学习分域库没打开，暂时读不到小计划'}
                 return svc.sprint_report(args.get('sid'), bool(args.get('active')))
+
+            # ---- v250：复习计划读取（督促学习） ----
+            if name == 'review_list':
+                svc = self._domain_svc()
+                if svc is None:
+                    return {'ok': False, 'summary': '学习分域库没打开，暂时读不到复习计划'}
+                rp = svc.review_plans()
+                items = rp.get('items') or []
+                tk = datetime.date.today().isoformat()
+                bits = ['共 %d 条，今天该过 %d 条，逾期 %d 条，已完成 %d 条' % (
+                    len(items), rp.get('dueCount') or 0, rp.get('overdueCount') or 0,
+                    rp.get('doneCount') or 0)]
+                for r in (rp.get('due') or [])[:8]:
+                    label = ' · '.join(x for x in (r.get('subject'), r.get('chapter')) if x) or '复习'
+                    late = '，已逾期' if r.get('date') and r['date'] < tk else ''
+                    bits.append('- %s（%s%s）' % (label, r.get('date') or '未定日期', late))
+                return {'ok': True, 'summary': '\n'.join(bits), 'data': rp}
 
             # ---- v211：教务课表 ----
             if name == 'jwgl_status':

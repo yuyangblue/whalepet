@@ -11019,6 +11019,20 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     return add;
   }
 
+  // v250：独立补种「复习提醒」任务（不碰 schedSeedV，避免与 v247 的 offPeak 补丁交织）
+  function schedSeedReview() {
+    const list = schedList();
+    if (list.some(r => r && r.title === '复习提醒')) return 0;
+    list.push(schedNorm({
+      title: '复习提醒', kind: 'daily', time: '19:00', catchUp: true,
+      action: 'say',
+      prompt: (PURE.reviewRemindTaskPrompt ? PURE.reviewRemindTaskPrompt()
+        : '先调用 review_list 查今天该过和逾期的复习计划，有就用两三句提醒主人，没有就别硬找话说。')
+    }));
+    saveDB();
+    return 1;
+  }
+
   window.__schedState = function () {
     return { rules: schedList().map(r => ({ id: r.id, title: r.title, kind: r.kind, action: r.action,
                                             op: r.op || '', time: r.time || '', days: r.days || [],
@@ -11059,7 +11073,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
              lastAt: p.lastAt || 0, said: (p.said || []).slice() };
   };
   window.__schedBoot = function () {
-    const n = schedSeed();
+    const n = schedSeed() + schedSeedReview();
     if (window.__mindBoot) window.__mindBoot();
     return schedTick() + n;
   };
@@ -14894,6 +14908,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     // 久坐/上课/待办三条提醒 v119 起由调度器统一驱动（规则表 DB.sched）
     // 种子放在 __schedBoot 里，等原生数据读完再种，免得被 data.json 顶掉
     schedSeed();
+    schedSeedReview();
     schedTick();
     setTimeout(() => { if (window.__mindBoot) window.__mindBoot(); }, 2500);
     setInterval(schedTick, 20000);

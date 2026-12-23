@@ -1501,10 +1501,15 @@
   var FRIEND_DIGEST_PROMPT = '每天这一次，主动看看 QQ 空间好友们最近发了什么：先调用 qq_qzone_friends（count=8）查好友最近动态，再用自己的语气挑 1～6 条跟主人说清谁发了什么、配图或转发大意，像平时聊天分享，别只念工具结果。如果没看到可见动态或工具失败就如实说，不要编。这次回复会直接显示给主人：不要调用 notify_user，也不要只说“我去看看”。';
   function friendDigestTaskPrompt() { return FRIEND_DIGEST_PROMPT; }
 
+  /* v250：每天固定时段主动督促复习的定时任务提示（调度种子用，<=300 字）。 */
+  var REVIEW_REMIND_PROMPT = '每天这一次，主动督促主人复习：先调用 review_list 看复习计划里今天该过几条、逾期几条、都是哪些科目章节。如果有今天到期或逾期的，用两三句像平时聊天那样提醒主人今天要过哪几样、哪些已经拖了，问一句要不要现在就开始；别列长清单、别念工具结果。如果今天没有到期也没有逾期，就别硬找话说，只回一句很短的“今天没有要复习的”之类即可。这次回复会直接显示给主人：不要调用 notify_user，也不要说“我去看看”。';
+  function reviewRemindTaskPrompt() { return REVIEW_REMIND_PROMPT; }
+
   return {
     RHYTHM: RHYTHM,
     greetDue: greetDue,
     friendDigestTaskPrompt: friendDigestTaskPrompt,
+    reviewRemindTaskPrompt: reviewRemindTaskPrompt,
     studyAnswerToLog: studyAnswerToLog,
     proactivePick: proactivePick,
     rhythmState: rhythmState,
