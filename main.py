@@ -97,6 +97,7 @@ except Exception:      # 文档取字；缺了 file_read 仍能读纯文本
 # v193：更新器 / 静态服务 / WHU 接收桥 / 教务导入拆为独立模块（路径与日志在调用处注入）。
 import updater
 import static_server
+import study_hub
 import whu_bridge
 import jwgl_import
 from updater import (_install_dir, _ver_key, _url_mirrors,
@@ -591,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v247'
+APP_VERSION = 'v248'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -2651,6 +2652,7 @@ class Api:
                 _dbg('[domain] open fail %r' % (e,))
         # v183：学习域（待办/提醒/今晚计划）的业务读写搬进 Python
         self._dsvc = None
+        self._study_hub = None
         self._data_obj = {}
         self._pending_sync = {}
         # v183：往主窗推数据的进行中计数。退出前要等它归零再销毁窗口，
@@ -5676,6 +5678,80 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:160]}
 
+    def study_open(self):
+        '''v247：拉起独立学习平台窗口（同一个 exe 带 --study 参数，独立进程，共享 domain.db）。'''
+        try:
+            if getattr(sys, 'frozen', False):
+                cmd = [sys.executable, '--study']
+            else:
+                cmd = [sys.executable, os.path.abspath(BASE / 'study_platform.py')]
+            flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+            subprocess.Popen(cmd, creationflags=flags, close_fds=True)
+            return {'ok': True, 'summary': '打开学习平台了'}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def study_shortcut(self, create=True):
+        '''v247：在桌面创建/删除「鲸鱼娘 · 学习平台」快捷方式（指向 --study 模式）。'''
+        try:
+            desktop = Path(os.path.join(os.environ.get('USERPROFILE') or '', 'Desktop'))
+            lnk = desktop / '鲸鱼娘 · 学习平台.lnk'
+            if not create:
+                if lnk.exists():
+                    lnk.unlink()
+                return {'ok': True, 'created': False, 'path': str(lnk)}
+            if getattr(sys, 'frozen', False):
+                target, args, workdir = sys.executable, '--study', str(Path(sys.executable).parent)
+            else:
+                target, args, workdir = sys.executable, '"%s"' % str(BASE / 'study_platform.py'), str(BASE)
+            ps = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\'%s\');'
+                  '$s.TargetPath=\'%s\';$s.Arguments=\'%s\';$s.WorkingDirectory=\'%s\';'
+                  '$s.IconLocation=\'%s,0\';$s.Save()') % (
+                str(lnk).replace("'", "''"), target.replace("'", "''"),
+                args.replace("'", "''"), workdir.replace("'", "''"), target.replace("'", "''"))
+            subprocess.run(['powershell', '-NoProfile', '-Command', ps],
+                           capture_output=True, timeout=10)
+            return {'ok': True, 'created': True, 'path': str(lnk)}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)[:160]}
+
+    def study_api_info(self):
+        '''v246：学习平台对外接口信息（本机地址、token、MCP 地址）。token 只给本机主窗看。'''
+        hub = getattr(self, '_study_hub', None)
+        if hub is None or self._domain_store is None:
+            return {'ok': False, 'err': '学习平台接口未启用'}
+        port = self._port or 18761
+        base = 'http://127.0.0.1:%d' % port
+        return {'ok': True, 'token': hub.token, 'port': port,
+                'base': base, 'mcp': base + '/mcp',
+                'snapshot': base + '/api/study/snapshot',
+                'apply': base + '/api/study/apply',
+                'export': base + '/api/study/export',
+                'import': base + '/api/study/import',
+                'tools': [t['name'] for t in study_hub.MCP_TOOLS]}
+
+    def study_api_token_reset(self):
+        '''v246：重置本机学习平台 token（旧的立即失效）。'''
+        hub = getattr(self, '_study_hub', None)
+        if hub is None:
+            return {'ok': False, 'err': '学习平台接口未启用'}
+        hub.token = study_hub.rotate_token(self._app_dir())
+        return self.study_api_info()
+
+    def study_plan_export(self):
+        '''v246：导出学习计划 JSON（给外部 AI 参考或备份）。'''
+        hub = getattr(self, '_study_hub', None)
+        if hub is None:
+            return {'ok': False, 'err': '学习平台接口未启用'}
+        return {'ok': True, 'plan': hub.export_plan()}
+
+    def study_plan_import(self, plan):
+        '''v246：幂等合入一份学习计划 JSON（外部 AI 生成后由主窗一键导入）。'''
+        hub = getattr(self, '_study_hub', None)
+        if hub is None:
+            return {'ok': False, 'err': '学习平台接口未启用'}
+        return hub.import_plan(plan)
+
     def domain_status(self):
         '''调试/诊断用：看分域库每个域迁移了几条、数量是否对得上。'''
         try:
@@ -7940,7 +8016,15 @@ def main():
         except Exception as e:
             _dbg(f'[plugins] 宿主初始化失败 {e!r}')
             PLUGIN_HOST = None
-    port = static_server.start_local_server(BASE, logger=_dbg)
+    if app_api._dsvc is not None:
+        try:
+            app_api._study_hub = study_hub.StudyHub(app_api._dsvc, _app_dir())
+            _dbg('[study] 学习平台 API / MCP 已挂载，token=%s' % app_api._study_hub.token[:6] + '…')
+        except Exception as e:
+            _dbg('[study] 学习平台接口初始化失败 %r' % (e,))
+    port = static_server.start_local_server(BASE, logger=_dbg,
+        api_handler=(getattr(app_api, '_study_hub', None).handle
+                     if getattr(app_api, '_study_hub', None) is not None else None))
     app_api._port = port
     _dbg('http server on 127.0.0.1:%d  BASE=%s' % (port, BASE))
     mini0 = bool(st.get('collapsed'))
@@ -8065,5 +8149,9 @@ def main():
     webview.start(debug=False, gui='edgechromium', private_mode=False, storage_path=str(WV2_PROFILE))
 
 if __name__ == '__main__':
-    main()
+    if '--study' in sys.argv:
+        import study_platform
+        study_platform.main()
+    else:
+        main()
 

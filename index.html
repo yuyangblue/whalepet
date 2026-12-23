@@ -258,6 +258,7 @@
             <button class="drz-row off" data-sub="tasks"><s class="drz-dot d3"></s><span>任务与审批</span><em id="moreTaskS">—</em></button>
             <button class="drz-row off" data-sub="files"><s class="drz-dot d2"></s><span>文件与搜索</span><em id="moreFilesS">—</em></button>
             <button class="drz-row off" data-sub="plugins"><s class="drz-dot d2"></s><span>插件</span><em id="morePlugS">—</em></button>
+            <button class="drz-row" data-sub="study"><s class="drz-dot d1"></s><span>学习平台</span><em>打开</em></button>
             <button class="drz-row" data-sub="rest"><s class="drz-dot d2"></s><span>休息提醒</span><em id="moreRestS">开</em></button>
             <button class="drz-row" data-sub="startup"><s class="drz-dot d3"></s><span>开机自启</span><em id="moreAutoS">—</em></button>
             <button class="drz-row" data-sub="update"><s class="drz-dot d1"></s><span>更新</span><em id="moreUpdS">—</em></button>
@@ -498,6 +499,15 @@
             <label class="swrow"><input type="checkbox" id="swWeather"><span>显示天气</span><em>时钟下方显示当前天气</em></label>
             <label class="swrow"><input type="checkbox" id="swIdle"><span>待机表演</span><em>闲着时轮播小动作</em></label>
             <div id="restTip" class="hint">改完立刻生效，存在本地</div>
+          </div>
+
+          <div class="sub" data-sub="study">
+            <button class="subback" data-back="1">‹ 返回</button>
+            <div class="mind-head"><b>学习平台</b></div>
+            <div class="pp-hint">任务、复习计划、打卡、错题、专注、课表目标的完整版都在这里，和桌宠共用同一份数据，也可以让外部 AI 改计划。</div>
+            <div class="mind-row"><button class="pp-btn" id="studyOpen">打开学习平台</button></div>
+            <div class="mind-row"><button class="pp-btn" id="studyShortcut">创建桌面快捷方式</button></div>
+            <div class="hint subnote" id="studyApiHint"></div>
           </div>
 
           <div class="sub" data-sub="startup">
@@ -938,7 +948,7 @@
 <script src="pure.js?b=31"></script>
 <script src="webui/chat-view.js?b=31"></script>
 <script src="data.js?b=1"></script>
-<script src="app.js?b=327"></script>
+<script src="app.js?b=328"></script>
 </body>
 </html>
 

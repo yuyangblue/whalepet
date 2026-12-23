@@ -5007,6 +5007,7 @@
     if (name === 'plugins') renderPlugins();
     if (name === 'rest') syncRestSwitches();
     if (name === 'startup') syncAutoSwitch();
+    if (name === 'study') syncStudyPanel();
     if (name === 'update') refreshUpdate();
     if (name === 'note') {
       renderNotes();
@@ -5835,6 +5836,22 @@
   }
 
 
+  function syncStudyPanel() {
+    const hint = $('studyApiHint');
+    if (!hint) return;
+    const a = api();
+    if (a && typeof a.study_api_info === 'function') {
+      try {
+        const r = a.study_api_info();
+        if (r && r.ok) {
+          hint.textContent = '本机接口 ' + r.base + ' · MCP ' + r.mcp + ' · token ' + String(r.token || '').slice(0, 8) + '…（完整 token 在学习平台「AI 与外部接入」里看）';
+          return;
+        }
+      } catch (err) { /* ignore */ }
+    }
+    hint.textContent = '学习平台接口未就绪，重启桌宠后可用。';
+  }
+
   function bindMore() {
     const menu = $('moreMenu'), body = $('moreBody');
     // 记事本里改完直接切走也算保存，不用每次记着点按钮
@@ -5908,6 +5925,27 @@
           showBubble('用记事本打开它了', 1800);
         } else {
           showBubble('这个版本打不开文件', 1600);
+        }
+        return;
+      }
+      if (e.target.closest('#studyOpen')) {
+        const a = api();
+        if (a && typeof a.study_open === 'function') {
+          const r = a.study_open();
+          showBubble(r && r.ok === false ? ('打不开：' + (r.err || '原因不明')) : '打开学习平台了', 1800);
+        } else {
+          showBubble('这个版本还没有学习平台', 1800);
+        }
+        return;
+      }
+      if (e.target.closest('#studyShortcut')) {
+        const a = api();
+        if (a && typeof a.study_shortcut === 'function') {
+          const r = a.study_shortcut(true);
+          showBubble(r && r.ok === false ? ('没建成：' + (r.err || '原因不明'))
+            : ('桌面快捷方式已建好' + (r && r.path ? '：' + r.path : '')), 2400);
+        } else {
+          showBubble('这个版本建不了快捷方式', 1800);
         }
         return;
       }

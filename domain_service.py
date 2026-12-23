@@ -30,12 +30,14 @@ PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply'
             'due_add', 'due_update', 'due_delete',
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
             'mistake_add', 'mistake_delete', 'mistake_review',
-            'checkin_add', 'checkin_mark',
+            'checkin_add', 'checkin_mark', 'checkin_delete',
             'schedule_add', 'schedule_update', 'schedule_delete',
             'goal_add', 'goal_update',
             'persona_set', 'persona_undo', 'aff_sync',
             'day_log', 'diary_save',
-            'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report')
+            'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report',
+            # v246：学习平台 · 复习计划域（手动排期日历 + AI 批量排期）
+            'review_add', 'review_update', 'review_done', 'review_delete', 'review_plan_ai')
 
 _AT_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
 _SHORT_AT_RE = re.compile(r'^(\d{1,2}):([0-5]\d)$')
@@ -940,9 +942,33 @@ class DomainService:
             'ended': ended_view,
             'cks': cks,
             'sprints': self.sprint_overview(tk),
+            'reviewPlans': self.review_plans(tk),
             'coursesToday': courses_today,
             'revs': self.revs(),
             'source': 'python',
+        }
+
+    # ---------- 复习计划（v246 学习平台） ----------
+    def review_plans(self, today=None):
+        """返回复习计划列表及今日/逾期统计；日期升序，未完成优先。"""
+        tk = today or today_key()
+        items = [dict(x) for x in self._list('review_plans') if isinstance(x, dict)]
+        for r in items:
+            r['done'] = bool(r.get('done'))
+            r.setdefault('subject', '')
+            r.setdefault('chapter', '')
+            r.setdefault('date', '')
+            r.setdefault('note', '')
+            r.setdefault('priority', 0)
+        items.sort(key=lambda r: (r['done'], str(r.get('date') or '9999'), str(r.get('subject') or '')))
+        due = [r for r in items if not r['done'] and r['date'] and r['date'] <= tk]
+        overdue = [r for r in items if not r['done'] and r['date'] and r['date'] < tk]
+        return {
+            'items': items,
+            'due': due,
+            'dueCount': len(due),
+            'overdueCount': len(overdue),
+            'doneCount': sum(1 for r in items if r['done']),
         }
 
     # ---------- 写入 ----------
@@ -2037,6 +2063,33 @@ class DomainService:
                 'sync': [{'domain': 'checkin_tasks', 'items': items, 'rev': rev1, 'kind': 'checkin_mark'},
                          {'domain': 'checkins', 'items': merged, 'rev': rev2, 'kind': 'checkin_mark'}]}
 
+    def _op_checkin_delete(self, op):
+        cid = str(op.get('id') or '').strip()
+        items = self._list('checkin_tasks')
+        hit = next((c for c in items if str(c.get('id') or '') == cid), None)
+        if hit is None:
+            return {'ok': False, 'err': '没找到这个打卡任务', 'summary': '没找到这个打卡任务'}
+        items = [c for c in items if str(c.get('id') or '') != cid]
+        rev1 = self._save_domain('checkin_tasks', items, 'checkin_delete', op.get('op_id'))
+        # 重算 checkins 合并表：只保留还存在的任务打过的日子
+        merged = {}
+        for x in items:
+            for k, v in (x.get('days') or {}).items():
+                if v:
+                    merged[k] = True
+        rev2 = 0
+        try:
+            saved = self.store.replace_domain('checkins', merged, source='learn_apply',
+                                              action='checkin_delete',
+                                              note=str(op.get('op_id') or '')[:40], bump=True)
+            rev2 = int(saved.get('version') or 0)
+        except Exception:
+            pass
+        return {'ok': True, 'summary': '删掉了打卡「%s」' % str(hit.get('name') or ''),
+                'data': {'id': cid},
+                'sync': [{'domain': 'checkin_tasks', 'items': items, 'rev': rev1, 'kind': 'checkin_delete'},
+                         {'domain': 'checkins', 'items': merged, 'rev': rev2, 'kind': 'checkin_delete'}]}
+
     # ---------- v211：每日学习自述（总表第 14 节） ----------
     @staticmethod
     def _daylog_row(day, raw=None):
@@ -3039,3 +3092,130 @@ class DomainService:
         out = plan_evening(ctx)
         out['source'] = 'python'
         return out
+
+    # ---------- 复习计划写入 handler（v246 学习平台） ----------
+    @staticmethod
+    def _review_norm(op):
+        """把一条复习计划输入规范成存储记录；返回 (record, err)。"""
+        subject = str(op.get('subject') or '').strip()[:24]
+        chapter = str(op.get('chapter') or '').strip()[:60]
+        date = str(op.get('date') or '').strip()[:10]
+        if not subject and not chapter:
+            return None, '科目或章节至少填一个'
+        if date and parse_day(date) is None:
+            return None, '复习日期格式不对（要 YYYY-MM-DD）'
+        try:
+            priority = max(0, min(2, int(op.get('priority') or 0)))
+        except (TypeError, ValueError):
+            priority = 0
+        rec = {
+            'id': str(op.get('id') or '').strip() or new_id('rp'),
+            'subject': subject,
+            'chapter': chapter,
+            'date': date,
+            'note': str(op.get('note') or '').strip()[:200],
+            'priority': priority,
+            'done': bool(op.get('done')),
+            'doneAt': str(op.get('doneAt') or ''),
+            'at': str(op.get('at') or datetime.now().isoformat(timespec='milliseconds')),
+        }
+        return rec, None
+
+    def _op_review_add(self, op):
+        rec, err = self._review_norm(op)
+        if err:
+            return {'ok': False, 'err': err, 'summary': err}
+        items = self._list('review_plans')
+        items.append(rec)
+        rev = self._save_domain('review_plans', items, 'review_add', op.get('op_id'))
+        label = ' · '.join(x for x in (rec['subject'], rec['chapter']) if x)
+        summary = '排了复习「%s」%s' % (label, ('（' + rec['date'] + '）') if rec['date'] else '')
+        return {'ok': True, 'summary': summary, 'data': {'id': rec['id'], 'item': rec},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_add'}}
+
+    def _op_review_update(self, op):
+        rid = str(op.get('id') or '').strip()
+        items = self._list('review_plans')
+        hit = next((r for r in items if r.get('id') == rid), None)
+        if hit is None:
+            return {'ok': False, 'err': '没找到这条复习计划', 'summary': '没找到这条复习计划'}
+        patch = {k: v for k, v in op.items() if k in ('subject', 'chapter', 'date', 'note', 'priority', 'done')}
+        norm, err = self._review_norm(dict(hit, **patch))
+        if err:
+            return {'ok': False, 'err': err, 'summary': err}
+        norm['id'] = rid
+        norm['at'] = hit.get('at') or norm['at']
+        norm['doneAt'] = hit.get('doneAt') or ''
+        if 'done' in patch and bool(patch['done']) != bool(hit.get('done')):
+            norm['doneAt'] = datetime.now().isoformat(timespec='milliseconds') if norm['done'] else ''
+        idx = items.index(hit)
+        items[idx] = norm
+        rev = self._save_domain('review_plans', items, 'review_update', op.get('op_id'))
+        return {'ok': True, 'summary': '改好了复习计划', 'data': {'id': rid, 'item': norm},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_update'}}
+
+    def _op_review_done(self, op):
+        rid = str(op.get('id') or '').strip()
+        items = self._list('review_plans')
+        hit = next((r for r in items if r.get('id') == rid), None)
+        if hit is None:
+            return {'ok': False, 'err': '没找到这条复习计划', 'summary': '没找到这条复习计划'}
+        done = bool(op.get('done', True))
+        hit['done'] = done
+        hit['doneAt'] = datetime.now().isoformat(timespec='milliseconds') if done else ''
+        rev = self._save_domain('review_plans', items, 'review_done', op.get('op_id'))
+        label = ' · '.join(x for x in (hit.get('subject'), hit.get('chapter')) if x)
+        return {'ok': True, 'summary': ('复习完成：' if done else '重新排上：') + label,
+                'data': {'id': rid, 'done': done},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_done'}}
+
+    def _op_review_delete(self, op):
+        rid = str(op.get('id') or '').strip()
+        items = self._list('review_plans')
+        hit = next((r for r in items if r.get('id') == rid), None)
+        if hit is None:
+            return {'ok': False, 'err': '没找到这条复习计划', 'summary': '没找到这条复习计划'}
+        items = [r for r in items if r.get('id') != rid]
+        rev = self._save_domain('review_plans', items, 'review_delete', op.get('op_id'))
+        return {'ok': True, 'summary': '删掉了这条复习计划', 'data': {'id': rid},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_delete'}}
+
+    def _op_review_plan_ai(self, op):
+        """AI 批量排期：一次落多条复习计划，按 (subject, chapter, date) 去重。
+
+        这是「让 AI 帮我安排复习」和外部 AI 改计划的统一入口；单条也走同一套
+        op_id 幂等与域版本，不会出现重复排期或覆盖别的窗口的改动。
+        """
+        raw_items = op.get('items')
+        if not isinstance(raw_items, list) or not raw_items:
+            return {'ok': False, 'err': '没有要排的复习条目', 'summary': '没有要排的复习条目'}
+        if len(raw_items) > 60:
+            return {'ok': False, 'err': '一次最多排 60 条', 'summary': '一次最多排 60 条'}
+        items = self._list('review_plans')
+        seen = {(str(r.get('subject') or ''), str(r.get('chapter') or ''), str(r.get('date') or ''))
+                for r in items}
+        added, skipped = [], 0
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                continue
+            rec, err = self._review_norm(raw)
+            if err:
+                continue
+            key = (rec['subject'], rec['chapter'], rec['date'])
+            if key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            rec['id'] = new_id('rp')
+            items.append(rec)
+            added.append({'id': rec['id'], 'subject': rec['subject'],
+                          'chapter': rec['chapter'], 'date': rec['date']})
+        if not added:
+            return {'ok': True, 'already': True, 'added': [], 'skipped': skipped,
+                    'data': {'added': [], 'skipped': skipped},
+                    'summary': '这些复习安排都已经存在，没有重复加'}
+        rev = self._save_domain('review_plans', items, 'review_plan_ai', op.get('op_id'))
+        return {'ok': True, 'summary': '排了 %d 条复习计划%s' % (
+                    len(added), ('，跳过 %d 条重复' % skipped) if skipped else ''),
+                'data': {'added': added, 'skipped': skipped},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_plan_ai'}}

@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""鲸鱼娘 · 独立学习平台（v247，阶段 2）
+
+一个独立的桌面窗口（可由桌宠按钮拉起、也可桌面快捷方式单独打开，
+桌宠不在时也能独立运行）。与桌宠共用同一份 domain.db：
+
+- 读：GET /api/study/state（6 大模块完整数据）
+- 写：POST /api/study/apply（全部汇聚到 DomainService.apply，幂等/域版本/回执）
+
+启动方式：
+    python main.py --study          # 桌宠 exe 带 --study 参数进入本模式
+    python study_platform.py        # 源码直接跑，便于调试
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+
+def _res_dir():
+    meipass = getattr(sys, "_MEIPASS", None)
+    return Path(meipass) if meipass else Path(__file__).resolve().parent
+
+
+BASE = _res_dir()
+
+
+def _app_dir() -> Path:
+    """与 main.py 完全一致的存档目录约定，保证双进程共享同一份 domain.db。"""
+    if getattr(sys, 'frozen', False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / 'portable.mode').exists():
+            return exe_dir / 'data'
+        return Path(os.environ.get('APPDATA') or Path.home()) / 'WhalePet'
+    return Path(os.environ.get('APPDATA') or Path.home()) / 'WhalePet'
+
+
+def main():
+    import webview
+    import static_server
+    import study_hub
+    from domain_store import DomainStore
+    from domain_service import DomainService
+
+    app_dir = _app_dir()
+    try:
+        app_dir.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    store = DomainStore(app_dir / 'domain.db', data_path=app_dir / 'data.json')
+    svc = DomainService(store, data_provider=lambda: {})
+    hub = study_hub.StudyHub(svc, app_dir)
+
+    port = static_server.start_local_server(BASE, api_handler=hub.handle, preferred_port=18761)
+    hub.port = port
+    url = 'http://127.0.0.1:%d/study.html?v=%d' % (port, int(time.time()))
+
+    win = webview.create_window('鲸鱼娘 · 学习平台', url=url, width=1160, height=780,
+                                min_size=(860, 620), resizable=True, frameless=False,
+                                background_color='#f5f8ff')
+    _dbg = lambda m: None
+    threading.Thread(target=lambda: (time.sleep(0.6),
+        webview.windows and _dbg('study platform ready')), daemon=True).start()
+    webview.start(debug=False, gui='edgechromium', private_mode=False,
+                  storage_path=str(app_dir / 'study_wv2'))
+
+
+if __name__ == '__main__':
+    main()

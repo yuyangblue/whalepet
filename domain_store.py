@@ -187,6 +187,8 @@ DOMAINS = (
     # v242：人格日记独立存 diary 域（key=YYYY-MM-DD），不再混进长期记忆/memory.md。
     # 这样「它记得的事」只放长期事实，睡前日记不会被当成 episode 召回。
     DomainSpec("diary", ("diary",), "map"),
+    # v246：学习平台 · 复习计划（手动排期日历 + AI 批量排期），与桌宠/外部 AI 共用同一份数据。
+    DomainSpec("review_plans", ("reviewPlans",), "list", "id"),
 )
 SPECS = {s.name: s for s in DOMAINS}
 

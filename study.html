@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鲸鱼娘 · 学习平台</title>
+<link rel="stylesheet" href="study.css?v=1">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">鲸</div>
+      <div class="brand-tx"><b>学习平台</b><span>与桌宠数据互通</span></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-i on" data-v="review"><i>▦</i><span>复习计划</span><em id="nav-review"></em></button>
+      <button class="nav-i" data-v="todo"><i>☑</i><span>任务与待办</span><em id="nav-todo"></em></button>
+      <button class="nav-i" data-v="checkin"><i>◉</i><span>打卡与习惯</span><em id="nav-checkin"></em></button>
+      <button class="nav-i" data-v="mistake"><i>✎</i><span>错题本</span><em id="nav-mistake"></em></button>
+      <button class="nav-i" data-v="focus"><i>◷</i><span>专注与统计</span><em id="nav-focus"></em></button>
+      <button class="nav-i" data-v="plan"><i>▤</i><span>课表与目标</span><em id="nav-plan"></em></button>
+      <button class="nav-i" data-v="ai"><i>✦</i><span>AI 与外部接入</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="today" id="side-today"></div>
+      <button class="theme-btn" id="theme-btn" title="切换明暗">◐ 暗色</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="top-l"><h1 id="view-title">复习计划</h1><span class="sub" id="view-sub"></span></div>
+      <div class="top-r">
+        <span class="sync" id="sync">同步中…</span>
+        <button class="btn ghost" id="refresh-btn" title="刷新">↻</button>
+      </div>
+    </header>
+
+    <section class="stats" id="stats"></section>
+    <section class="view" id="view"></section>
+  </main>
+</div>
+
+<div class="modal-mask" id="modal" hidden><div class="modal" id="modal-box"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script src="study.js?v=1"></script>
+</body>
+</html>

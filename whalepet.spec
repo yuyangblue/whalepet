@@ -31,6 +31,11 @@ a = Analysis(
         (str(BASE / "app.js"), "."),
         # v237：静态数据表从 app.js 抽出，需随包加载
         (str(BASE / "data.js"), "."),
+        # v247：独立学习平台入口与前端（--study 参数启动独立窗口，共享 domain.db）
+        (str(BASE / "study_platform.py"), "."),
+        (str(BASE / "study.html"), "."),
+        (str(BASE / "study.css"), "."),
+        (str(BASE / "study.js"), "."),
         # v169：Vue 消息流构建产物，独立目录随包离线加载
         (str(BASE / "webui"), "webui"),
         # 内置能力包（v128）：QQ / 微信消息桥，运行时按用户勾选加载
@@ -51,6 +56,8 @@ a = Analysis(
         # v193：从 main.py 拆出的四个子系统（顶层 import 已能静态分析，这里按本仓约定显式列全）
         "updater",
         "static_server",
+        "study_hub",
+        "study_platform",
         "whu_bridge",
         "jwgl_import",
         "pypdf",
