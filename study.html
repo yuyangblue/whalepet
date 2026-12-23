@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>鲸鱼娘 · 学习平台</title>
+<script>(function(){var m='auto';try{m=localStorage.getItem('study-theme')||'auto';}catch(e){}var d=m==='dark'||(m==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');})();</script>
 <link rel="stylesheet" href="study.css?v=5">
 </head>
 <body>
@@ -25,7 +26,7 @@
     </nav>
     <div class="side-foot">
       <div class="today" id="side-today"></div>
-      <button class="theme-btn" id="theme-btn" title="切换明暗">◐ 暗色</button>
+      <button class="theme-btn" id="theme-btn" title="点击切换：跟随系统 → 暗色 → 浅色">◐ 跟随系统</button>
     </div>
   </aside>
 
@@ -45,6 +46,6 @@
 
 <div class="modal-mask" id="modal" hidden><div class="modal" id="modal-box"></div></div>
 <div class="toast" id="toast" hidden></div>
-<script src="study.js?v=5"></script>
+<script src="study.js?v=6"></script>
 </body>
 </html>

@@ -680,17 +680,30 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     b.classList.add('on'); VIEW = b.dataset.v; render();
   });
   $('#refresh-btn').onclick = refresh;
+  // 主题：auto（默认，跟随系统）/ dark / light，三态循环
+  let THEME_MODE = 'auto';
+  try { THEME_MODE = localStorage.getItem('study-theme') || 'auto'; } catch (e) {}
+  const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyTheme() {
+    const dark = THEME_MODE === 'dark' || (THEME_MODE === 'auto' && !!(darkMQ && darkMQ.matches));
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const btn = $('#theme-btn');
+    if (btn) {
+      btn.textContent = THEME_MODE === 'auto' ? '◐ 跟随系统' : (dark ? '◐ 暗色' : '☀ 浅色');
+      btn.title = '点击切换：跟随系统 → 暗色 → 浅色';
+    }
+  }
   $('#theme-btn').onclick = () => {
-    const cur = document.documentElement.getAttribute('data-theme');
-    const next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    $('#theme-btn').textContent = next === 'dark' ? '◐ 浅色' : '◐ 暗色';
-    try { localStorage.setItem('study-theme', next); } catch (e) {}
+    THEME_MODE = THEME_MODE === 'auto' ? 'dark' : (THEME_MODE === 'dark' ? 'light' : 'auto');
+    try { localStorage.setItem('study-theme', THEME_MODE); } catch (e) {}
+    applyTheme();
   };
-  try {
-    const th = localStorage.getItem('study-theme');
-    if (th === 'dark') { document.documentElement.setAttribute('data-theme', 'dark'); $('#theme-btn').textContent = '◐ 浅色'; }
-  } catch (e) {}
+  if (darkMQ) {
+    const onSysChange = () => { if (THEME_MODE === 'auto') applyTheme(); };
+    if (darkMQ.addEventListener) darkMQ.addEventListener('change', onSysChange);
+    else if (darkMQ.addListener) darkMQ.addListener(onSysChange);
+  }
+  applyTheme();
   $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
 
   refresh();
