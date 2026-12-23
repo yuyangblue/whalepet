@@ -32,7 +32,7 @@ MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支
 - `study_review_plan`：**批量排学习计划**，传 `items` 数组，按「科目+章节+日期+提醒时间」自动去重（同一天同一章想排两轮，给不同 `at` 即可）
 - `study_review_shift`：**批量调整日期**。`days` 整数可负，默认所有未完成整体平移；`only_overdue:true` 只把逾期未完成的顺延到「今天+days」（`days:0` = 一键顺延到今天）；`ids` 限定条目；`include_done:true` 才带上已完成
 
-**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`
+**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`（`study_todo_done` 默认标完成，传 `done:false` 可恢复为未完成；`study_todo_update` 可改 `date`/`at`，`clear_at:true` 清提醒时间）
 **打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
 **错题**：`study_mistake_list` / `study_mistake_add` / `study_mistake_review` / `study_mistake_delete`
 **专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`。带任务专注：`study_focus_start` 传 `plan_id` 绑学习计划（也可 `id/keyword/text` 绑待办或 `ck_id` 绑打卡，`free:true` 为自由专注）；传 `countup:true` 用正计时（从 0 开始，不暂停就一直累计，忽略 `minutes`），不传则按 `minutes` 倒计时。结束不用留反馈；`study_focus_end` 按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划的专注记录；之后用 `study_focus_decide`（`done/again/later`）收尾。

@@ -309,12 +309,21 @@
     return courseActiveInWeek(c, week);
   }
   // 待办按时间排序：有具体提醒用提醒时间，否则用日期当天末尾，没有日期排最后
-  function todoSortKey(t) {
+  // 待办时间归一：at 里的日期/时间优先，其次 date；不补 23:59 这类假时间
+  function todoDateTime(t) {
     const at = String((t && t.at) || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at)) return at.slice(0, 16).replace('T', ' ');
-    const d = String((t && t.date) || '').trim() || at.slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d + ' 23:59';
-    return '9999-99-99 99:99';
+    const d = String((t && t.date) || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at)) return { day: at.slice(0, 10), hm: at.slice(11, 16) };
+    if (/^\d{2}:\d{2}/.test(at) && /^\d{4}-\d{2}-\d{2}$/.test(d)) return { day: d, hm: at.slice(0, 5) };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return { day: d, hm: '' };
+    if (/^\d{4}-\d{2}-\d{2}/.test(at)) return { day: at.slice(0, 10), hm: '' };
+    return { day: '', hm: '' };
+  }
+  function todoSortKey(t) {
+    const x = todoDateTime(t);
+    if (!x.day) return '9999-99-99 99:99';
+    // 只写日期的当天排最前（相当于当天 00:00，不是 23:59）；写了具体时间的按时分排
+    return x.day + ' ' + (x.hm || '');
   }
   function sortTodosByTime(list, mode) {
     const arr = list.slice();
@@ -324,7 +333,7 @@
     const undated = arr.filter(t => todoSortKey(t) === NONE);
     const dir = mode === 'time-desc' ? -1 : 1;
     dated.sort((a, b) => dir * todoSortKey(a).localeCompare(todoSortKey(b)));
-    return dated.concat(undated); // 没写时间的永远排在最后
+    return dated.concat(undated); // 没写日期/提醒的永远排在最后
   }
   function weekdayOf(dateStr) {
     if (!dateStr) return '';
@@ -514,6 +523,25 @@
       else if (res) toast(res.err || res.summary || '保存失败');
     };
   }
+  function todoForm(r) {
+    const x = todoDateTime(r);
+    modal(`<h3>改待办</h3>
+      <div class="field"><label>内容</label><input id="f_td_text" value="${esc(r.text || '')}"></div>
+      <div class="field"><label>日期</label><input id="f_td_date" type="date" value="${esc(x.day)}"></div>
+      <div class="field"><label>具体时间（可选）</label><input id="f_td_time" type="time" value="${esc(x.hm)}"></div>
+      <div class="muted">只填日期就是当天待办；填了时间才精确到分钟；两个都空就是无日期待办。</div>
+      <div class="foot"><button class="btn" id="m_cancel">取消</button><button class="btn pri" id="m_ok">保存</button></div>`);
+    $('#m_cancel').onclick = closeModal;
+    $('#m_ok').onclick = async () => {
+      const text = $('#f_td_text').value.trim(), d = $('#f_td_date').value, tm = $('#f_td_time').value;
+      if (!text) { toast('待办内容不能空着'); return; }
+      if (tm && !d) { toast('填具体时间前先选日期'); return; }
+      const payload = { id: r.id, text, date: tm ? '' : d, at: tm ? d + 'T' + tm : '', clear_at: !tm };
+      const res = await apply('todo_update', payload);
+      if (res && res.ok) { closeModal(); toast(res.summary || '已保存'); await refresh(); }
+      else if (res) toast(res.err || res.summary || '保存失败');
+    };
+  }
   function aiReviewForm() {
     const today = (S.now && S.now.date) || ymd(new Date());
     modal(`<h3>✦ AI 帮排学习计划</h3>
@@ -539,7 +567,7 @@
     const open = sortTodosByTime(all.filter(t => !t.done), TODO_SORT);
     const done = sortTodosByTime(all.filter(t => t.done), TODO_SORT);
     const today = (S.now && S.now.date) || ymd(new Date());
-    const overdue = open.filter(t => (t.date && t.date < today) || (t.at && t.at.slice(0, 10) < today));
+    const overdue = open.filter(t => { const x = todoDateTime(t); return !!x.day && x.day < today; });
     let html = `<div class="card"><h2>新增待办</h2>
       <div class="row"><input id="td-text" class="grow" placeholder="要做的事…"><input id="td-date" type="date" style="width:150px"><button class="btn pri" id="td-add">添加</button></div></div>`;
     html += `<div class="card"><h2>待完成 <span class="hint">${open.length} 件${overdue.length ? ' · ' + overdue.length + ' 件逾期' : ''}</span></h2>
@@ -549,7 +577,7 @@
           <option value="time-desc"${TODO_SORT === 'time-desc' ? ' selected' : ''}>按时间：最晚在前</option>
           <option value="default"${TODO_SORT === 'default' ? ' selected' : ''}>添加顺序</option>
         </select>
-        <span class="muted">没写日期/提醒的排在最后</span></div>`;
+        <span class="muted">只写日期的排当天最前，写了具体时间按时分排；没写日期/提醒的排最后</span></div>`;
     html += open.length ? open.map(t => itemRow(t, 'todo')).join('') : `<div class="empty">暂无待办</div>`;
     html += `</div>`;
     html += `<div class="card"><h2>已完成 <span class="hint">${done.length} 件</span></h2>`;
@@ -1004,7 +1032,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=5');
+      const r = await fetch('/study_skill.md?v=6');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -1059,14 +1087,17 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
           <button class="btn sm danger" data-op="rp-del" data-id="${esc(r.id)}">删</button></div></div>`;
     }
     const today = (S.now && S.now.date) || ymd(new Date());
-    const overdue = !r.done && ((r.date && r.date < today) || (r.at && r.at.slice(0, 10) < today));
+    const tx = todoDateTime(r);
+    const overdue = !r.done && !!tx.day && tx.day < today;
     return `<div class="item${r.done ? ' done' : ''}">
-      <button class="chk${r.done ? ' on' : ''}" data-op="td-done" data-id="${esc(r.id)}">✓</button>
+      <button class="chk${r.done ? ' on' : ''}" data-op="td-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}" title="${r.done ? '点一下恢复为未完成' : '标记完成'}">✓</button>
       <div class="body"><div class="t">${esc(r.text)}</div>
-        <div class="meta">${r.date ? `<span class="tag${overdue ? ' danger' : ''}">${esc(r.date)}</span>` : ''}
-          ${r.at ? `<span>${esc(/^\d{4}-\d{2}-\d{2}T/.test(String(r.at)) ? String(r.at).slice(11, 16) : String(r.at))}</span>` : ''}
+        <div class="meta">${tx.day ? `<span class="tag${overdue ? ' danger' : ''}">${esc(tx.day)}</span>` : ''}
+          ${tx.hm ? `<span>${esc(tx.hm)}</span>` : (tx.day ? '<span class="muted">只填日期</span>' : '')}
+          ${!tx.day && r.at ? `<span>${esc(String(r.at).replace('T', ' '))}</span>` : ''}
           ${r.entryTotal ? `<span>子项 ${r.entryDone}/${r.entryTotal}</span>` : ''}</div></div>
       <div class="ops"><button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">+子项</button>
+        <button class="btn sm" data-op="td-edit" data-id="${esc(r.id)}">改</button>
         <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">删</button></div></div>`;
   }
   function bindItemOps(scope) {
@@ -1092,7 +1123,11 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     });
     $$('[data-op^="td-"]').forEach(b => b.onclick = async () => {
       const op = b.dataset.op, id = b.dataset.id;
-      if (op === 'td-done') { const x = await apply('todo_done', { id }); if (x.ok) { toast(x.summary); await refresh(); } }
+      if (op === 'td-done') { const x = await apply('todo_done', { id, done: b.dataset.done === '1' }); if (x.ok) { toast(x.summary); await refresh(); } }
+      else if (op === 'td-edit') {
+        const t = (S.todos || []).find(x => x.id === id);
+        if (t) todoForm(t); else toast('这条待办已经不在了');
+      }
       else if (op === 'td-del') { if (confirm('删掉这条待办？')) { const x = await apply('todo_delete', { id }); if (x.ok) { toast(x.summary); await refresh(); } } }
       else if (op === 'td-entry') formModal('加一条子项 / 进展', [{ name: 'text', label: '内容' }], d => apply('todo_entry_add', { id, text: d.text }));
     });
@@ -1186,10 +1221,13 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
           ${st.length ? `<span class="tag${stDone === st.length ? ' ok' : ''}">小阶段 ${stDone}/${st.length}</span>` : ''}
           ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`;
     }).join('')]);
-    if (b.todo.length) secs.push(['待办', 'v', b.todo.map(t =>
-      `<div class="dp-row"><div class="t${t.done ? ' done' : ''}">${esc(t.text)}</div>
+    if (b.todo.length) secs.push(['待办', 'v', b.todo.map(t => {
+      const tx = todoDateTime(t);
+      return `<div class="dp-row"><div class="t${t.done ? ' done' : ''}">${esc(t.text)}</div>
        <div class="meta">${t.done ? '<span class="tag ok">已完成</span>' : ''}
-         ${t.entryTotal ? `<span>子项 ${t.entryDone}/${t.entryTotal}</span>` : ''}</div></div>`).join('')]);
+         ${tx.hm ? `<span class="tag">${esc(tx.hm)}</span>` : '<span class="muted">只填日期</span>'}
+         ${t.entryTotal ? `<span>子项 ${t.entryDone}/${t.entryTotal}</span>` : ''}</div></div>`;
+    }).join('')]);
     if (b.course.length) secs.push(['课程（按周次）', 'c', b.course.map(c =>
       `<div class="dp-row"><div class="t">${esc(c.name)}</div>
        <div class="meta"><span class="tag">${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>

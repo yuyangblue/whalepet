@@ -152,7 +152,9 @@ def todo_when(t):
     at = str(t.get('at') or '')
     if at:
         dd = day_diff(at[:10])
-        head = '逾期 ' if dd < 0 else ('今天 ' if dd == 0 else ('明天 ' if dd == 1 else ''))
+        if dd > 1:
+            return at[:10] + ' ' + at[11:16]
+        head = '逾期 ' if dd < 0 else ('今天 ' if dd == 0 else '明天 ')
         return head + at[11:16]
     return ''
 
@@ -1171,6 +1173,19 @@ class DomainService:
         t, fuzzy = self._pick(items, op)
         if t is None:
             return self._miss(op, fuzzy)
+        # v262：done=false 可把误点完成的待办恢复为未完成（UI 再点一次勾即可恢复）
+        if op.get('done') is False:
+            if not t.get('done'):
+                return {'ok': True, 'already': True, 'id': t.get('id'),
+                        'summary': '「%s」本来就没完成' % (t.get('text') or '')}
+            t['done'] = False
+            t.pop('doneAt', None)
+            t['rev'] = int(t.get('rev') or 0) + 1
+            rev = self._save_todos(items, 'todo_undo', op.get('op_id'))
+            return {'ok': True, 'id': t.get('id'),
+                    'summary': '已把「%s」恢复为未完成' % (t.get('text') or ''),
+                    'sync': {'domain': 'todos', 'items': items, 'rev': rev,
+                             'touched': [t.get('id')], 'kind': 'todo_undo'}}
         if t.get('done'):
             return {'ok': True, 'already': True, 'id': t.get('id'),
                     'summary': '「%s」早就完成了' % (t.get('text') or '')}
