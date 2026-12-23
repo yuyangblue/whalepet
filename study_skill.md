@@ -21,17 +21,21 @@ MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支
 **学习计划（复习计划）**
 - `study_snapshot`：读全部学习数据（复习、待办、打卡、错题、专注、课表、目标、倒数日、日志）
 - `study_review_list`：只看学习计划与今日到期/逾期统计
-- `study_review_add`：排一条学习计划（`subject` / `chapter` / `date` / `at` / `priority` / `note`，`date` **必填且必须是真实存在的 YYYY-MM-DD**；`at` 可选提醒时间 `HH:MM` 或 `YYYY-MM-DDTHH:MM`）
-- `study_review_update`：改一条学习计划（`id` + 要改的字段；`at: ""` 可清空提醒）
+- `study_review_add`：排一条学习计划（`subject` / `chapter` / `date` / `at` / `priority` / `note` / 可选 `stages`，`date` **必填且必须是真实存在的 YYYY-MM-DD**；`at` 可选提醒时间 `HH:MM` 或 `YYYY-MM-DDTHH:MM`；`stages` 为小阶段文字数组）
+- `study_review_update`：改一条学习计划（`id` + 要改的字段；`at: ""` 可清空提醒；小阶段与记录会保留）
 - `study_review_done`：标记完成/重新排上（`id`，`done`）
 - `study_review_delete`：删除一条（`id`）
+- `study_review_stage_add`：加一个小阶段（`id`=计划 id，`text`）
+- `study_review_stage_toggle`：勾选/取消小阶段（`id`，`stage_id`，可不传 `done` 自动切换）；完成会写 `doneAt` 并记入计划 `records`
+- `study_review_stage_delete`：删一个小阶段（`id`，`stage_id`）
+- 计划详情数据在 `study_review_list` 的每条里：`stages=[{id,text,done,doneAt}]`、`records=[{at,type,text,...}]`（`stage_add/stage_done/stage_undo/stage_del/focus`），关联专注结束的反馈也在 `records` 里
 - `study_review_plan`：**批量排学习计划**，传 `items` 数组，按「科目+章节+日期+提醒时间」自动去重（同一天同一章想排两轮，给不同 `at` 即可）
 - `study_review_shift`：**批量调整日期**。`days` 整数可负，默认所有未完成整体平移；`only_overdue:true` 只把逾期未完成的顺延到「今天+days」（`days:0` = 一键顺延到今天）；`ids` 限定条目；`include_done:true` 才带上已完成
 
 **待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`
 **打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
 **错题**：`study_mistake_list` / `study_mistake_add` / `study_mistake_review` / `study_mistake_delete`
-**专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`
+**专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`。带任务专注：`study_focus_start` 传 `plan_id` 绑学习计划（也可 `id/keyword/text` 绑待办或 `ck_id` 绑打卡，`free:true` 为自由专注）；`study_focus_end` 传 `feedback` 留反馈，会按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划的小阶段/专注记录；结束后可 `study_focus_recall` 补反馈（也会更新计划记录）并用 `study_focus_decide`（`done/again/later`）收尾。
 **课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）
 **目标**：`study_goal_list` / `study_goal_add` / `study_goal_update` / `study_goal_done` / `study_goal_delete`
 **学习日志**：`study_daylog_list` / `study_daylog_add`（`day` 或 `date`、`study_min`、`play_min`、`topics`、`note`、`mode`）
@@ -42,7 +46,7 @@ MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支
 
 ```
 GET  {apiBase}/api/study/state       读取全部学习数据
-GET  {apiBase}/api/study/review      只读学习计划（含今日到期/逾期）
+GET  {apiBase}/api/study/review      只读学习计划（含小阶段 stages、记录 records、今日到期/逾期）
 GET  {apiBase}/api/study/todos       只读待办（含今天/逾期）
 GET  {apiBase}/api/study/checkins    只读打卡
 GET  {apiBase}/api/study/mistakes    只读错题本
@@ -63,16 +67,19 @@ POST {apiBase}/mcp                   MCP（tools/list、tools/call）
 `E_NOT_MIGRATED`（内核没有这个操作）。
 
 写入 `kind` 与参数（每个请求都要带唯一的 `op_id` 保证幂等）：
-- `review_add`：`subject` / `chapter` / `date`（必填）/ `at` / `priority` / `note`
-- `review_update`：`id` + 要改的字段（`at` 传空串清除提醒）
+- `review_add`：`subject` / `chapter` / `date`（必填）/ `at` / `priority` / `note` / 可选 `stages`
+- `review_update`：`id` + 要改的字段（`at` 传空串清除提醒；保留小阶段与记录）
 - `review_done`：`id` / `done`；`review_delete`：`id`
+- `review_stage_add`：`id`（计划 id）/ `text`
+- `review_stage_toggle`：`id` / `stage_id` / 可选 `done`（不传即切换；完成写 `doneAt` 并记 `records`）
+- `review_stage_delete`：`id` / `stage_id`
 - `review_plan_ai`：`items`（批量，按 科目+章节+日期+提醒时间 去重）
 - `review_shift`：`days`（必填）/ `only_overdue` / `ids` / `include_done`
 - `todo_add` / `todo_update` / `todo_done` / `todo_delete`（均支持 `id`，查/删也可用 `keyword`/`text`）
 - `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id` 或 `keyword` + `name`；`checkin_delete`：`id`
 - `mistake_add`：`subject` / `text` / `why`；`mistake_review`：`id`；`mistake_delete`：`id`
-- `focus_start`：`minutes`，三种绑定任选：不传=自由专注 / `id`/`keyword`/`text` 绑待办 / `ck_id` 绑打卡；`free:true` 强制自由专注（忽略任何待办关键词）
-- `focus_pause` / `focus_resume` / `focus_end` / `focus_cancel` / `focus_recall` / `focus_decide`
+- `focus_start`：`minutes`，四种绑定任选：不传=自由专注 / `plan_id`（或 `planId`/`review_id`）绑学习计划 / `id`/`keyword`/`text` 绑待办 / `ck_id` 绑打卡；`free:true` 强制自由专注（忽略计划与待办关键词）
+- `focus_pause` / `focus_resume` / `focus_end`（可传 `feedback`；按实际经过秒数记 `sec`，暂停不计；关联计划时把反馈写进计划 `records`）/ `focus_cancel` / `focus_recall`（按 `at` 补/改反馈，关联计划时同步更新计划记录）/ `focus_decide`（`done` 时绑定待办或计划会被标完成，`again` 重开一轮，`later` 只收尾）
 - `course_add`：`name` / `day`(1-7) / `start` / `end` / `place`；`course_update` / `course_delete`：`id` 或 `keyword`
 - `goal_add`：`title`（兼容别名 `text`）/ `why` / `steps`；`goal_update`：`id` 或 `keyword`/`title` + `add_step`/`done_step`/`status`/`why`
 - `goal_done`：`id` 或 `keyword`/`title` + `done`；`goal_delete`：`id` 或 `keyword`/`title`
@@ -88,7 +95,7 @@ POST {apiBase}/mcp                   MCP（tools/list、tools/call）
   "format": "whalepet-study-plan",
   "version": 1,
   "reviewPlans": [
-    {"subject": "高数", "chapter": "第三章 积分", "date": "2026-12-25", "at": "20:00", "priority": 1, "note": "重做课后题"}
+    {"subject": "高数", "chapter": "第三章 积分", "date": "2026-12-25", "at": "20:00", "priority": 1, "note": "重做课后题", "stages": ["看例题", "默写公式"]}
   ],
   "todos": [
     {"text": "整理本周错题", "date": "2026-12-24"}
@@ -105,3 +112,5 @@ POST {apiBase}/mcp                   MCP（tools/list、tools/call）
 3. 排完用一两句话告诉用户排了什么、哪天该过什么，别念工具原始结果。
 4. 日期一律用 `YYYY-MM-DD` 且必须真实存在；拿不准日期时先问用户或从当天往后排。
 5. 逾期太多时用 `review_shift` 的 `only_overdue:true, days:0` 一键顺延到今天，别逐条改。
+6. 帮用户拆任务时，可以在 `study_review_add` 里用 `stages` 写好小阶段，或之后逐条 `study_review_stage_add`；完成一个小阶段用 `study_review_stage_toggle`（会记完成时间与 `records`）。
+7. 用户说「开始专注/计时做某任务」时：先 `study_review_list` 找到计划 id，`study_focus_start` 传 `plan_id` + `minutes`；结束时 `study_focus_end` 带上用户口述的一句反馈；之后需要重来用 `study_focus_decide` 的 `again`，不用再 `study_focus_start`。暂停用 `study_focus_pause` / `study_focus_resume`。桌面端「专注与统计」页也会显示该任务细节、小阶段勾选与倒计时。

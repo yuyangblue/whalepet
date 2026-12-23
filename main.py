@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v258'
+APP_VERSION = 'v259'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -3884,7 +3884,8 @@ class Api:
                   'blocks', 'task', 'from', 'to', 'day', 'study_min', 'play_min', 'topics',
                   'mode', 'messages', 'source',
                   'title', 'start', 'end', 'daily', 'why', 'sid', 'active', 'done',
-                  'subject', 'chapter', 'priority', 'items'):
+                  'subject', 'chapter', 'priority', 'items',
+                  'plan_id', 'planId', 'stage_id', 'feedback', 'stages'):
             v = args.get(k)
             if v not in (None, ''):
                 op[k] = v

@@ -83,13 +83,15 @@ _STR_ARR = {"type": "array", "items": {"type": "string"}}
 
 MCP_TOOLS = [
     _mcp_tool("study_snapshot", "读取完整学习快照：复习计划、待办、打卡、错题、专注、课表、目标、倒数日、学习日志与今日/逾期统计。"),
-    _mcp_tool("study_review_list", "只看学习计划列表（科目/章节/复习日期/提醒时间/完成状态/今日到期与逾期数）。"),
+    _mcp_tool("study_review_list", "只看学习计划列表（科目/章节/日期/提醒/完成状态/小阶段 stages 与完成数/记录 records/今日到期与逾期数）。"),
     _mcp_tool("study_review_add",
               "新增一条学习计划并排到某一天。subject=科目，chapter=章节/主题，date=复习日期 YYYY-MM-DD（必填），"
-              "at=可选提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，note=备注，priority=0 普通/1 重要/2 紧急。",
+              "at=可选提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，note=备注，priority=0 普通/1 重要/2 紧急，"
+              "stages=可选小阶段文字数组（如 [\"看例题\",\"默写公式\"]，后续可用 stage 工具打勾/删除）。",
               {"subject": _STR, "chapter": _STR, "date": {**_STR, "description": "YYYY-MM-DD，必填且必须是真实日期"},
                "at": {**_STR, "description": "提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可空"},
-               "note": _STR, "priority": _INT},
+               "note": _STR, "priority": _INT,
+               "stages": {**_STR_ARR, "description": "可选：小阶段文字数组"}},
               ["date"]),
     _mcp_tool("study_review_update",
               "修改一条学习计划。id 从 study_review_list 拿；可改 subject/chapter/date/note/priority/done/at（传 at=\"\" 可清空提醒）。",
@@ -111,6 +113,16 @@ MCP_TOOLS = [
               "only_overdue=true 时只顺延逾期未完成的（新日期=今天+days，days=0 即顺延到今天）；"
               "可用 ids 限定条目，include_done=true 才包含已完成。",
               {"days": _INT, "only_overdue": _BOOL, "ids": _STR_ARR, "include_done": _BOOL}, ["days"]),
+    _mcp_tool("study_review_stage_add",
+              "给学习计划加一个小阶段/子步骤。id=学习计划 id，text=阶段内容（如“看例题”“默写公式”）。",
+              {"id": _STR, "text": _STR}, ["id", "text"]),
+    _mcp_tool("study_review_stage_toggle",
+              "勾选/取消勾选学习计划的小阶段，完成时记录 doneAt 并写入计划记录。id=计划 id，stage_id=小阶段 id；"
+              "done 不传则切换状态。",
+              {"id": _STR, "stage_id": _STR, "done": _BOOL}, ["id", "stage_id"]),
+    _mcp_tool("study_review_stage_delete",
+              "删除学习计划里的一个小阶段。id=计划 id，stage_id=小阶段 id。",
+              {"id": _STR, "stage_id": _STR}, ["id", "stage_id"]),
     _mcp_tool("study_todo_list", "看待办列表与今日/逾期统计。"),
     _mcp_tool("study_todo_add", "新增一条学习待办。text=内容，date=YYYY-MM-DD，at=YYYY-MM-DDTHH:MM。",
               {"text": _STR, "date": _STR, "at": _STR}, ["text"]),
@@ -135,13 +147,16 @@ MCP_TOOLS = [
     _mcp_tool("study_mistake_delete", "删除一条错题。", {"id": _STR}, ["id"]),
     _mcp_tool("study_focus_status", "查看当前专注状态：正在走/暂停/结束后待决定、今日与本周专注统计。"),
     _mcp_tool("study_focus_start",
-              "开始一轮专注。minutes=分钟数（默认25）；mode 三种：不传待办关键词=自由专注，"
-              "传 id/keyword/text 绑到一条待办，传 ck_id 绑到一个打卡；free=true 时忽略任何待办关键词强制自由专注。",
-              {"minutes": _INT, "id": _STR, "keyword": _STR, "text": _STR, "task": _STR,
-               "ck_id": _STR, "free": _BOOL}),
+              "开始一轮专注。minutes=分钟数（默认25）；不传绑定=自由专注，传 plan_id 绑到一条学习计划"
+              "（可在任务详情进入专注），传 id/keyword/text 绑待办，传 ck_id 绑打卡；free=true 强制自由专注。",
+              {"minutes": _INT, "plan_id": _STR, "id": _STR, "keyword": _STR,
+               "text": _STR, "task": _STR, "ck_id": _STR, "free": _BOOL}),
     _mcp_tool("study_focus_pause", "暂停当前专注。", {"at": _INT}),
     _mcp_tool("study_focus_resume", "继续暂停中的专注。", {"at": _INT}),
-    _mcp_tool("study_focus_end", "结束当前专注并生成一条专注记录。", {"at": _INT}),
+    _mcp_tool("study_focus_end",
+              "结束当前专注并生成一条专注记录。feedback=结束反馈（最多 200 字，可留空）；"
+              "关联学习计划时会同时把本轮反馈记到计划记录里。",
+              {"at": _INT, "feedback": _STR, "recall": _STR, "text": _STR}),
     _mcp_tool("study_focus_cancel", "放弃/收起当前专注轮次（不记记录）。", {"at": _INT}),
     _mcp_tool("study_focus_recall", "给某轮专注写/清空回顾。text=回顾内容，at=轮次时间戳（默认今天最后一轮），base_rev 防覆盖。",
               {"text": _STR, "at": _INT, "base_rev": _INT}),
@@ -411,6 +426,9 @@ class StudyHub:
             "study_review_delete": "review_delete",
             "study_review_plan": "review_plan_ai",
             "study_review_shift": "review_shift",
+            "study_review_stage_add": "review_stage_add",
+            "study_review_stage_toggle": "review_stage_toggle",
+            "study_review_stage_delete": "review_stage_delete",
             "study_todo_add": "todo_add",
             "study_todo_update": "todo_update",
             "study_todo_done": "todo_done",

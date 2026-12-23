@@ -43,7 +43,9 @@ PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply'
             'sprint_start', 'sprint_day', 'sprint_check', 'sprint_report',
             # v246：学习平台 · 复习计划域（手动排期日历 + AI 批量排期）
             'review_add', 'review_update', 'review_done', 'review_delete', 'review_plan_ai',
-            'review_shift')
+            'review_shift',
+            # v259：计划小阶段（打勾即记录）+ 关联计划的专注
+            'review_stage_add', 'review_stage_toggle', 'review_stage_delete')
 
 _AT_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
 _SHORT_AT_RE = re.compile(r'^(\d{1,2}):([0-5]\d)$')
@@ -897,7 +899,8 @@ class DomainService:
             ended_view = {'id': lr.get('todoId') or '', 'todo': lr.get('todo') or '',
                           'kind': lr.get('kind') or '', 'mins': int(lr.get('min') or 0),
                           'recAt': rec_at, 'recRev': int(rec.get('rev') or 0),
-                          'recall': rec.get('recall') or ''}
+                          'recall': rec.get('recall') or '',
+                          'planId': lr.get('planId') or rec.get('planId') or ''}
         today_rounds = [r for r in focus_rows if str(r.get('d') or '') == tk]
         week_rows = [r for r in focus_rows if wmon <= str(r.get('d') or '') <= wend]
         focus_today = {
@@ -938,12 +941,16 @@ class DomainService:
             'weekStart': wmon,
             'weekEnd': wend,
             'weekRounds': [{'d': r.get('d') or '', 'min': int(r.get('min') or 0),
+                            'sec': int(r.get('sec') or (int(r.get('min') or 0) * 60)),
                             'at': r.get('at') or 0, 'todo': r.get('todo') or '',
-                            'todoId': r.get('todoId') or '', 'recall': r.get('recall') or ''}
+                            'todoId': r.get('todoId') or '', 'recall': r.get('recall') or '',
+                            'planId': r.get('planId') or '', 'kind': r.get('kind') or ''}
                            for r in week_rows],
             'focusRounds': [{'todo': r.get('todo') or '', 'min': int(r.get('min') or 0),
+                             'sec': int(r.get('sec') or (int(r.get('min') or 0) * 60)),
                              'recall': r.get('recall') or '', 'at': r.get('at') or 0,
-                             'rev': int(r.get('rev') or 0)}
+                             'rev': int(r.get('rev') or 0), 'planId': r.get('planId') or '',
+                             'kind': r.get('kind') or ''}
                             for r in reversed(today_rounds)],
             'ended': ended_view,
             'cks': cks,
@@ -974,6 +981,23 @@ class DomainService:
             r.setdefault('date', '')
             r.setdefault('note', '')
             r.setdefault('priority', 0)
+            stages = []
+            for s in (r.get('stages') if isinstance(r.get('stages'), list) else []):
+                if not isinstance(s, dict) or not str(s.get('text') or '').strip():
+                    continue
+                stages.append({'id': str(s.get('id') or '') or new_id('rs'),
+                               'text': str(s.get('text') or '').strip()[:120],
+                               'done': bool(s.get('done')),
+                               'doneAt': str(s.get('doneAt') or '') if s.get('done') else '',
+                               'createdAt': str(s.get('createdAt') or '')})
+            r['stages'] = stages
+            records = []
+            for e in (r.get('records') if isinstance(r.get('records'), list) else []):
+                if isinstance(e, dict) and (e.get('at') or e.get('text')):
+                    records.append(dict(e))
+            r['records'] = records[-120:]
+            r['stageTotal'] = len(stages)
+            r['stageDone'] = sum(1 for s in stages if s.get('done'))
             items.append(r)
         items.sort(key=lambda r: (r['done'], str(r.get('date') or '9999'),
                                   str(r.get('at') or ''), str(r.get('subject') or '')))
@@ -1318,10 +1342,28 @@ class DomainService:
                                           action='focus_recall', note=str(op.get('op_id') or '')[:40],
                                           bump=True)
         rev = self._saved_rev(saved, '专注回顾')
-        return {'ok': True, 'at': rec.get('at'), 'rev': rec['rev'],
-                'summary': ('回顾记下了：' + rec['recall'][:20]) if rec['recall'] else '回顾清空了',
-                'sync': {'domain': 'focus', 'items': items, 'rev': rev,
-                         'touched': [], 'kind': 'focus_recall'}}
+        out = {'ok': True, 'at': rec.get('at'), 'rev': rec['rev'],
+               'summary': ('回顾记下了：' + rec['recall'][:20]) if rec['recall'] else '回顾清空了',
+               'sync': {'domain': 'focus', 'items': items, 'rev': rev,
+                        'touched': [], 'kind': 'focus_recall'}}
+        # 关联学习计划的专注：同步更新计划记录里的那条反馈
+        if rec.get('planId') and op.get('sync_plan', True):
+            pitems = self._list('review_plans')
+            plan = next((p for p in pitems if isinstance(p, dict)
+                         and str(p.get('id') or '') == str(rec.get('planId'))), None)
+            if plan is not None:
+                recs = plan.get('records') if isinstance(plan.get('records'), list) else []
+                for e in recs:
+                    if isinstance(e, dict) and e.get('type') == 'focus' \
+                            and int(e.get('atMs') or 0) == int(rec.get('at') or 0):
+                        m = int(rec.get('min') or 0)
+                        sec = int(rec.get('sec') or (m * 60))
+                        e['text'] = rec['recall'] or ((('专注 %d 分钟' % m) if m else ('专注 %d 秒' % sec)))
+                plan['records'] = recs[-120:]
+                prev = self._save_domain('review_plans', pitems, 'focus_recall', op.get('op_id'))
+                out['plan_sync'] = {'domain': 'review_plans', 'items': pitems, 'rev': prev,
+                                    'touched': [plan.get('id')], 'kind': 'focus_recall'}
+        return out
 
     # ---------- v197：专注轮次（开始/暂停/继续/结束/取消/三选一） ----------
     # 活跃轮次存 focus_live 域（业务层独占写），结束那一刻才往 focus 域落记录，
@@ -1348,7 +1390,11 @@ class DomainService:
         return {'todo': r.get('todo') or '', 'id': r.get('todoId') or '',
                 'kind': r.get('kind') or '', 'left': left,
                 'totalSec': int(r.get('min') or 0) * 60, 'minutes': int(r.get('min') or 0),
-                'mode': 'work', 'paused': r.get('status') == 'paused'}
+                'mode': 'work', 'paused': r.get('status') == 'paused',
+                'planId': r.get('planId') or '',
+                'status': r.get('status') or '',
+                'endsAt': int(r.get('endsAt') or 0),
+                'at': int(r.get('at') or 0)}
 
     def _live_at_match(self, live, op):
         at = op.get('at')
@@ -1364,16 +1410,25 @@ class DomainService:
         if live.get('status') in ('running', 'paused'):
             return {'ok': False, 'code': 'E_RUNNING', 'err': '已经有一轮在走了',
                     'focus': self._live_focus_view(live)}
-        bind_id, bind_text, bind_kind = '', '', ''
+        bind_id, bind_text, bind_kind, bind_plan = '', '', '', ''
         free_raw = op.get('free')
         is_free = (free_raw is True or str(free_raw).strip().lower() in ('1', 'true', 'yes', 'on')) \
             if free_raw is not None else False
+        plan_id = str(op.get('plan_id') or op.get('planId') or op.get('review_id') or '').strip()
         if op.get('ck_id'):
             ck = next((c for c in self._list('checkin_tasks')
                        if str(c.get('id') or '') == str(op.get('ck_id'))), None)
             if ck is None:
                 return {'ok': False, 'code': 'E_NOTFOUND', 'err': '这个打卡已经不在了'}
             bind_id, bind_text, bind_kind = str(ck.get('id')), str(ck.get('name') or ''), 'ck'
+        elif not is_free and plan_id:
+            plan = next((p for p in self._list('review_plans') if isinstance(p, dict)
+                         and str(p.get('id') or '') == plan_id), None)
+            if plan is None:
+                return {'ok': False, 'code': 'E_NOTFOUND', 'err': '这条学习计划已经不在了'}
+            label = ' · '.join(x for x in (str(plan.get('subject') or '').strip(),
+                                            str(plan.get('chapter') or '').strip()) if x) or '学习计划'
+            bind_id, bind_text, bind_kind, bind_plan = plan_id, label, 'plan', plan_id
         elif not is_free and (op.get('id') or op.get('keyword') or op.get('task') or op.get('text')):
             t, fuzzy = self._pick(self._todos(), op)
             if t is None:
@@ -1390,14 +1445,15 @@ class DomainService:
         mins = max(1, min(120, mins))
         now_ms = int(time.time() * 1000)
         r = {'at': now_ms, 'min': mins, 'todo': bind_text[:40], 'todoId': bind_id,
-             'kind': bind_kind, 'status': 'running', 'endsAt': now_ms + mins * 60000,
+             'kind': bind_kind, 'planId': bind_plan,
+             'status': 'running', 'endsAt': now_ms + mins * 60000,
              'left': mins * 60, 'decision': ''}
         rev = self._save_live(r, 'focus_start', op.get('op_id'))
         summary = ('开始专注「%s」（%d 分钟）' % (bind_text, mins)) if bind_text \
             else ('开始自由专注（%d 分钟）' % mins)
         return {'ok': True, 'id': bind_id, 'text': bind_text, 'minutes': mins,
-                'at': now_ms, 'summary': summary,
-                'sync': self._live_sync(r, rev, 'focus_start')}
+                'at': now_ms, 'planId': bind_plan, 'kind': bind_kind,
+                'summary': summary, 'sync': self._live_sync(r, rev, 'focus_start')}
 
     def _op_focus_pause(self, op):
         live = self._live_round()
@@ -1433,11 +1489,26 @@ class DomainService:
         if not self._live_at_match(live, op):
             return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
         items = self._list('focus')
-        rec = {'d': today_key(), 'min': int(live.get('min') or 0),
-               'at': int(live.get('at') or 0), 'recall': ''}
+        feedback = str(op.get('feedback') or op.get('recall') or op.get('text') or '').strip()[:200]
+        total_sec = max(0, int(live.get('min') or 0) * 60)
+        total_ms = total_sec * 1000
+        if live.get('status') == 'paused':
+            left_sec = max(0, min(total_sec, int(live.get('left') or 0)))
+            elapsed_ms = (total_sec - left_sec) * 1000
+        else:
+            rem_ms = int(live.get('endsAt') or 0) - int(time.time() * 1000)
+            elapsed_ms = max(0, min(total_ms, total_ms - max(0, rem_ms)))
+        elapsed_sec = max(0, min(total_sec, int((elapsed_ms + 500) // 1000)))
+        rec = {'d': today_key(), 'min': int(elapsed_sec // 60), 'sec': int(elapsed_sec),
+               'at': int(live.get('at') or 0), 'recall': feedback}
         if live.get('todo'):
             rec['todo'] = str(live['todo'])[:40]
             rec['todoId'] = live.get('todoId') or ''
+        if live.get('planId'):
+            rec['planId'] = live.get('planId') or ''
+            rec['kind'] = 'plan'
+        elif live.get('kind'):
+            rec['kind'] = live.get('kind') or ''
         items.append(rec)
         cut = ymd((datetime.now() - timedelta(days=365)).date())
         items = [x for x in items if str(x.get('d') or '') >= cut]
@@ -1445,6 +1516,24 @@ class DomainService:
                                           action='focus_end', note=str(op.get('op_id') or '')[:40],
                                           bump=True)
         frev = self._saved_rev(saved, '专注记录')
+        syncs = [{'domain': 'focus', 'items': items, 'rev': frev,
+                  'touched': [], 'kind': 'focus_end'}]
+        # 关联学习计划的专注：把这一轮与反馈记到计划记录里（计划详情能看到）
+        if live.get('planId'):
+            pitems = self._list('review_plans')
+            plan = next((p for p in pitems if isinstance(p, dict)
+                         and str(p.get('id') or '') == str(live.get('planId'))), None)
+            if plan is not None:
+                recs = plan.get('records') if isinstance(plan.get('records'), list) else []
+                recs.append({'at': datetime.now().isoformat(timespec='seconds'),
+                             'type': 'focus', 'min': int(rec.get('min') or 0),
+                             'sec': int(elapsed_sec), 'atMs': rec['at'],
+                             'text': feedback or ((('专注 %d 分钟' % rec['min']) if rec['min']
+                                                    else ('专注 %d 秒' % elapsed_sec)))})
+                plan['records'] = recs[-120:]
+                prev = self._save_domain('review_plans', pitems, 'focus_end', op.get('op_id'))
+                syncs.append({'domain': 'review_plans', 'items': pitems, 'rev': prev,
+                              'touched': [plan.get('id')], 'kind': 'focus_end'})
         # 自由专注没有待办可决定，落完记录就收掉活跃轮次（与旧版无结束卡一致）
         if live.get('todo') or live.get('todoId'):
             live.update(status='ended', left=0, endsAt=0, recAt=rec['at'])
@@ -1453,11 +1542,13 @@ class DomainService:
         else:
             lrev = self._save_live({}, 'focus_end', op.get('op_id'))
             live_payload = {}
+        syncs.append(self._live_sync(live_payload, lrev, 'focus_end'))
+        dur = ('%d 分钟' % rec['min']) if rec['min'] else ('%d 秒' % elapsed_sec)
         return {'ok': True, 'at': rec['at'], 'rec': rec, 'minutes': rec['min'],
-                'summary': '这轮 %d 分钟结束了' % rec['min'],
-                'sync': [{'domain': 'focus', 'items': items, 'rev': frev,
-                          'touched': [], 'kind': 'focus_end'},
-                         self._live_sync(live_payload, lrev, 'focus_end')]}
+                'seconds': elapsed_sec, 'planId': rec.get('planId') or '',
+                'summary': '这轮专注结束了（%s）%s' % (
+                    dur, ('，反馈已记下：' + feedback[:24]) if feedback else ''),
+                'sync': syncs}
 
     def _op_focus_cancel(self, op):
         live = self._live_round()
@@ -1487,7 +1578,17 @@ class DomainService:
         oid = op.get('op_id')
         if action == 'done':
             tid = live.get('todoId')
-            if tid and live.get('kind') != 'ck':
+            if tid and live.get('kind') == 'plan':
+                pitems = self._list('review_plans')
+                plan = next((p for p in pitems if isinstance(p, dict)
+                             and str(p.get('id') or '') == str(tid)), None)
+                if plan is not None and not plan.get('done'):
+                    plan['done'] = True
+                    plan['doneAt'] = datetime.now().isoformat(timespec='milliseconds')
+                    prev = self._save_domain('review_plans', pitems, 'focus_done', oid)
+                    syncs.append({'domain': 'review_plans', 'items': pitems, 'rev': prev,
+                                  'touched': [tid], 'kind': 'review_done'})
+            elif tid and live.get('kind') != 'ck':
                 items = self._todos()
                 t = next((x for x in items if str(x.get('id') or '') == str(tid)), None)
                 if t is not None and not t.get('done'):
@@ -1507,6 +1608,7 @@ class DomainService:
             mins = max(1, int(live.get('min') or 25))
             nr = {'at': now_ms, 'min': mins, 'todo': live.get('todo') or '',
                   'todoId': live.get('todoId') or '', 'kind': live.get('kind') or '',
+                  'planId': live.get('planId') or '',
                   'status': 'running', 'endsAt': now_ms + mins * 60000,
                   'left': mins * 60, 'decision': ''}
             rev = self._save_live(nr, 'focus_decide', oid)
@@ -3281,6 +3383,33 @@ class DomainService:
         created = str(op.get('createdAt') or '').strip()
         if not created:
             created = datetime.now().isoformat(timespec='milliseconds')
+        stages = []
+        raw_stages = op.get('stages')
+        if isinstance(raw_stages, list):
+            for s in raw_stages[:30]:
+                if isinstance(s, str):
+                    st = {'text': s}
+                elif isinstance(s, dict):
+                    st = s
+                else:
+                    continue
+                text = str(st.get('text') or '').strip()[:120]
+                if not text:
+                    continue
+                done = bool(st.get('done'))
+                stages.append({
+                    'id': str(st.get('id') or '').strip() or new_id('rs'),
+                    'text': text,
+                    'done': done,
+                    'doneAt': str(st.get('doneAt') or '') if done else '',
+                    'createdAt': str(st.get('createdAt') or ''),
+                })
+        records = []
+        raw_records = op.get('records')
+        if isinstance(raw_records, list):
+            for e in raw_records[-120:]:
+                if isinstance(e, dict) and (e.get('at') or e.get('text')):
+                    records.append(dict(e))
         rec = {
             'id': str(op.get('id') or '').strip() or new_id('rp'),
             'subject': subject,
@@ -3292,6 +3421,8 @@ class DomainService:
             'doneAt': str(op.get('doneAt') or ''),
             'at': at,
             'createdAt': created,
+            'stages': stages,
+            'records': records,
         }
         return rec, None
 
@@ -3324,6 +3455,8 @@ class DomainService:
         if not base['createdAt'] and hit.get('at') and not self._review_remind_at(hit):
             base['createdAt'] = str(hit.get('at'))
         base['doneAt'] = str(hit.get('doneAt') or '')
+        base['stages'] = hit.get('stages') if isinstance(hit.get('stages'), list) else []
+        base['records'] = hit.get('records') if isinstance(hit.get('records'), list) else []
         if 'done' in patch and bool(patch['done']) != bool(hit.get('done')):
             base['doneAt'] = datetime.now().isoformat(timespec='milliseconds') if bool(patch['done']) else ''
         if 'priority' in patch:
@@ -3371,6 +3504,98 @@ class DomainService:
         rev = self._save_domain('review_plans', items, 'review_delete', op.get('op_id'))
         return {'ok': True, 'summary': '删掉了这条复习计划', 'data': {'id': rid},
                 'sync': {'domain': 'review_plans', 'items': items, 'rev': rev, 'kind': 'review_delete'}}
+
+    @staticmethod
+    def _review_log(plan, typ, text, **extra):
+        recs = plan.get('records') if isinstance(plan.get('records'), list) else []
+        item = {'at': datetime.now().isoformat(timespec='seconds'), 'type': typ,
+                'text': str(text or '')[:120]}
+        item.update(extra)
+        recs.append(item)
+        plan['records'] = recs[-120:]
+
+    def _review_plan_for(self, op):
+        rid = str(op.get('id') or op.get('plan_id') or op.get('planId') or '').strip()
+        items = self._list('review_plans')
+        hit = next((r for r in items if isinstance(r, dict)
+                    and str(r.get('id') or '') == rid), None) if rid else None
+        return items, hit
+
+    def _op_review_stage_add(self, op):
+        items, plan = self._review_plan_for(op)
+        if plan is None:
+            msg = '没找到这条复习计划'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        text = str(op.get('text') or op.get('name') or '').strip()[:120]
+        if not text:
+            msg = '小阶段写点什么？'
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
+        stages = plan.get('stages') if isinstance(plan.get('stages'), list) else []
+        if len(stages) >= 30:
+            msg = '小阶段最多 30 个'
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
+        st = {'id': new_id('rs'), 'text': text, 'done': False, 'doneAt': '',
+              'createdAt': datetime.now().isoformat(timespec='milliseconds')}
+        stages.append(st)
+        plan['stages'] = stages
+        self._review_log(plan, 'stage_add', text, stageId=st['id'])
+        rev = self._save_domain('review_plans', items, 'review_stage_add', op.get('op_id'))
+        return {'ok': True, 'summary': '加了小阶段「%s」' % text,
+                'data': {'id': plan.get('id'), 'stage': st},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev,
+                         'touched': [plan.get('id')], 'kind': 'review_stage_add'}}
+
+    def _op_review_stage_toggle(self, op):
+        items, plan = self._review_plan_for(op)
+        if plan is None:
+            msg = '没找到这条复习计划'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        sid = str(op.get('stage_id') or op.get('stageId') or op.get('sid') or '').strip()
+        stages = plan.get('stages') if isinstance(plan.get('stages'), list) else []
+        st = next((s for s in stages if isinstance(s, dict)
+                   and str(s.get('id') or '') == sid), None) if sid else None
+        if st is None:
+            msg = '这个小阶段找不到了'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        if op.get('done') is None:
+            done = not bool(st.get('done'))
+        else:
+            done = bool(op.get('done'))
+        st['done'] = done
+        st['doneAt'] = datetime.now().isoformat(timespec='milliseconds') if done else ''
+        plan['stages'] = stages
+        self._review_log(plan, 'stage_done' if done else 'stage_undo', st.get('text') or '',
+                         stageId=st.get('id'))
+        rev = self._save_domain('review_plans', items, 'review_stage_toggle', op.get('op_id'))
+        label = ' · '.join(x for x in (str(plan.get('subject') or '').strip(),
+                                        str(plan.get('chapter') or '').strip()) if x)
+        summary = '小阶段「%s」%s%s' % (st.get('text') or '', '完成' if done else '重新打开',
+                                      ('（' + label + '）') if label else '')
+        return {'ok': True, 'summary': summary,
+                'data': {'id': plan.get('id'), 'stage_id': st.get('id'), 'done': done,
+                         'doneAt': st.get('doneAt')},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev,
+                         'touched': [plan.get('id')], 'kind': 'review_stage_toggle'}}
+
+    def _op_review_stage_delete(self, op):
+        items, plan = self._review_plan_for(op)
+        if plan is None:
+            msg = '没找到这条复习计划'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        sid = str(op.get('stage_id') or op.get('stageId') or op.get('sid') or '').strip()
+        stages = plan.get('stages') if isinstance(plan.get('stages'), list) else []
+        st = next((s for s in stages if isinstance(s, dict)
+                   and str(s.get('id') or '') == sid), None) if sid else None
+        if st is None:
+            msg = '这个小阶段找不到了'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        plan['stages'] = [s for s in stages if s.get('id') != st.get('id')]
+        self._review_log(plan, 'stage_del', st.get('text') or '', stageId=st.get('id'))
+        rev = self._save_domain('review_plans', items, 'review_stage_delete', op.get('op_id'))
+        return {'ok': True, 'summary': '删掉了小阶段「%s」' % (st.get('text') or ''),
+                'data': {'id': plan.get('id'), 'stage_id': st.get('id')},
+                'sync': {'domain': 'review_plans', 'items': items, 'rev': rev,
+                         'touched': [plan.get('id')], 'kind': 'review_stage_delete'}}
 
     def _op_review_plan_ai(self, op):
         """AI 批量排期：一次落多条复习计划，按 (subject, chapter, date, at) 去重。

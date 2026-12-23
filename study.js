@@ -36,10 +36,16 @@
   let SEL_DAY = '';     // 日历总览选中日期
   let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
   let SUBJECT = '';     // 错题科目筛选
+  let FOCUS_PLAN_ID = '';
+  try { FOCUS_PLAN_ID = localStorage.getItem('study-focus-plan') || ''; } catch (e) {}
+  let REFRESHING = null, REFRESH_PENDING = false;
+  let FX_ENDING = false, FX_AUTO_AT = 0;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const fmtClock = (d) => pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 
   async function api(method, path, body) {
     const r = await fetch(path, {
-      method,
+      method, cache: 'no-store',
       headers: { 'X-Study-Token': TOKEN, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined
     });
@@ -51,18 +57,56 @@
     if (!res.ok) toast(res.err || '没写成，稍后再试');
     return res;
   }
-  async function refresh() {
-    const r = await api('GET', '/api/study/state');
-    if (r.ok && r.state) {
-      S = r.state;
-      if (!TOKEN && S.token) TOKEN = S.token;
-      $('#sync').textContent = '已同步';
-      render();
-    } else {
-      $('#sync').textContent = r.err || '连接失败';
-      toast(r.err || '连不上桌宠的数据，请确认桌宠在运行');
-      if (r.err && /token/.test(r.err)) askToken();
+  async function applyQuiet(kind, payload) {
+    return api('POST', '/api/study/apply', Object.assign({ kind, op_id: uid() }, payload || {}));
+  }
+  // 刷新：真实重新拉取 /api/study/state（带防缓存时间戳），有可见反馈与并发保护
+  async function refresh(manual) {
+    if (REFRESHING) {
+      if (manual) REFRESH_PENDING = true;
+      return REFRESHING;
     }
+    const btn = $('#refresh-btn'), syncEl = $('#sync');
+    if (manual) {
+      if (syncEl) syncEl.textContent = '正在刷新…';
+      if (btn) { btn.classList.add('spin'); btn.disabled = true; }
+    }
+    REFRESHING = (async () => {
+      let ok = false;
+      try {
+        const r = await api('GET', '/api/study/state?ts=' + Date.now());
+        if (r.ok && r.state) {
+          S = r.state;
+          if (!TOKEN && S.token) TOKEN = S.token;
+          const st = fmtClock(new Date());
+          if (syncEl) {
+            syncEl.textContent = '已同步 ' + st;
+            syncEl.title = '最后刷新 ' + st + '（点右上方 ↻ 可手动刷新）';
+          }
+          window.__studyRefreshAt = Date.now();
+          window.__studyRefreshCount = (window.__studyRefreshCount || 0) + 1;
+          if (manual) toast('已刷新（' + st + '）');
+          ok = true;
+          render();
+        } else {
+          if (syncEl) syncEl.textContent = r.err || '连接失败';
+          if (manual || !window.__studyRefreshFailShown) {
+            toast(r.err || '连不上桌宠的数据，请确认桌宠在运行');
+            window.__studyRefreshFailShown = true;
+          }
+          if (r.err && /token/.test(r.err)) askToken();
+        }
+      } catch (e) {
+        if (syncEl) syncEl.textContent = '刷新失败（点 ↻ 重试）';
+        if (manual) toast('刷新失败，请检查桌宠是否在运行');
+      } finally {
+        REFRESHING = null;
+        if (manual && btn) { btn.classList.remove('spin'); btn.disabled = false; }
+        if (REFRESH_PENDING) { REFRESH_PENDING = false; setTimeout(() => refresh(false), 30); }
+      }
+      return ok;
+    })();
+    return REFRESHING;
   }
   let toastTimer;
   function toast(msg) {
@@ -168,7 +212,7 @@
     html += `</div>`;
 
     const modes = [['date', '按日期'], ['subject', '按科目']];
-    html += `<div class="card"><h2>全部学习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条</span></h2>
+    html += `<div class="card"><h2>全部学习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条 · 点条目看详情与小阶段</span></h2>
       <div class="plan-bar">
         <div class="chips plan-modes">${modes.map(([v, t]) =>
           `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>
@@ -189,6 +233,121 @@
     bindItemOps('review');
   }
   function byDateFlat(id) { return ((S.reviewPlans || {}).items || []).find(r => r.id === id) || null; }
+  function planLabel(r) { return [r.subject, r.chapter].filter(Boolean).join(' · ') || '学习任务'; }
+  function weekdayOf(dateStr) {
+    if (!dateStr) return '';
+    const d = new Date(dateStr + 'T00:00:00');
+    return isNaN(d.getTime()) ? '' : '周' + WD[(d.getDay() + 6) % 7];
+  }
+  function fmtStamp(iso) {
+    if (!iso) return '';
+    const s = String(iso);
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return s.slice(5, 16).replace('T', ' ');
+    return s;
+  }
+  function fmtMMSS(sec) {
+    sec = Math.max(0, Math.ceil(Number(sec) || 0));
+    return pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60);
+  }
+  function fmtDur(sec, min) {
+    if (sec === null || sec === undefined) return (Number(min) || 0) + ' 分钟';
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    if (sec < 60) return sec + ' 秒';
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return s ? (m + ' 分 ' + s + ' 秒') : (m + ' 分钟');
+  }
+  function planMetaLine(r, today) {
+    const due = !r.done && r.date && r.date <= today;
+    return `<div class="meta pd-meta">
+      ${r.done ? '<span class="tag ok">已完成</span>' : ''}
+      ${r.date ? `<span class="tag${due ? ' warn' : ''}">${esc(r.date)} ${weekdayOf(r.date)}${due ? ' · 到期' : ''}</span>` : ''}
+      ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
+      ${r.priority ? `<span class="tag ${r.priority === 2 ? 'danger' : 'warn'}">${r.priority === 2 ? '紧急' : '重要'}</span>` : ''}
+    </div>`;
+  }
+  function stageStat(r) {
+    const st = Array.isArray(r.stages) ? r.stages : [];
+    if (!st.length) return '0 个';
+    return st.filter(s => s.done).length + '/' + st.length + ' 完成';
+  }
+  function planStageList(r, opName, withDel) {
+    const stages = Array.isArray(r.stages) ? r.stages : [];
+    if (!stages.length) return '<div class="muted">还没有小阶段，可以先加一个（比如「看例题」「默写公式」）</div>';
+    return stages.map(s => `<div class="pd-stage${s.done ? ' done' : ''}">
+      <button class="chk${s.done ? ' on' : ''}" data-op="${opName}" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="${s.done ? '取消完成' : '完成这个小阶段'}">✓</button>
+      <div class="grow"><div class="pd-st-text">${esc(s.text)}</div>
+        <div class="pd-st-meta">${s.done ? '已完成 ' + esc(fmtStamp(s.doneAt)) : '待完成'}</div></div>
+      ${withDel ? `<button class="btn sm danger" data-op="pd-stage-del" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="删掉这个小阶段">删</button>` : ''}
+    </div>`).join('');
+  }
+  const REC_LABEL = { stage_add: '加阶段', stage_done: '完成阶段', stage_undo: '取消完成', stage_del: '删阶段', focus: '专注' };
+  function setFocusPlan(id) {
+    FOCUS_PLAN_ID = id || '';
+    try { localStorage.setItem('study-focus-plan', FOCUS_PLAN_ID); } catch (e) {}
+  }
+  function switchView(v) {
+    VIEW = v;
+    $$('#nav .nav-i').forEach(x => x.classList.toggle('on', x.dataset.v === v));
+    render();
+  }
+  function gotoFocusPlan(id) { setFocusPlan(id || ''); switchView('focus'); }
+  function openPlanDetail(id, keepStageText) {
+    const r = byDateFlat(id);
+    if (!r) { closeModal(); toast('这条学习计划已经不在了'); return; }
+    const today = (S.now && S.now.date) || ymd(new Date());
+    const stages = Array.isArray(r.stages) ? r.stages : [];
+    const doneN = stages.filter(s => s.done).length;
+    const pct = stages.length ? Math.round(doneN / stages.length * 100) : 0;
+    const records = Array.isArray(r.records) ? r.records : [];
+    const recHtml = records.length ? records.slice().reverse().slice(0, 15).map(e => `<div class="pd-rec">
+        <span class="tag ${e.type === 'focus' || e.type === 'stage_done' ? 'ok' : ''}">${esc(REC_LABEL[e.type] || e.type || '记录')}</span>
+        ${e.type === 'focus' && e.sec !== undefined ? `<span class="tag">${fmtDur(e.sec, e.min)}</span>` : ''}
+        <span class="pd-rec-t">${esc(e.text || '')}</span>
+        <span class="pd-rec-at">${esc(fmtStamp(e.at))}</span>
+      </div>`).join('') : '<div class="muted">还没有记录；完成小阶段或做一轮专注后会自动记下</div>';
+    modal(`<h3>${esc(planLabel(r))} ${r.done ? '<span class="tag ok">已完成</span>' : ''}</h3>
+      ${planMetaLine(r, today)}
+      ${r.note ? `<div class="pd-note">${esc(r.note)}</div>` : '<div class="muted">（没有备注）</div>'}
+      <div class="pd-sec">
+        <div class="pd-sec-h"><b>小阶段</b><span class="muted">${doneN}/${stages.length}${stages.length ? ' · ' + pct + '%' : ''}</span></div>
+        ${stages.length ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+        <div class="pd-stages">${planStageList(r, 'pd-stage', true)}</div>
+        <div class="row" style="margin-top:8px"><input id="pd-stage-input" class="grow" placeholder="加一个小阶段，如「看例题」「默写公式」" value="${esc(keepStageText || '')}">
+          <button class="btn pri sm" id="pd-stage-add">添加</button></div>
+      </div>
+      <div class="pd-sec">
+        <div class="pd-sec-h"><b>记录</b><span class="muted">${records.length} 条</span></div>
+        <div class="pd-recs">${recHtml}</div>
+      </div>
+      <div class="foot"><button class="btn danger" id="pd-del">删除</button><button class="btn" id="pd-edit">编辑</button><button class="btn" id="pd-close">关闭</button><button class="btn pri" id="pd-focus">进入专注</button></div>`);
+    const keepVal = () => { const i = $('#pd-stage-input'); return i ? i.value : ''; };
+    $('#pd-close').onclick = closeModal;
+    $('#pd-focus').onclick = () => { closeModal(); gotoFocusPlan(id); };
+    $('#pd-edit').onclick = () => { closeModal(); reviewForm(r); };
+    $('#pd-del').onclick = async () => {
+      if (!confirm('删掉这条学习计划？')) return;
+      const x = await apply('review_delete', { id });
+      if (x && x.ok) { closeModal(); toast(x.summary || '已删除'); await refresh(); }
+    };
+    $('#pd-stage-add').onclick = async () => {
+      const text = ($('#pd-stage-input').value || '').trim();
+      if (!text) { toast('先写小阶段内容'); return; }
+      const x = await apply('review_stage_add', { id, text });
+      if (x && x.ok) { toast(x.summary || '已添加'); await refresh(); openPlanDetail(id); }
+    };
+    $('#pd-stage-input').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#pd-stage-add').click(); } };
+    $$('#modal-box [data-op="pd-stage"]').forEach(b => b.onclick = async () => {
+      const keep = keepVal();
+      const x = await apply('review_stage_toggle', { id, stage_id: b.dataset.stage });
+      if (x && x.ok) { toast(x.summary || '已记录'); await refresh(); openPlanDetail(id, keep); }
+    });
+    $$('#modal-box [data-op="pd-stage-del"]').forEach(b => b.onclick = async () => {
+      if (!confirm('删掉这个小阶段？')) return;
+      const keep = keepVal();
+      const x = await apply('review_stage_delete', { id, stage_id: b.dataset.stage });
+      if (x && x.ok) { toast(x.summary || '已删除'); await refresh(); openPlanDetail(id, keep); }
+    });
+  }
   // 内嵌月历日期选择器（用于添加/编辑学习任务弹窗）
   function bindDatePicker(initial) {
     let picked = initial || '';
@@ -370,7 +529,13 @@
     });
   }
 
-  // ---------- 视图 5：专注与统计 ----------
+  // ---------- 视图 5：专注与统计（任务关联 + 计时 + 结束反馈） ----------
+  function fxRemain(live) {
+    if (!live) return 0;
+    if (live.status === 'paused' || live.paused) return Math.max(0, Number(live.left) || 0);
+    if (live.endsAt) return Math.max(0, Math.ceil((Number(live.endsAt) - Date.now()) / 1000));
+    return Math.max(0, Number(live.left) || 0);
+  }
   function renderFocus() {
     const ft = S.focusToday || { mins: 0, rounds: 0, week: 0 };
     const rounds = S.focusRounds || [];
@@ -378,6 +543,11 @@
     const days = {};
     wk.forEach(r => { days[r.d] = (days[r.d] || 0) + (r.min || 0); });
     const today = (S.now && S.now.date) || ymd(new Date());
+    const live = S.focus || null;
+    const ended = S.ended || null;
+    const plans = ((S.reviewPlans || {}).items || []);
+    if (FOCUS_PLAN_ID && !byDateFlat(FOCUS_PLAN_ID)) setFocusPlan('');
+    const sel = FOCUS_PLAN_ID ? byDateFlat(FOCUS_PLAN_ID) : null;
     const bars = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date(today + 'T00:00:00'); d.setDate(d.getDate() - i);
@@ -385,23 +555,219 @@
       bars.push({ k, lb: WD[(d.getDay() + 6) % 7], m, today: k === today });
     }
     const max = Math.max(30, ...bars.map(b => b.m));
-    let html = `<div class="card"><h2>开始一轮专注</h2>
-      <div class="row"><input id="fc-task" class="grow" placeholder="这次专注做什么（可留空）">
-        <select id="fc-min" style="width:110px"><option value="25">25 分钟</option><option value="45">45 分钟</option><option value="60">60 分钟</option><option value="15">15 分钟</option></select>
-        <button class="btn pri" id="fc-start">开始</button></div>
-      <div class="muted" style="margin-top:8px">${S.focus && S.focus.status === 'running' ? '● 桌宠里正有一轮专注在走，结束后记在下面' : '计时在桌宠上进行，这里看得见结果'}</div></div>`;
+    let html = '';
+    if (live) {
+      const livePlan = live.planId ? byDateFlat(live.planId) : null;
+      const total = Number(live.totalSec || (Number(live.minutes || 0) * 60)) || 0;
+      const remain = fxRemain(live);
+      const paused = !!(live.paused || live.status === 'paused');
+      const pct = total ? Math.max(0, Math.min(100, (1 - remain / total) * 100)) : 0;
+      if (!FX_ENDING && FX_AUTO_AT && FX_AUTO_AT !== live.at) FX_AUTO_AT = 0;
+      html += `<div class="card fx-card fx-running"><h2>专注中 <span class="hint">${paused ? '已暂停，点「继续」接着计时' : '正在计时'}${live.kind === 'plan' ? ' · 学习计划' : ''}</span></h2>
+        <div class="fx-layout">
+          <div class="fx-clock">
+            <div class="fx-count" id="fc-countdown">${fmtMMSS(remain)}</div>
+            <div class="bar fx-bar"><i id="fc-progress" style="width:${pct.toFixed(1)}%"></i></div>
+            <div class="meta"><span class="tag">${esc(live.todo || '自由专注')}</span><span>本轮 ${esc(String(live.minutes || Math.round(total / 60)))} 分钟</span>${paused ? '<span class="tag warn">已暂停</span>' : ''}</div>
+            <div class="row" style="margin-top:12px">
+              <button class="btn" id="fx-pause">${paused ? '继续' : '暂停'}</button>
+              <button class="btn pri" id="fx-stop">结束专注</button>
+            </div>
+            <div class="muted" style="margin-top:8px">可以随时停止；结束时会让你留一句反馈，并记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。</div>
+          </div>
+          <div class="fx-task">
+            ${livePlan ? `<div class="fx-task-title">${esc(planLabel(livePlan))}</div>
+              ${planMetaLine(livePlan, today)}
+              ${livePlan.note ? `<div class="pd-note">${esc(livePlan.note)}</div>` : ''}
+              <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(livePlan)}</span></div>
+              ${planStageList(livePlan, 'fx-stage', false)}
+              <div class="muted" style="margin-top:6px">打勾会立刻记录完成时间，并写进任务记录。</div>`
+              : `<div class="muted">${live.kind === 'plan' ? '关联的学习计划已删除，仍可继续本轮专注。' : '本轮专注没有关联学习计划。'}</div>`}
+          </div>
+        </div></div>`;
+    } else {
+      if (ended && (ended.kind === 'plan' || ended.planId)) {
+        const ep = ended.planId ? byDateFlat(ended.planId) : null;
+        html += `<div class="card fx-card fx-ended"><h2>上一轮专注已结束 <span class="hint">${esc(ep ? planLabel(ep) : (ended.todo || '学习计划'))} · ${fmtDur(undefined, ended.mins)}</span></h2>
+          <div class="field"><label>留一句反馈（可选，会记进这轮专注${ep || ended.planId ? '和任务记录' : ''}）</label>
+            <textarea id="fx-ended-fb" placeholder="这一轮状态怎么样？卡在哪、下次注意什么…">${esc(ended.recall || '')}</textarea></div>
+          <div class="row"><button class="btn pri" id="fx-ended-save">保存反馈并收尾</button><button class="btn" id="fx-ended-skip">直接收尾</button></div></div>`;
+      }
+      if (sel) {
+        html += `<div class="card fx-card fx-standby"><h2>准备专注 <span class="hint">任务已就绪，点「开始专注」开始计时</span></h2>
+          <div class="fx-layout">
+            <div class="fx-task">
+              <div class="fx-task-title">${esc(planLabel(sel))}</div>
+              ${planMetaLine(sel, today)}
+              ${sel.note ? `<div class="pd-note">${esc(sel.note)}</div>` : '<div class="muted">（没有备注）</div>'}
+              <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(sel)}</span></div>
+              ${planStageList(sel, 'fx-stage', false)}
+              <div class="muted" style="margin-top:6px">开始前后都可以打勾小阶段；打勾会记下完成时间。</div>
+            </div>
+            <div class="fx-start-side">
+              <div class="field"><label>本轮时长</label><select id="fx-min">
+                <option value="15">15 分钟</option><option value="25" selected>25 分钟</option><option value="45">45 分钟</option><option value="60">60 分钟</option></select></div>
+              <button class="btn pri" id="fx-start-plan">开始专注</button>
+              <button class="btn" id="fx-cancel-pick">换个任务</button>
+              <button class="btn" id="fx-detail-btn">看完整详情</button>
+              <div class="muted">开始后这里会显示任务细节与倒计时，桌宠也会同步显示。</div>
+            </div>
+          </div></div>`;
+      } else if (plans.some(p => !p.done)) {
+        const open = plans.filter(p => !p.done).slice().sort((a, b) =>
+          String(a.date || '9999').localeCompare(String(b.date || '9999'))
+          || (Number(b.priority || 0) - Number(a.priority || 0)));
+        html += `<div class="card fx-card"><h2>选择任务进入专注 <span class="hint">也可以去「学习计划」点任务上的「专注」或进入详情</span></h2>
+          <div class="row"><select id="fx-pick" class="grow">${open.map(p =>
+            `<option value="${esc(p.id)}">${esc(planLabel(p))}${p.date ? ' · ' + esc(p.date) : ''}${p.at ? ' ' + esc(String(p.at).slice(11, 16)) : ''}</option>`).join('')}</select>
+            <button class="btn pri" id="fx-pick-go">选定任务</button></div></div>`;
+      } else {
+        html += `<div class="card fx-card"><h2>开始专注 <span class="hint">还没有未完成的学习计划，可以先自由专注</span></h2>
+          <div class="muted">去「学习计划」加一条任务后，点任务上的「专注」或「详情 → 进入专注」，就能带着任务细节和小阶段开始计时。</div></div>`;
+      }
+      html += `<div class="card fx-card"><h2>自由专注 / 其他待办 <span class="hint">留空=自由专注；填内容会绑定一条待办</span></h2>
+        <div class="row"><input id="fc-task" class="grow" placeholder="这次专注做什么（可留空）">
+          <select id="fc-min" style="width:110px"><option value="25">25 分钟</option><option value="45">45 分钟</option><option value="60">60 分钟</option><option value="15">15 分钟</option></select>
+          <button class="btn pri" id="fc-start">开始</button></div></div>`;
+    }
     html += `<div class="card"><h2>近 7 天专注 <span class="hint">今日 ${ft.mins} 分钟 · 本周 ${ft.week} 分钟</span></h2>
       <div class="wk">${bars.map(b => `<div class="col"><div class="b" style="height:${Math.round(b.m / max * 100)}%;${b.today ? 'background:var(--ok)' : ''}" title="${b.k} ${b.m} 分钟"></div><div class="lb">${b.lb} ${b.m || ''}</div></div>`).join('')}</div></div>`;
-    html += `<div class="card"><h2>今天的专注轮次 <span class="hint">${rounds.length} 轮</span></h2>`;
-    html += rounds.length ? rounds.map(r => `<div class="item"><div class="body">
-      <div class="t">${esc(r.todo || '自由专注')}</div><div class="meta"><span class="tag">${r.min} 分钟</span>${r.recall ? `<span>${esc(r.recall)}</span>` : ''}</div>
-      </div></div>`).join('') : `<div class="empty">今天还没开始专注</div>`;
+    html += `<div class="card"><h2>今天的专注轮次 <span class="hint">${rounds.length} 轮 · 结束时的反馈也记在这里</span></h2>`;
+    html += rounds.length ? rounds.map(r => {
+      const rp = r.planId ? byDateFlat(r.planId) : null;
+      return `<div class="item"><div class="body">
+        <div class="t">${esc(r.todo || '自由专注')}${rp ? ' <span class="tag">学习计划</span>' : ''}</div>
+        <div class="meta"><span class="tag">${fmtDur(r.sec, r.min)}</span>
+          ${r.recall ? `<span class="fx-recall">${esc(r.recall)}</span>` : '<span class="muted">（没有反馈）</span>'}
+          ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">看任务</button>` : ''}</div>
+        </div></div>`;
+    }).join('') : `<div class="empty">今天还没开始专注</div>`;
     html += `</div>`;
     $('#view').innerHTML = html;
-    $('#fc-start').onclick = async () => {
-      const task = $('#fc-task').value.trim(), minutes = Number($('#fc-min').value);
-      const r = await apply('focus_start', { free: !task, text: task, minutes });
-      if (r.ok) { toast('专注开始了，在桌宠上计时'); $('#fc-task').value = ''; await refresh(); }
+
+    if (live) {
+      $('#fx-pause').onclick = async () => {
+        const paused = !!(live.paused || live.status === 'paused');
+        const x = paused ? await apply('focus_resume', { at: live.at })
+          : await apply('focus_pause', { at: live.at });
+        if (x && x.ok) { toast(paused ? '继续专注' : '已暂停，点「继续」接着计时'); await refresh(); }
+      };
+      $('#fx-stop').onclick = () => openStopFocusModal(live, live.planId ? byDateFlat(live.planId) : null);
+    } else {
+      if ($('#fx-ended-save')) {
+        $('#fx-ended-save').onclick = async () => {
+          const txt = ($('#fx-ended-fb').value || '').trim();
+          const r = await applyQuiet('focus_recall', { at: ended.recAt, text: txt });
+          if (r && r.ok) {
+            await applyQuiet('focus_decide', { action: 'later', at: ended.recAt });
+            toast(txt ? '反馈已记下' : '已收尾');
+            await refresh();
+          } else if (r) toast(r.err || '保存反馈失败');
+        };
+        $('#fx-ended-skip').onclick = async () => {
+          const r = await applyQuiet('focus_decide', { action: 'later', at: ended.recAt });
+          if (r && r.ok) { toast('已收尾'); await refresh(); } else if (r) toast(r.err || '收尾失败');
+        };
+      }
+      if ($('#fx-pick-go')) $('#fx-pick-go').onclick = () => {
+        const id = $('#fx-pick').value;
+        if (id) { setFocusPlan(id); renderFocus(); }
+      };
+      if ($('#fx-start-plan')) {
+        $('#fx-start-plan').onclick = async () => {
+          if (S.focus) { toast('已有一轮专注在进行'); return; }
+          if (!sel) return;
+          const minutes = Number($('#fx-min').value || 25);
+          const r = await apply('focus_start', { plan_id: sel.id, minutes });
+          if (r && r.ok) { toast('专注开始，已计时 ' + minutes + ' 分钟'); await refresh(); }
+        };
+        $('#fx-cancel-pick').onclick = () => { setFocusPlan(''); renderFocus(); };
+        $('#fx-detail-btn').onclick = () => openPlanDetail(sel.id);
+      }
+      if ($('#fc-start')) {
+        $('#fc-start').onclick = async () => {
+          if (S.focus) { toast('已有一轮专注在进行'); return; }
+          const task = ($('#fc-task').value || '').trim(), minutes = Number($('#fc-min').value || 25);
+          const r = await apply('focus_start', { free: !task, text: task, minutes });
+          if (r && r.ok) { toast('专注开始，已计时 ' + minutes + ' 分钟'); await refresh(); }
+        };
+        if ($('#fc-task')) $('#fc-task').onkeydown = e => { if (e.key === 'Enter') $('#fc-start').click(); };
+      }
+    }
+    $$('[data-op="fx-stage"]').forEach(b => b.onclick = async () => {
+      const x = await apply('review_stage_toggle', { id: b.dataset.plan, stage_id: b.dataset.stage });
+      if (x && x.ok) { toast(x.summary || '已记录'); await refresh(); }
+    });
+    $$('[data-op="fx-open-plan"]').forEach(b => b.onclick = () => openPlanDetail(b.dataset.id));
+  }
+  function updateFocusCountdown() {
+    if (VIEW !== 'focus' || FX_ENDING) return;
+    const live = S.focus;
+    if (!live || !live.endsAt || live.status === 'paused' || live.paused) return;
+    const left = fxRemain(live);
+    const el = $('#fc-countdown');
+    if (el) el.textContent = fmtMMSS(left);
+    const total = Number(live.totalSec || 0);
+    const bar = $('#fc-progress');
+    if (bar && total) bar.style.width = Math.max(0, Math.min(100, (1 - left / total) * 100)).toFixed(1) + '%';
+    if (left <= 0) autoEndFocus(live);
+  }
+  async function autoEndFocus(live) {
+    if (FX_ENDING || !live || FX_AUTO_AT === live.at) return;
+    FX_AUTO_AT = live.at;
+    FX_ENDING = true;
+    try {
+      const r = await applyQuiet('focus_end', { at: live.at });
+      if (r && r.ok) {
+        if (r.rec) await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
+        await refresh();
+        openAfterFocusFeedback(r.rec, true);
+      } else if (r && (r.code === 'E_NO_END' || r.code === 'E_NOTFOUND')) {
+        await refresh();
+      } else {
+        toast((r && r.err) || '结束专注失败');
+        FX_AUTO_AT = 0;
+      }
+    } catch (e) { FX_AUTO_AT = 0; } finally { FX_ENDING = false; }
+  }
+  function openStopFocusModal(live, plan) {
+    const total = Number(live.totalSec || (Number(live.minutes || 0) * 60)) || 0;
+    const remain = fxRemain(live);
+    const elapsed = Math.max(0, Math.min(total, total - remain));
+    const paused = !!(live.paused || live.status === 'paused');
+    modal(`<h3>结束本轮专注</h3>
+      <p class="muted">${esc(live.todo || '自由专注')}${plan ? '（' + esc(planLabel(plan)) + '）' : ''} · 本轮计划 ${live.minutes || Math.round(total / 60)} 分钟，已专注 ${fmtDur(elapsed)}${paused ? '（暂停中）' : ''}</p>
+      <div class="field"><label>留一句反馈（可选）</label><textarea id="fx-feedback" placeholder="这一轮状态怎么样？卡在哪、下次注意什么…"></textarea></div>
+      <div class="foot"><button class="btn" id="fx-end-cancel">继续专注</button><button class="btn pri" id="fx-end-ok">结束并记录</button></div>`);
+    $('#fx-end-cancel').onclick = closeModal;
+    $('#fx-end-ok').onclick = async () => {
+      if (FX_ENDING) return;
+      FX_ENDING = true;
+      const btn = $('#fx-end-ok'); if (btn) btn.disabled = true;
+      try {
+        const fb = ($('#fx-feedback').value || '').trim();
+        const r = await apply('focus_end', { at: live.at, feedback: fb });
+        if (r && r.ok) {
+          if (r.rec) await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
+          closeModal();
+          toast(fb ? '专注已记录，反馈已保存' : '专注已记录');
+          await refresh();
+        } else if (r) toast(r.err || '结束失败');
+      } finally { FX_ENDING = false; if (btn) btn.disabled = false; }
+    };
+  }
+  function openAfterFocusFeedback(rec, auto) {
+    if (!rec) return;
+    modal(`<h3>专注结束，留一句反馈？</h3>
+      <p class="muted">本轮专注 ${fmtDur(rec.sec, rec.min)}${auto ? '，时间到了已自动结束' : ''}。反馈会记在这轮专注${rec.planId ? '和任务记录' : ''}里，不写也可以。</p>
+      <div class="field"><label>反馈（可选）</label><textarea id="fx-fb-after" placeholder="这一轮状态怎么样？"></textarea></div>
+      <div class="foot"><button class="btn" id="fx-fb-skip">不写了</button><button class="btn pri" id="fx-fb-save">保存反馈</button></div>`);
+    $('#fx-fb-skip').onclick = closeModal;
+    $('#fx-fb-save').onclick = async () => {
+      const txt = ($('#fx-fb-after').value || '').trim();
+      if (!txt) { closeModal(); return; }
+      const r = await apply('focus_recall', { at: rec.at, text: txt });
+      if (r && r.ok) { closeModal(); toast('反馈已记下'); await refresh(); }
     };
   }
 
@@ -506,7 +872,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=2');
+      const r = await fetch('/study_skill.md?v=3');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -542,14 +908,22 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     if (scope === 'review' || scope === 'review-full') {
       const today = (S.now && S.now.date) || ymd(new Date());
       const due = !r.done && r.date && r.date <= today;
+      const stages = Array.isArray(r.stages) ? r.stages : [];
+      const stageDone = stages.filter(s => s.done).length;
+      const focusN = (Array.isArray(r.records) ? r.records : []).filter(e => e.type === 'focus').length;
       return `<div class="item${r.done ? ' done' : ''}">
         <button class="chk${r.done ? ' on' : ''}" data-op="rp-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}">✓</button>
-        <div class="body"><div class="t">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
+        <div class="body plan-body" data-op="rp-open" data-id="${esc(r.id)}" title="点开看详情、小阶段与记录">
+          <div class="t">${esc(planLabel(r))}</div>
           <div class="meta">${r.date ? `<span class="tag${due ? ' warn' : ''}">${esc(r.date)}</span>` : ''}
             ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
             ${r.priority ? `<span class="tag ${r.priority === 2 ? 'danger' : 'warn'}">${r.priority === 2 ? '紧急' : '重要'}</span>` : ''}
-            ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>
-        <div class="ops"><button class="btn sm" data-op="rp-edit" data-id="${esc(r.id)}">改</button>
+            ${stages.length ? `<span class="tag${stageDone === stages.length ? ' ok' : ''}">小阶段 ${stageDone}/${stages.length}</span>` : ''}
+            ${focusN ? `<span class="tag">专注 ${focusN} 次</span>` : ''}
+            ${r.note ? `<span class="note-one">${esc(r.note)}</span>` : ''}</div></div>
+        <div class="ops"><button class="btn sm" data-op="rp-focus" data-id="${esc(r.id)}" title="选这条任务进入专注模式">专注</button>
+          <button class="btn sm" data-op="rp-detail" data-id="${esc(r.id)}">详情</button>
+          <button class="btn sm" data-op="rp-edit" data-id="${esc(r.id)}">改</button>
           <button class="btn sm danger" data-op="rp-del" data-id="${esc(r.id)}">删</button></div></div>`;
     }
     const today = (S.now && S.now.date) || ymd(new Date());
@@ -564,11 +938,25 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
         <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">删</button></div></div>`;
   }
   function bindItemOps(scope) {
-    $$('[data-op^="rp-"]').forEach(b => b.onclick = async () => {
-      const op = b.dataset.op, id = b.dataset.id, r = byDateFlat(id);
-      if (op === 'rp-done') { const x = await apply('review_done', { id, done: b.dataset.done === '1' }); if (x.ok) { toast(x.summary); await refresh(); } }
-      else if (op === 'rp-edit') reviewForm(r);
-      else if (op === 'rp-del') { if (confirm('删掉这条学习计划？')) { const x = await apply('review_delete', { id }); if (x.ok) { toast(x.summary); await refresh(); } } }
+    $$('[data-op^="rp-"]').forEach(b => {
+      const op = b.dataset.op, id = b.dataset.id;
+      if (op === 'rp-open') {
+        b.onclick = e => {
+          if (e.target.closest('button')) return;
+          if (window.getSelection && String(window.getSelection()).trim()) return;
+          e.stopPropagation();
+          openPlanDetail(id);
+        };
+        return;
+      }
+      b.onclick = async () => {
+        const r = byDateFlat(id);
+        if (op === 'rp-done') { const x = await apply('review_done', { id, done: b.dataset.done === '1' }); if (x.ok) { toast(x.summary); await refresh(); } }
+        else if (op === 'rp-detail') openPlanDetail(id);
+        else if (op === 'rp-focus') gotoFocusPlan(id);
+        else if (op === 'rp-edit') { if (r) reviewForm(r); else toast('这条学习计划已经不在了'); }
+        else if (op === 'rp-del') { if (confirm('删掉这条学习计划？')) { const x = await apply('review_delete', { id }); if (x.ok) { toast(x.summary); await refresh(); } } }
+      };
     });
     $$('[data-op^="td-"]').forEach(b => b.onclick = async () => {
       const op = b.dataset.op, id = b.dataset.id;
@@ -652,12 +1040,17 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     let html = `<div class="dp-head"><div><b>${esc(day)}</b> <span class="muted">${wd}${day === today ? ' · 今天' : ''}</span></div>
       <div class="row"><span class="tag">${n} 项</span><button class="btn pri sm" id="cb-add">＋ 添加任务</button></div></div>`;
     const secs = [];
-    if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r =>
-      `<div class="dp-row"><div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
-       <div class="meta">${r.done ? '<span class="tag ok">已完成</span>' : ''}
-         ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
-         ${r.priority === 2 ? '<span class="tag danger">紧急</span>' : (r.priority === 1 ? '<span class="tag warn">重要</span>' : '')}
-         ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`).join('')]);
+    if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r => {
+      const st = Array.isArray(r.stages) ? r.stages : [];
+      const stDone = st.filter(s => s.done).length;
+      return `<div class="dp-row dp-plan" data-plan-id="${esc(r.id)}" title="点开看详情、小阶段与记录">
+        <div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
+        <div class="meta">${r.done ? '<span class="tag ok">已完成</span>' : ''}
+          ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
+          ${r.priority === 2 ? '<span class="tag danger">紧急</span>' : (r.priority === 1 ? '<span class="tag warn">重要</span>' : '')}
+          ${st.length ? `<span class="tag${stDone === st.length ? ' ok' : ''}">小阶段 ${stDone}/${st.length}</span>` : ''}
+          ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`;
+    }).join('')]);
     if (b.todo.length) secs.push(['待办', 'v', b.todo.map(t =>
       `<div class="dp-row"><div class="t${t.done ? ' done' : ''}">${esc(t.text)}</div>
        <div class="meta">${t.done ? '<span class="tag ok">已完成</span>' : ''}
@@ -683,6 +1076,10 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     $('#cb-day').innerHTML = html;
     const addBtn = $('#cb-add');
     if (addBtn) addBtn.onclick = () => reviewForm(null, day);
+    $$('#cb-day .dp-plan').forEach(el => el.onclick = () => {
+      if (window.getSelection && String(window.getSelection()).trim()) return;
+      openPlanDetail(el.dataset.planId);
+    });
   }
 
   // ---------- 路由 ----------
@@ -707,11 +1104,10 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     (RENDER[VIEW] || renderReview)();
   }
 
-  $$('#nav .nav-i').forEach(b => b.onclick = () => {
-    $$('#nav .nav-i').forEach(x => x.classList.remove('on'));
-    b.classList.add('on'); VIEW = b.dataset.v; render();
-  });
-  $('#refresh-btn').onclick = refresh;
+  $$('#nav .nav-i').forEach(b => b.onclick = () => switchView(b.dataset.v));
+  $('#refresh-btn').onclick = () => refresh(true);
+  window.addEventListener('focus', () => { if (S.now) refresh(false); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.now) refresh(false); });
   // 主题：auto（默认，跟随系统）/ dark / light，三态循环
   let THEME_MODE = 'auto';
   try { THEME_MODE = localStorage.getItem('study-theme') || 'auto'; } catch (e) {}
@@ -739,5 +1135,6 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
   $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
 
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+  setInterval(() => { if (!document.hidden) refresh(false); }, 30000);
+  setInterval(updateFocusCountdown, 500);
 })();
