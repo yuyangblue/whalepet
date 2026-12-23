@@ -6118,6 +6118,16 @@
     document.addEventListener('click', e => {
       const t = e.target;
       if (t && t.dataset && t.dataset.llbot) llbotAction(t.dataset.llbot);
+      const so = t && t.closest && t.closest('[data-study-open]');
+      if (so) {
+        const a = api();
+        if (a && typeof a.study_open === 'function') {
+          const r = a.study_open();
+          showBubble(r && r.ok === false ? ('打不开：' + (r.err || '原因不明')) : '打开学习平台了', 1800);
+        } else {
+          showBubble('这个版本还没有学习平台', 1800);
+        }
+      }
     });
     refreshMoreCounts();
   }

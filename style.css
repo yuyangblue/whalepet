@@ -5630,3 +5630,11 @@ html[data-theme="dark"] #chatQuoteBar.quote-bar{background:#1B2A41;border-color:
 html[data-theme="dark"] .quote-bar .quote-kind{color:#9EC2F4}
 html[data-theme="dark"] .quote-bar .quote-cancel{color:#9FB1CA}
 html[data-theme="dark"] .quote-bar .quote-cancel:hover{background:#263A58;color:#E8F0FB}
+
+/* v248：待办/打卡简略版引导条 */
+.study-brief{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px;margin:0 0 10px;padding:7px 11px;border:1px solid #dbe6fb;border-radius:9px;background:linear-gradient(90deg,#f0f5ff,#f8fbff);color:#5b72a0;font-size:11px;text-align:left;cursor:pointer;transition:.15s}
+.study-brief:hover{border-color:#8fb2f5;color:#3d65c4}
+.study-brief b{color:#4b7bec;font-size:11px;font-weight:600;white-space:nowrap}
+html[data-theme="dark"] .study-brief{background:linear-gradient(90deg,#1e2b45,#22304d);border-color:#344766;color:#93a9d0}
+html[data-theme="dark"] .study-brief:hover{border-color:#5c82c8;color:#c3d6f7}
+html[data-theme="dark"] .study-brief b{color:#8ab0ff}
