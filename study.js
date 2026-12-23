@@ -32,7 +32,6 @@
   }
   let S = {};          // 完整状态
   let VIEW = 'review';
-  let CAL = new Date(); // 日历当前月
   let CAL_VIEW = new Date(); // 日历总览当前月
   let SEL_DAY = '';     // 日历总览选中日期
   let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
@@ -168,83 +167,84 @@
     else html += rp.due.map(r => itemRow(r, 'review')).join('');
     html += `</div>`;
 
-    html += `<div class="card"><h2>排期日历 <span class="hint">拖动条目到别的格子改日期，点「+ 排复习」新增</span></h2>
-      <div class="cal-head">
-        <div class="row"><button class="btn sm" id="cal-prev">‹</button><b id="cal-title"></b><button class="btn sm" id="cal-next">›</button></div>
-        <div class="row"><button class="btn sm" id="cal-today">回到本月</button><button class="btn pri sm" id="rp-add">+ 排复习</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button></div>
-      </div><div class="cal" id="cal"></div></div>`;
-
     const modes = [['date', '按日期'], ['subject', '按科目']];
     html += `<div class="card"><h2>全部学习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条</span></h2>
-      <div class="chips plan-modes">${modes.map(([v, t]) =>
-        `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>`;
-    if (!items.length) html += `<div class="empty">还没有学习计划</div>`;
+      <div class="plan-bar">
+        <div class="chips plan-modes">${modes.map(([v, t]) =>
+          `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>
+        <div class="row"><button class="btn pri sm" id="rp-add">＋ 添加任务</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button></div>
+      </div>`;
+    if (!items.length) html += `<div class="empty">还没有学习计划，点「＋ 添加任务」排一条</div>`;
     else html += renderPlanGroups(items, today);
     html += `</div>`;
     $('#view').innerHTML = html;
 
     $('#rp-add').onclick = () => reviewForm(null, today);
     $('#rp-ai').onclick = aiReviewForm;
-    $('#cal-prev').onclick = () => { CAL = new Date(CAL.getFullYear(), CAL.getMonth() - 1, 1); renderCalendar(); };
-    $('#cal-next').onclick = () => { CAL = new Date(CAL.getFullYear(), CAL.getMonth() + 1, 1); renderCalendar(); };
-    $('#cal-today').onclick = () => { CAL = new Date(); renderCalendar(); };
     $$('.plan-modes .chip').forEach(c => c.onclick = () => { REVIEW_MODE = c.dataset.mode; renderReview(); });
     bindItemOps('review');
-    renderCalendar();
-  }
-  function renderCalendar() {
-    const box = $('#cal'); if (!box) return;
-    const today = (S.now && S.now.date) || ymd(new Date());
-    $('#cal-title').textContent = CAL.getFullYear() + ' 年 ' + (CAL.getMonth() + 1) + ' 月';
-    const first = new Date(CAL.getFullYear(), CAL.getMonth(), 1);
-    const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7)); // 周一开头
-    const byDate = {};
-    ((S.reviewPlans || {}).items || []).forEach(r => {
-      if (r.date) (byDate[r.date] = byDate[r.date] || []).push(r);
-    });
-    let html = WD.map(w => `<div class="dow">周${w}</div>`).join('');
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(start); d.setDate(start.getDate() + i);
-      const key = ymd(d);
-      const out = d.getMonth() !== CAL.getMonth();
-      const list = byDate[key] || [];
-      html += `<div class="cell${out ? ' out' : ''}${key === today ? ' today' : ''}" data-date="${key}">
-        <div class="dnum">${d.getDate()}${key === today ? ' · 今' : ''}</div>
-        ${list.map(r => `<div class="rp${r.done ? ' done' : ''} pri${r.priority || 0}" draggable="true" data-id="${esc(r.id)}" title="${esc((r.subject || '') + ' ' + (r.chapter || '') + (r.note ? ' · ' + r.note : ''))}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>`).join('')}
-      </div>`;
-    }
-    box.innerHTML = html;
-    // 拖拽改日期
-    let dragId = null;
-    $$('.rp', box).forEach(el => {
-      el.ondragstart = e => { dragId = el.dataset.id; e.dataTransfer.effectAllowed = 'move'; };
-      el.ondblclick = () => reviewForm(byDateFlat(dragId || el.dataset.id), el.dataset.date);
-    });
-    $$('.cell', box).forEach(cell => {
-      cell.ondragover = e => { e.preventDefault(); cell.classList.add('dragover'); };
-      cell.ondragleave = () => cell.classList.remove('dragover');
-      cell.ondrop = async e => {
-        e.preventDefault(); cell.classList.remove('dragover');
-        if (dragId) { const r = await apply('review_update', { id: dragId, date: cell.dataset.date }); if (r.ok) { toast('改到 ' + cell.dataset.date); await refresh(); } dragId = null; }
-      };
-      cell.onclick = e => { if (e.target === cell || e.target.classList.contains('dnum')) reviewForm(null, cell.dataset.date); };
-    });
   }
   function byDateFlat(id) { return ((S.reviewPlans || {}).items || []).find(r => r.id === id) || null; }
-  function reviewForm(r, date) {
-    formModal(r ? '编辑学习计划' : '排一条学习',
-      [
-        { name: 'subject', label: '科目', val: r ? r.subject : '', ph: '如 高数 / 英语' },
-        { name: 'chapter', label: '章节 / 主题', val: r ? r.chapter : '', ph: '如 第三章 积分' },
-        { name: 'date', label: '复习日期', type: 'date', val: r ? r.date : (date || '') },
-        { name: 'priority', label: '优先级', type: 'select', val: r ? r.priority : 0,
-          options: [{ v: 0, t: '普通' }, { v: 1, t: '重要' }, { v: 2, t: '紧急' }] },
-        { name: 'note', label: '备注', type: 'textarea', val: r ? r.note : '', ph: '要复习什么、做哪几道题…' }
-      ],
-      async d => {
-        if (r) return apply('review_update', Object.assign({ id: r.id }, d));
-        return apply('review_add', d);
+  // 内嵌月历日期选择器（用于添加/编辑学习任务弹窗）
+  function bindDatePicker(initial) {
+    let picked = initial || '';
+    let view = new Date((picked || ((S.now && S.now.date) || ymd(new Date()))) + 'T00:00:00');
+    const draw = () => {
+      const today = (S.now && S.now.date) || ymd(new Date());
+      $('#dp-title').textContent = view.getFullYear() + ' 年 ' + (view.getMonth() + 1) + ' 月';
+      const first = new Date(view.getFullYear(), view.getMonth(), 1);
+      const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));
+      let html = WD.map(w => `<div class="dow">周${w}</div>`).join('');
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start); d.setDate(start.getDate() + i);
+        const k = ymd(d);
+        html += `<div class="dcell${d.getMonth() !== view.getMonth() ? ' out' : ''}${k === today ? ' today' : ''}${k === picked ? ' sel' : ''}" data-day="${k}">${d.getDate()}</div>`;
+      }
+      $('#dp-grid').innerHTML = html;
+      $$('#dp-grid .dcell').forEach(el => {
+        el.onclick = () => { picked = el.dataset.day; draw(); };
       });
+      const cur = $('#dp-cur');
+      if (cur) cur.textContent = picked ? '已选 ' + picked + '（周' + WD[(new Date(picked + 'T00:00:00').getDay() + 6) % 7] + '）' : '点日期选择';
+    };
+    $('#dp-prev').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); draw(); };
+    $('#dp-next').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); draw(); };
+    $('#dp-today').onclick = () => {
+      const tk = (S.now && S.now.date) || ymd(new Date());
+      picked = tk; view = new Date(tk + 'T00:00:00'); draw();
+    };
+    draw();
+    return { get: () => picked };
+  }
+  function reviewForm(r, date) {
+    const today = (S.now && S.now.date) || ymd(new Date());
+    const initDate = (r && r.date) || date || today;
+    modal(`<h3>${r ? '编辑学习计划' : '添加学习任务'}</h3>
+      <div class="field"><label>科目</label><input id="f_subject" value="${esc(r ? r.subject : '')}" placeholder="如 高数 / 英语"></div>
+      <div class="field"><label>章节 / 主题</label><input id="f_chapter" value="${esc(r ? r.chapter : '')}" placeholder="如 第三章 积分"></div>
+      <div class="field"><label>日期 <span class="muted" id="dp-cur"></span></label>
+        <div class="dpick">
+          <div class="dpick-head">
+            <div class="row"><button class="btn sm" type="button" id="dp-prev">‹</button><b id="dp-title"></b><button class="btn sm" type="button" id="dp-next">›</button></div>
+            <button class="btn sm" type="button" id="dp-today">今天</button>
+          </div>
+          <div class="cal dpick-grid" id="dp-grid"></div>
+        </div>
+      </div>
+      <div class="field"><label>优先级</label><select id="f_priority">
+        <option value="0">普通</option><option value="1">重要</option><option value="2">紧急</option></select></div>
+      <div class="field"><label>备注</label><textarea id="f_note" placeholder="要复习什么、做哪几道题…">${esc(r ? r.note : '')}</textarea></div>
+      <div class="foot"><button class="btn" id="m_cancel">取消</button><button class="btn pri" id="m_ok">保存</button></div>`);
+    $('#f_priority').value = String(r ? (r.priority || 0) : 0);
+    const picker = bindDatePicker(initDate);
+    $('#m_cancel').onclick = closeModal;
+    $('#m_ok').onclick = async () => {
+      const subject = $('#f_subject').value.trim(), chapter = $('#f_chapter').value.trim();
+      if (!subject && !chapter) { toast('科目或章节至少填一个'); return; }
+      const d = { subject, chapter, date: picker.get(), priority: Number($('#f_priority').value || 0), note: $('#f_note').value.trim() };
+      const res = r ? await apply('review_update', Object.assign({ id: r.id }, d)) : await apply('review_add', d);
+      if (res && res.ok) { closeModal(); toast(res.summary || '已保存'); await refresh(); }
+    };
   }
   function aiReviewForm() {
     const today = (S.now && S.now.date) || ymd(new Date());
@@ -574,7 +574,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     const today = (S.now && S.now.date) || ymd(new Date());
     if (!SEL_DAY) SEL_DAY = today;
     let html = `<div class="card">
-      <h2>日历总览 <span class="hint">只读 · 点某一天看当天复习、待办、打卡、课程等全部安排</span></h2>
+      <h2>日历总览 <span class="hint">点某天看当天安排，点「＋ 添加任务」或双击日期都能给那天加任务</span></h2>
       <div class="cal-head">
         <div class="row"><button class="btn sm" id="cb-prev">‹</button><b id="cb-title"></b><button class="btn sm" id="cb-next">›</button></div>
         <div class="row"><button class="btn sm" id="cb-today">回到今天</button></div>
@@ -604,6 +604,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       $('#cb-cal').innerHTML = cells;
       $$('.cb-cell', $('#cb-cal')).forEach(el => {
         el.onclick = () => { SEL_DAY = el.dataset.day; draw(); };
+        el.ondblclick = () => reviewForm(null, el.dataset.day);
       });
       renderDayPane(SEL_DAY, today);
     };
@@ -618,7 +619,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     const wd = '周' + WD[(d.getDay() + 6) % 7];
     const n = dayCount(b);
     let html = `<div class="dp-head"><div><b>${esc(day)}</b> <span class="muted">${wd}${day === today ? ' · 今天' : ''}</span></div>
-      <span class="tag">${n} 项</span></div>`;
+      <div class="row"><span class="tag">${n} 项</span><button class="btn pri sm" id="cb-add">＋ 添加任务</button></div></div>`;
     const secs = [];
     if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r =>
       `<div class="dp-row"><div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
@@ -648,12 +649,14 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     if (!secs.length) html += `<div class="empty">这一天还没有安排</div>`;
     else html += secs.map(s => `<div class="dp-sec"><h4 class="${s[1]}">${s[0]}</h4>${s[2]}</div>`).join('');
     $('#cb-day').innerHTML = html;
+    const addBtn = $('#cb-add');
+    if (addBtn) addBtn.onclick = () => reviewForm(null, day);
   }
 
   // ---------- 路由 ----------
   const TITLES = {
     review: ['学习计划', '按日期或科目查看，同日期按重要程度排序，可让 AI 帮排'],
-    calendar: ['日历总览', '只读查看每一天的复习、待办、打卡、课程与错题'],
+    calendar: ['日历总览', '查看每天安排，并可给某一天添加学习任务'],
     todo: ['任务与待办', '和桌宠、模型共用同一份待办'],
     checkin: ['打卡与习惯', '连续天数与完成率，和桌宠同步'],
     mistake: ['错题本', '按间隔重复推进，到期提醒'],

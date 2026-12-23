@@ -147,6 +147,21 @@ textarea{resize:vertical;min-height:66px}
 .rp:active{cursor:grabbing}
 
 /* 学习计划分组列表 */
+.plan-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.plan-bar .plan-modes{margin:0}
+.plan-bar .row{gap:8px}
+
+/* 添加/编辑任务弹窗内的日期选择器 */
+.dpick{border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel2);padding:10px 12px}
+.dpick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.dpick-head b{font-size:13px;font-weight:600}
+.dpick-grid{gap:3px}
+.dpick-grid .dow{padding:2px 0 4px;font-size:10.5px}
+.dcell{height:32px;display:grid;place-items:center;font-size:12px;border-radius:7px;cursor:pointer;color:var(--tx2);border:1px solid transparent;transition:.12s}
+.dcell:hover{background:var(--blue2);border-color:var(--blue);color:var(--blue-d)}
+.dcell.out{opacity:.35}
+.dcell.today{border-color:var(--blue);color:var(--blue-d);font-weight:600}
+.dcell.sel{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(45,120,240,.3)}
 .plan-modes{margin:0 0 12px}
 .plan-group{margin-bottom:14px}
 .plan-group:last-child{margin-bottom:0}
