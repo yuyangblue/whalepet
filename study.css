@@ -146,6 +146,15 @@ textarea{resize:vertical;min-height:66px}
 .rp.pri2{border-left:3px solid var(--danger)}.rp.pri1{border-left:3px solid var(--warn)}
 .rp:active{cursor:grabbing}
 
+/* 学习计划分组列表 */
+.plan-modes{margin:0 0 12px}
+.plan-group{margin-bottom:14px}
+.plan-group:last-child{margin-bottom:0}
+.grp-h{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:0 2px}
+.grp-h b{font-size:13.5px}
+.grp-h .muted{font-size:11.5px}
+.grp-h em{font-style:normal;font-size:11px;color:var(--tx3);margin-left:auto}
+
 /* 日历总览（只读，按天查看） */
 .cal-board{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(250px,1fr);gap:16px;align-items:start}
 .cal-board .cal{gap:5px}

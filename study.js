@@ -35,6 +35,7 @@
   let CAL = new Date(); // 日历当前月
   let CAL_VIEW = new Date(); // 日历总览当前月
   let SEL_DAY = '';     // 日历总览选中日期
+  let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
   let SUBJECT = '';     // 错题科目筛选
 
   async function api(method, path, body) {
@@ -123,7 +124,41 @@
     Object.keys(badges).forEach(k => { const e = $('#nav-' + k); if (e) e.textContent = badges[k]; });
   }
 
-  // ---------- 视图 1：复习计划（手动排期日历 + 拖拽 + AI 帮排） ----------
+  // ---------- 视图 1：学习计划（手动排期日历 + 拖拽 + AI 帮排） ----------
+  function planSortByImportance(a, b) {
+    return (Number(a.priority || 0) - Number(b.priority || 0)) * -1;
+  }
+  function renderPlanGroups(items, today) {
+    const byDate = REVIEW_MODE !== 'subject';
+    const groups = {};
+    items.forEach(r => {
+      const key = byDate ? (r.date || '未排期') : (r.subject || '未分类');
+      (groups[key] = groups[key] || []).push(r);
+    });
+    const keys = Object.keys(groups);
+    if (byDate) keys.sort((a, b) => (a === '未排期' ? 1 : b === '未排期' ? -1 : a.localeCompare(b)));
+    else keys.sort((a, b) => (a === '未分类' ? 1 : b === '未分类' ? -1 : a.localeCompare(b, 'zh')));
+    return keys.map(k => {
+      const arr = groups[k].slice();
+      if (byDate) {
+        arr.sort((a, b) => (Number(b.priority || 0) - Number(a.priority || 0))
+          || (String(a.subject || '')).localeCompare(String(b.subject || ''), 'zh'));
+      } else {
+        arr.sort((a, b) => (String(a.date || '9999')).localeCompare(String(b.date || '9999'))
+          || (Number(b.priority || 0) - Number(a.priority || 0)));
+      }
+      let head;
+      if (byDate) {
+        const d = new Date(k === '未排期' ? today : k + 'T00:00:00');
+        const wd = k === '未排期' ? '' : '周' + WD[(d.getDay() + 6) % 7];
+        const due = k !== '未排期' && k <= today;
+        head = `<div class="grp-h"><b>${esc(k)}</b>${wd ? `<span class="muted">${wd}</span>` : ''}${k === today ? '<span class="tag warn">今天</span>' : (due ? '<span class="tag danger">已到期</span>' : '')}<em>${arr.length} 条</em></div>`;
+      } else {
+        head = `<div class="grp-h"><b>${esc(k)}</b><em>${arr.length} 条</em></div>`;
+      }
+      return `<div class="plan-group">${head}${arr.map(r => itemRow(r, 'review-full')).join('')}</div>`;
+    }).join('');
+  }
   function renderReview() {
     const rp = S.reviewPlans || { items: [], due: [], dueCount: 0, overdueCount: 0, doneCount: 0 };
     const items = rp.items || [];
@@ -139,9 +174,12 @@
         <div class="row"><button class="btn sm" id="cal-today">回到本月</button><button class="btn pri sm" id="rp-add">+ 排复习</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button></div>
       </div><div class="cal" id="cal"></div></div>`;
 
-    html += `<div class="card"><h2>全部复习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条</span></h2>`;
-    if (!items.length) html += `<div class="empty">还没有复习计划</div>`;
-    else html += items.map(r => itemRow(r, 'review-full')).join('');
+    const modes = [['date', '按日期'], ['subject', '按科目']];
+    html += `<div class="card"><h2>全部学习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条</span></h2>
+      <div class="chips plan-modes">${modes.map(([v, t]) =>
+        `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>`;
+    if (!items.length) html += `<div class="empty">还没有学习计划</div>`;
+    else html += renderPlanGroups(items, today);
     html += `</div>`;
     $('#view').innerHTML = html;
 
@@ -150,6 +188,7 @@
     $('#cal-prev').onclick = () => { CAL = new Date(CAL.getFullYear(), CAL.getMonth() - 1, 1); renderCalendar(); };
     $('#cal-next').onclick = () => { CAL = new Date(CAL.getFullYear(), CAL.getMonth() + 1, 1); renderCalendar(); };
     $('#cal-today').onclick = () => { CAL = new Date(); renderCalendar(); };
+    $$('.plan-modes .chip').forEach(c => c.onclick = () => { REVIEW_MODE = c.dataset.mode; renderReview(); });
     bindItemOps('review');
     renderCalendar();
   }
@@ -193,7 +232,7 @@
   }
   function byDateFlat(id) { return ((S.reviewPlans || {}).items || []).find(r => r.id === id) || null; }
   function reviewForm(r, date) {
-    formModal(r ? '编辑复习计划' : '排一条复习',
+    formModal(r ? '编辑学习计划' : '排一条学习',
       [
         { name: 'subject', label: '科目', val: r ? r.subject : '', ph: '如 高数 / 英语' },
         { name: 'chapter', label: '章节 / 主题', val: r ? r.chapter : '', ph: '如 第三章 积分' },
@@ -209,7 +248,7 @@
   }
   function aiReviewForm() {
     const today = (S.now && S.now.date) || ymd(new Date());
-    modal(`<h3>✦ AI 帮排复习计划</h3>
+    modal(`<h3>✦ AI 帮排学习计划</h3>
       <p class="muted">把你想复习的科目/章节交给桌宠或外部 AI（Cursor、GPT、豆包等），让它生成下面的 JSON 再粘贴进来；也可以直接填一条。</p>
       <div class="field"><label>排期 JSON（数组）</label>
         <textarea id="ai-items" style="min-height:120px" placeholder='[{"subject":"高数","chapter":"第三章 积分","date":"${today}"}]'></textarea></div>
@@ -436,7 +475,7 @@
       <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button><button class="btn" id="ai-skill">查看 AI 接入说明</button></div></div>`;
     html += `<div class="card"><h2>接口速查</h2><div class="code">GET  ${esc(base)}/api/study/state     读取全部学习数据
 POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
-GET  ${esc(base)}/api/study/export    导出复习计划与待办
+GET  ${esc(base)}/api/study/export    导出学习计划与待办
 POST ${esc(base)}/api/study/import    一键导入计划 JSON
 POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
@@ -498,7 +537,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       const op = b.dataset.op, id = b.dataset.id, r = byDateFlat(id);
       if (op === 'rp-done') { const x = await apply('review_done', { id, done: b.dataset.done === '1' }); if (x.ok) { toast(x.summary); await refresh(); } }
       else if (op === 'rp-edit') reviewForm(r);
-      else if (op === 'rp-del') { if (confirm('删掉这条复习计划？')) { const x = await apply('review_delete', { id }); if (x.ok) { toast(x.summary); await refresh(); } } }
+      else if (op === 'rp-del') { if (confirm('删掉这条学习计划？')) { const x = await apply('review_delete', { id }); if (x.ok) { toast(x.summary); await refresh(); } } }
     });
     $$('[data-op^="td-"]').forEach(b => b.onclick = async () => {
       const op = b.dataset.op, id = b.dataset.id;
@@ -581,7 +620,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     let html = `<div class="dp-head"><div><b>${esc(day)}</b> <span class="muted">${wd}${day === today ? ' · 今天' : ''}</span></div>
       <span class="tag">${n} 项</span></div>`;
     const secs = [];
-    if (b.review.length) secs.push(['复习计划', 'b', b.review.map(r =>
+    if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r =>
       `<div class="dp-row"><div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
        <div class="meta">${r.done ? '<span class="tag ok">已完成</span>' : ''}
          ${r.priority === 2 ? '<span class="tag danger">紧急</span>' : (r.priority === 1 ? '<span class="tag warn">重要</span>' : '')}
@@ -613,7 +652,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
 
   // ---------- 路由 ----------
   const TITLES = {
-    review: ['复习计划', '按科目/章节排期，拖到日历改日期，也可让 AI 帮排'],
+    review: ['学习计划', '按日期或科目查看，同日期按重要程度排序，可让 AI 帮排'],
     calendar: ['日历总览', '只读查看每一天的复习、待办、打卡、课程与错题'],
     todo: ['任务与待办', '和桌宠、模型共用同一份待办'],
     checkin: ['打卡与习惯', '连续天数与完成率，和桌宠同步'],
