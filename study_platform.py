@@ -56,7 +56,8 @@ def main():
 
     port = static_server.start_local_server(BASE, api_handler=hub.handle, preferred_port=18761)
     hub.port = port
-    url = 'http://127.0.0.1:%d/study.html?v=%d' % (port, int(time.time()))
+    # v250：入口必须把本机 token 带进 URL，否则 study.js 请求 /api/study/* 会被 401 拦下提示「需要本机 token」
+    url = 'http://127.0.0.1:%d/study.html?token=%s&v=%d' % (port, hub.token, int(time.time()))
 
     win = webview.create_window('鲸鱼娘 · 学习平台', url=url, width=1160, height=780,
                                 min_size=(860, 620), resizable=True, frameless=False,

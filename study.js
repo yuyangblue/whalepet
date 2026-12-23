@@ -12,6 +12,24 @@
   const WD = ['一', '二', '三', '四', '五', '六', '日'];
 
   let TOKEN = new URLSearchParams(location.search).get('token') || '';
+  if (!TOKEN) { try { TOKEN = localStorage.getItem('study-token') || ''; } catch (e) {} }
+  if (TOKEN) { try { localStorage.setItem('study-token', TOKEN); } catch (e) {} }
+  function askToken() {
+    modal(`<h3>需要本机 token</h3>
+      <p class="muted">正常情况下入口会自动带上。若你是用浏览器直接打开，请到桌宠「更多设置 → 学习平台接口」复制 token 填在下面。</p>
+      <div class="field" style="margin-top:10px"><label>本机 token</label><input id="tk-in" type="text" placeholder="粘贴 token"></div>
+      <div class="foot"><button class="btn" id="m_cancel">取消</button><button class="btn pri" id="m_ok">确定</button></div>`);
+    $('#m_cancel').onclick = closeModal;
+    $('#m_ok').onclick = () => {
+      const v = ($('#tk-in').value || '').trim();
+      if (!v) { toast('请填 token'); return; }
+      TOKEN = v;
+      try { localStorage.setItem('study-token', TOKEN); } catch (e) {}
+      closeModal();
+      refresh();
+    };
+    const inp = $('#tk-in'); if (inp) inp.focus();
+  }
   let S = {};          // 完整状态
   let VIEW = 'review';
   let CAL = new Date(); // 日历当前月
@@ -41,6 +59,7 @@
     } else {
       $('#sync').textContent = r.err || '连接失败';
       toast(r.err || '连不上桌宠的数据，请确认桌宠在运行');
+      if (r.err && /token/.test(r.err)) askToken();
     }
   }
   let toastTimer;

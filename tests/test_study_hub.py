@@ -154,3 +154,12 @@ def test_study_hub_apply_and_import_plan(domain_service, tmp_path):
     assert status == 200 and out["ok"] is True
     assert len(out["todos"]) == 1 and out["todos"][0]["ok"] is True
     assert any(r.get("subject") == "生物" for r in domain_service._list("review_plans"))
+
+
+def test_study_platform_entry_passes_token():
+    """v251：独立学习平台打开窗口时 URL 必须带 token，否则页面请求会被 401 拦下。"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "study_platform.py").read_text(encoding="utf-8")
+    assert "/study.html?token=%s" % "" in src or "study.html?token=" in src
+    js = (Path(__file__).resolve().parents[1] / "study.js").read_text(encoding="utf-8")
+    assert "askToken" in js and "study-token" in js
