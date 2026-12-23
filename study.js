@@ -33,6 +33,8 @@
   let S = {};          // 完整状态
   let VIEW = 'review';
   let CAL = new Date(); // 日历当前月
+  let CAL_VIEW = new Date(); // 日历总览当前月
+  let SEL_DAY = '';     // 日历总览选中日期
   let SUBJECT = '';     // 错题科目筛选
 
   async function api(method, path, body) {
@@ -506,9 +508,113 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     });
   }
 
+  // ---------- 视图 7：日历总览（只读，按天查看全部安排） ----------
+  const WD_IDX = w => ((w + 6) % 7) + 1; // JS getDay(0=日) -> 周一=1..周日=7
+  function dayBuckets(day) {
+    const b = { review: [], todo: [], checkin: [], mistake: [], course: [], due: [], focus: [], log: [] };
+    const d = new Date(day + 'T00:00:00');
+    const dow = WD_IDX(d.getDay());
+    ((S.reviewPlans || {}).items || []).forEach(r => { if (r.date === day) b.review.push(r); });
+    (S.todos || []).forEach(t => {
+      if (t.date === day || (t.at && t.at.slice(0, 10) === day)) b.todo.push(t);
+    });
+    (S.checkinTasks || []).forEach(c => { if (c.days && c.days[day]) b.checkin.push(c); });
+    (S.mistakes || []).forEach(m => { if (!m.archived && m.next === day) b.mistake.push(m); });
+    (S.courses || []).forEach(c => { if (Number(c.day) === dow) b.course.push(c); });
+    (S.dues || []).forEach(x => { if (x.date === day) b.due.push(x); });
+    (S.weekRounds || []).forEach(r => { if (r.d === day) b.focus.push(r); });
+    const log = (S.daylog || {})[day];
+    if (log) b.log.push(log);
+    return b;
+  }
+  function dayCount(b) {
+    return b.review.length + b.todo.length + b.checkin.length + b.mistake.length
+      + b.course.length + b.due.length + b.focus.length + b.log.length;
+  }
+  function renderCalendarBoard() {
+    const today = (S.now && S.now.date) || ymd(new Date());
+    if (!SEL_DAY) SEL_DAY = today;
+    let html = `<div class="card">
+      <h2>日历总览 <span class="hint">只读 · 点某一天看当天复习、待办、打卡、课程等全部安排</span></h2>
+      <div class="cal-head">
+        <div class="row"><button class="btn sm" id="cb-prev">‹</button><b id="cb-title"></b><button class="btn sm" id="cb-next">›</button></div>
+        <div class="row"><button class="btn sm" id="cb-today">回到今天</button></div>
+      </div>
+      <div class="cal-board"><div class="cal" id="cb-cal"></div><div class="day-pane" id="cb-day"></div></div>
+    </div>`;
+    $('#view').innerHTML = html;
+    const draw = () => {
+      $('#cb-title').textContent = CAL_VIEW.getFullYear() + ' 年 ' + (CAL_VIEW.getMonth() + 1) + ' 月';
+      const first = new Date(CAL_VIEW.getFullYear(), CAL_VIEW.getMonth(), 1);
+      const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));
+      let cells = WD.map(w => `<div class="dow">周${w}</div>`).join('');
+      for (let i = 0; i < 42; i++) {
+        const dt = new Date(start); dt.setDate(start.getDate() + i);
+        const key = ymd(dt);
+        const out = dt.getMonth() !== CAL_VIEW.getMonth();
+        const b = dayBuckets(key);
+        const n = dayCount(b);
+        const dots = [
+          b.review.length ? 'b' : '', b.todo.length ? 'v' : '', b.mistake.length ? 'w' : '',
+          b.course.length ? 'c' : '', (b.checkin.length || b.due.length || b.focus.length) ? 'g' : ''
+        ].filter(Boolean).slice(0, 4).map(c => `<i class="cdot ${c}"></i>`).join('');
+        cells += `<div class="cb-cell${out ? ' out' : ''}${key === today ? ' today' : ''}${key === SEL_DAY ? ' sel' : ''}" data-day="${key}">
+          <div class="dnum">${dt.getDate()}</div>
+          <div class="cb-dots">${dots}</div>${n ? `<span class="cb-n">${n}</span>` : ''}</div>`;
+      }
+      $('#cb-cal').innerHTML = cells;
+      $$('.cb-cell', $('#cb-cal')).forEach(el => {
+        el.onclick = () => { SEL_DAY = el.dataset.day; draw(); };
+      });
+      renderDayPane(SEL_DAY, today);
+    };
+    $('#cb-prev').onclick = () => { CAL_VIEW = new Date(CAL_VIEW.getFullYear(), CAL_VIEW.getMonth() - 1, 1); draw(); };
+    $('#cb-next').onclick = () => { CAL_VIEW = new Date(CAL_VIEW.getFullYear(), CAL_VIEW.getMonth() + 1, 1); draw(); };
+    $('#cb-today').onclick = () => { CAL_VIEW = new Date(); SEL_DAY = today; draw(); };
+    draw();
+  }
+  function renderDayPane(day, today) {
+    const b = dayBuckets(day);
+    const d = new Date(day + 'T00:00:00');
+    const wd = '周' + WD[(d.getDay() + 6) % 7];
+    const n = dayCount(b);
+    let html = `<div class="dp-head"><div><b>${esc(day)}</b> <span class="muted">${wd}${day === today ? ' · 今天' : ''}</span></div>
+      <span class="tag">${n} 项</span></div>`;
+    const secs = [];
+    if (b.review.length) secs.push(['复习计划', 'b', b.review.map(r =>
+      `<div class="dp-row"><div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
+       <div class="meta">${r.done ? '<span class="tag ok">已完成</span>' : ''}
+         ${r.priority === 2 ? '<span class="tag danger">紧急</span>' : (r.priority === 1 ? '<span class="tag warn">重要</span>' : '')}
+         ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`).join('')]);
+    if (b.todo.length) secs.push(['待办', 'v', b.todo.map(t =>
+      `<div class="dp-row"><div class="t${t.done ? ' done' : ''}">${esc(t.text)}</div>
+       <div class="meta">${t.done ? '<span class="tag ok">已完成</span>' : ''}
+         ${t.entryTotal ? `<span>子项 ${t.entryDone}/${t.entryTotal}</span>` : ''}</div></div>`).join('')]);
+    if (b.course.length) secs.push(['课程（每周此日）', 'c', b.course.map(c =>
+      `<div class="dp-row"><div class="t">${esc(c.name)}</div>
+       <div class="meta"><span class="tag">${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>`).join('')]);
+    if (b.mistake.length) secs.push(['错题复习', 'w', b.mistake.map(m =>
+      `<div class="dp-row"><div class="t">${esc(m.text)}</div>
+       <div class="meta"><span class="tag">${esc(m.subject)}</span><span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div></div>`).join('')]);
+    if (b.checkin.length) secs.push(['当日打卡', 'g', b.checkin.map(c =>
+      `<div class="dp-row"><div class="t">✓ ${esc(c.name)}</div><div class="meta"><span class="tag ok">已打卡</span></div></div>`).join('')]);
+    if (b.focus.length) secs.push(['专注', 'w', b.focus.map(r =>
+      `<div class="dp-row"><div class="t">${esc(r.todo || '自由专注')}</div>
+       <div class="meta"><span class="tag">${r.min} 分钟</span></div></div>`).join('')]);
+    if (b.due.length) secs.push(['倒数日', 'r', b.due.map(x =>
+      `<div class="dp-row"><div class="t">${esc(x.name)}</div>
+       <div class="meta"><span class="tag${x.diff >= 0 && x.diff <= 7 ? ' warn' : ''}">${x.diff >= 0 ? '还有 ' + x.diff + ' 天' : '已过 ' + (-x.diff) + ' 天'}</span></div></div>`).join('')]);
+    if (b.log.length) secs.push(['当日记录', 'b', b.log.map(l =>
+      `<div class="dp-row"><div class="t">${esc(typeof l === 'string' ? l : (l.text || l.title || JSON.stringify(l)))}</div></div>`).join('')]);
+    if (!secs.length) html += `<div class="empty">这一天还没有安排</div>`;
+    else html += secs.map(s => `<div class="dp-sec"><h4 class="${s[1]}">${s[0]}</h4>${s[2]}</div>`).join('');
+    $('#cb-day').innerHTML = html;
+  }
+
   // ---------- 路由 ----------
   const TITLES = {
     review: ['复习计划', '按科目/章节排期，拖到日历改日期，也可让 AI 帮排'],
+    calendar: ['日历总览', '只读查看每一天的复习、待办、打卡、课程与错题'],
     todo: ['任务与待办', '和桌宠、模型共用同一份待办'],
     checkin: ['打卡与习惯', '连续天数与完成率，和桌宠同步'],
     mistake: ['错题本', '按间隔重复推进，到期提醒'],
@@ -516,7 +622,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     plan: ['课表与目标', '课程表、目标步骤、倒数日'],
     ai: ['AI 与外部接入', 'MCP 与计划导入导出']
   };
-  const RENDER = { review: renderReview, todo: renderTodo, checkin: renderCheckin,
+  const RENDER = { review: renderReview, calendar: renderCalendarBoard, todo: renderTodo, checkin: renderCheckin,
     mistake: renderMistake, focus: renderFocus, plan: renderPlan, ai: renderAI };
   function render() {
     const t = TITLES[VIEW] || TITLES.review;
