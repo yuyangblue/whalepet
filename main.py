@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v257'
+APP_VERSION = 'v258'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1036,7 +1036,8 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {
             'subject': {'type': 'string', 'description': '科目，如 高数 / 英语'},
             'chapter': {'type': 'string', 'description': '章节或主题'},
-            'date': {'type': 'string', 'description': '复习日期 YYYY-MM-DD'},
+            'date': {'type': 'string', 'description': '复习日期 YYYY-MM-DD（必填）'},
+            'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
             'priority': {'type': 'integer', 'description': '0 普通 / 1 重要 / 2 紧急'},
             'note': {'type': 'string', 'description': '备注，如做哪几道题'}},
             'required': ['date']}}},
@@ -1056,7 +1057,8 @@ AGENT_TOOLS += [
         'parameters': {'type': 'object', 'properties': {
             'items': {'type': 'array', 'items': {'type': 'object', 'properties': {
                 'subject': {'type': 'string'}, 'chapter': {'type': 'string'},
-                'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+                'date': {'type': 'string', 'description': 'YYYY-MM-DD（必填）'},
+                'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
                 'priority': {'type': 'integer'}, 'note': {'type': 'string'}}}}},
             'required': ['items']}}},
     # ---- 总表 §15：有期限小计划与每日打卡 ----

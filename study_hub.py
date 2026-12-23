@@ -68,58 +68,122 @@ def rotate_token(app_dir):
     return t
 
 
-# ---------- MCP 工具清单（简单、面向「改计划」） ----------
+# ---------- MCP 工具清单（学习全模块：复习/待办/打卡/错题/专注/课表/目标/日志/导入导出） ----------
+def _mcp_tool(name, desc, props=None, required=None):
+    schema = {"type": "object", "properties": props or {}}
+    if required:
+        schema["required"] = required
+    return {"name": name, "description": desc, "inputSchema": schema}
+
+
+_STR = {"type": "string"}
+_INT = {"type": "integer"}
+_BOOL = {"type": "boolean"}
+_STR_ARR = {"type": "array", "items": {"type": "string"}}
+
 MCP_TOOLS = [
-    {"name": "study_snapshot",
-     "description": "读取学习快照：复习计划、待办、打卡、错题、专注、课表、目标的当前状态与今日/逾期统计。",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "study_review_list",
-     "description": "只看复习计划列表（科目/章节/复习日期/完成状态/今日到期与逾期数）。",
-     "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "study_review_add",
-     "description": "新增一条复习计划并排到某一天。subject=科目，chapter=章节/主题，date=复习日期 YYYY-MM-DD，note=备注，priority=0/1/2。",
-     "inputSchema": {"type": "object", "properties": {
-         "subject": {"type": "string"}, "chapter": {"type": "string"},
-         "date": {"type": "string", "description": "YYYY-MM-DD"},
-         "note": {"type": "string"}, "priority": {"type": "integer"}},
-         "required": ["date"]}},
-    {"name": "study_review_update",
-     "description": "修改一条复习计划（改日期=拖拽排期）。id 从 study_review_list 拿；可改 subject/chapter/date/note/priority/done。",
-     "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string"}, "subject": {"type": "string"}, "chapter": {"type": "string"},
-         "date": {"type": "string"}, "note": {"type": "string"},
-         "priority": {"type": "integer"}, "done": {"type": "boolean"}},
-         "required": ["id"]}},
-    {"name": "study_review_done",
-     "description": "把一条复习计划标记完成或重新排上。id 从 study_review_list 拿，done=true 完成 / false 取消。",
-     "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string"}, "done": {"type": "boolean"}},
-         "required": ["id"]}},
-    {"name": "study_review_delete",
-     "description": "删除一条复习计划。id 从 study_review_list 拿。",
-     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
-                     "required": ["id"]}},
-    {"name": "study_review_plan",
-     "description": "AI 帮用户批量排复习计划：一次传多条 {subject, chapter, date, note?, priority?}，自动按科目+章节+日期去重。",
-     "inputSchema": {"type": "object", "properties": {
-         "items": {"type": "array", "items": {"type": "object", "properties": {
-             "subject": {"type": "string"}, "chapter": {"type": "string"},
-             "date": {"type": "string"}, "note": {"type": "string"},
-             "priority": {"type": "integer"}}}}},
-         "required": ["items"]}},
-    {"name": "study_todo_add",
-     "description": "新增一条学习待办。text=内容，date=YYYY-MM-DD，at=YYYY-MM-DDTHH:MM。",
-     "inputSchema": {"type": "object", "properties": {
-         "text": {"type": "string"}, "date": {"type": "string"}, "at": {"type": "string"}},
-         "required": ["text"]}},
-    {"name": "study_todo_done",
-     "description": "完成一条待办。id 或 text（关键词）二选一。",
-     "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "string"}, "text": {"type": "string"}}}},
-    {"name": "study_import_plan",
-     "description": "导入一份学习平台导出的计划 JSON（plan 字段是导出文件格式），幂等合入复习计划与待办。",
-     "inputSchema": {"type": "object", "properties": {"plan": {"type": "object"}},
-                     "required": ["plan"]}},
+    _mcp_tool("study_snapshot", "读取完整学习快照：复习计划、待办、打卡、错题、专注、课表、目标、倒数日、学习日志与今日/逾期统计。"),
+    _mcp_tool("study_review_list", "只看学习计划列表（科目/章节/复习日期/提醒时间/完成状态/今日到期与逾期数）。"),
+    _mcp_tool("study_review_add",
+              "新增一条学习计划并排到某一天。subject=科目，chapter=章节/主题，date=复习日期 YYYY-MM-DD（必填），"
+              "at=可选提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，note=备注，priority=0 普通/1 重要/2 紧急。",
+              {"subject": _STR, "chapter": _STR, "date": {**_STR, "description": "YYYY-MM-DD，必填且必须是真实日期"},
+               "at": {**_STR, "description": "提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可空"},
+               "note": _STR, "priority": _INT},
+              ["date"]),
+    _mcp_tool("study_review_update",
+              "修改一条学习计划。id 从 study_review_list 拿；可改 subject/chapter/date/note/priority/done/at（传 at=\"\" 可清空提醒）。",
+              {"id": _STR, "subject": _STR, "chapter": _STR, "date": _STR, "at": _STR,
+               "note": _STR, "priority": _INT, "done": _BOOL}, ["id"]),
+    _mcp_tool("study_review_done",
+              "把一条学习计划标记完成或重新排上。id 从 study_review_list 拿，done=true 完成 / false 取消。",
+              {"id": _STR, "done": _BOOL}, ["id"]),
+    _mcp_tool("study_review_delete", "删除一条学习计划。id 从 study_review_list 拿。",
+              {"id": _STR}, ["id"]),
+    _mcp_tool("study_review_plan",
+              "AI 帮用户批量排学习计划：items 每条 {subject, chapter, date, at?, note?, priority?}，"
+              "按 科目+章节+日期+at 去重（同一天同一章想排两轮，给不同 at 即可）。",
+              {"items": {"type": "array", "items": {"type": "object", "properties": {
+                  "subject": _STR, "chapter": _STR, "date": _STR, "at": _STR,
+                  "note": _STR, "priority": _INT}}}}, ["items"]),
+    _mcp_tool("study_review_shift",
+              "批量调整学习计划日期：days 必填（整数，可负）。默认把所有未完成计划整体平移 date+days；"
+              "only_overdue=true 时只顺延逾期未完成的（新日期=今天+days，days=0 即顺延到今天）；"
+              "可用 ids 限定条目，include_done=true 才包含已完成。",
+              {"days": _INT, "only_overdue": _BOOL, "ids": _STR_ARR, "include_done": _BOOL}, ["days"]),
+    _mcp_tool("study_todo_list", "看待办列表与今日/逾期统计。"),
+    _mcp_tool("study_todo_add", "新增一条学习待办。text=内容，date=YYYY-MM-DD，at=YYYY-MM-DDTHH:MM。",
+              {"text": _STR, "date": _STR, "at": _STR}, ["text"]),
+    _mcp_tool("study_todo_update", "修改一条待办（按 id 或 keyword 找到）。可改 text/date/at。",
+              {"id": _STR, "keyword": _STR, "text": _STR, "date": _STR, "at": _STR}),
+    _mcp_tool("study_todo_done", "完成一条待办。id、keyword 或 text（关键词）任选其一。",
+              {"id": _STR, "keyword": _STR, "text": _STR}),
+    _mcp_tool("study_todo_delete", "删除一条待办。id 或 keyword 二选一。",
+              {"id": _STR, "keyword": _STR}),
+    _mcp_tool("study_checkin_list", "查看打卡习惯列表（连续天数/累计/今天是否已打）。"),
+    _mcp_tool("study_checkin_add", "新增一个每日打卡习惯。name=名称。", {"name": _STR}, ["name"]),
+    _mcp_tool("study_checkin_mark", "给打卡任务打今天的卡。id 或 keyword 二选一。",
+              {"id": _STR, "keyword": _STR}),
+    _mcp_tool("study_checkin_rename", "给打卡任务改名。id 或 keyword 定位，name=新名字。",
+              {"id": _STR, "keyword": _STR, "name": _STR}, ["name"]),
+    _mcp_tool("study_checkin_delete", "删除一个打卡任务（连同历史打卡记录）。", {"id": _STR}, ["id"]),
+    _mcp_tool("study_mistake_list", "查看错题本列表（含下次复习日/阶段/到期状态）。"),
+    _mcp_tool("study_mistake_add", "记一道错题。text=题目/错因，subject=科目，why=为什么错。",
+              {"text": _STR, "subject": _STR, "why": _STR}, ["text"]),
+    _mcp_tool("study_mistake_review", "把一条错题过一遍（按间隔进入下一档或归档）。id 从列表拿。",
+              {"id": _STR}, ["id"]),
+    _mcp_tool("study_mistake_delete", "删除一条错题。", {"id": _STR}, ["id"]),
+    _mcp_tool("study_focus_status", "查看当前专注状态：正在走/暂停/结束后待决定、今日与本周专注统计。"),
+    _mcp_tool("study_focus_start",
+              "开始一轮专注。minutes=分钟数（默认25）；mode 三种：不传待办关键词=自由专注，"
+              "传 id/keyword/text 绑到一条待办，传 ck_id 绑到一个打卡；free=true 时忽略任何待办关键词强制自由专注。",
+              {"minutes": _INT, "id": _STR, "keyword": _STR, "text": _STR, "task": _STR,
+               "ck_id": _STR, "free": _BOOL}),
+    _mcp_tool("study_focus_pause", "暂停当前专注。", {"at": _INT}),
+    _mcp_tool("study_focus_resume", "继续暂停中的专注。", {"at": _INT}),
+    _mcp_tool("study_focus_end", "结束当前专注并生成一条专注记录。", {"at": _INT}),
+    _mcp_tool("study_focus_cancel", "放弃/收起当前专注轮次（不记记录）。", {"at": _INT}),
+    _mcp_tool("study_focus_recall", "给某轮专注写/清空回顾。text=回顾内容，at=轮次时间戳（默认今天最后一轮），base_rev 防覆盖。",
+              {"text": _STR, "at": _INT, "base_rev": _INT}),
+    _mcp_tool("study_focus_decide", "对刚结束的专注做决定。action=done 完成待办 / again 再来一轮 / later 等下再说。",
+              {"action": {**_STR, "enum": ["done", "again", "later"]}, "at": _INT}, ["action"]),
+    _mcp_tool("study_course_list", "查看课表（按星期/节次）。"),
+    _mcp_tool("study_course_add", "加一门课。name=课程名，day=1..7（周一到周日），start=HH:MM，end/place/weeks 可选。",
+              {"name": _STR, "day": _INT, "start": _STR, "end": _STR, "place": _STR,
+               "weeks": _STR_ARR}, ["name", "day", "start"]),
+    _mcp_tool("study_course_update", "改课表条目（按 id 或 keyword 定位课程名）。可改 name/day/start/end/place/weeks。",
+              {"id": _STR, "keyword": _STR, "name": _STR, "day": _INT, "start": _STR,
+               "end": _STR, "place": _STR, "weeks": _STR_ARR}),
+    _mcp_tool("study_course_delete", "删掉课表里的一门课。id 或 keyword（课程名）二选一。",
+              {"id": _STR, "keyword": _STR}),
+    _mcp_tool("study_goal_list", "查看目标列表（含步骤、完成进度与状态）。"),
+    _mcp_tool("study_goal_add", "新增一个目标。title（兼容别名 text）=目标名，why=原因，steps=步骤文本数组。",
+              {"title": _STR, "text": _STR, "why": _STR, "steps": _STR_ARR}, []),
+    _mcp_tool("study_goal_update",
+              "更新目标（按 id 或 keyword/title 定位）。可 add_step=加一步，done_step=划掉匹配的一步，"
+              "status=active/paused/done，why=更新原因。",
+              {"id": _STR, "keyword": _STR, "title": _STR, "add_step": _STR,
+               "done_step": _STR, "status": _STR, "why": _STR}),
+    _mcp_tool("study_goal_done", "把目标标成完成（done=false 重新开始）。id 或 keyword 定位。",
+              {"id": _STR, "keyword": _STR, "title": _STR, "done": _BOOL}),
+    _mcp_tool("study_goal_delete", "删除一个目标。id 或 keyword 定位。",
+              {"id": _STR, "keyword": _STR, "title": _STR}),
+    _mcp_tool("study_daylog_list", "查看每日学习日志（按日期）。"),
+    _mcp_tool("study_daylog_add",
+              "记/改一条每日学习日志。day=YYYY-MM-DD（默认今天，兼容 date），study_min/play_min=分钟，"
+              "topics=学了什么数组，note=备注，mode=add 累加（默认）/set 覆盖。",
+              {"day": _STR, "date": _STR, "study_min": _INT, "play_min": _INT,
+               "topics": _STR_ARR, "note": _STR, "mode": _STR}, []),
+    _mcp_tool("study_due_add", "加一个倒数日。name=事件名，date=YYYY-MM-DD。",
+              {"name": _STR, "date": _STR}, ["name", "date"]),
+    _mcp_tool("study_due_update", "改倒数日（keyword 或 id 定位，可改 name/date）。",
+              {"id": _STR, "keyword": _STR, "name": _STR, "date": _STR}),
+    _mcp_tool("study_due_delete", "删一个倒数日（keyword 或 id 定位）。",
+              {"id": _STR, "keyword": _STR}),
+    _mcp_tool("study_export_plan", "导出整份学习计划 JSON（复习计划+待办）。"),
+    _mcp_tool("study_import_plan",
+              "导入一份学习平台导出的计划 JSON（plan 字段是导出文件格式），幂等合入复习计划与待办。",
+              {"plan": {"type": "object"}}, ["plan"]),
 ]
 MCP_TOOL_NAMES = {t["name"] for t in MCP_TOOLS}
 
@@ -246,21 +310,26 @@ class StudyHub:
     def import_plan(self, plan):
         """把一份计划 JSON 幂等合入：复习计划走 review_plan_ai，待办逐条走 todo_add。"""
         if not isinstance(plan, dict) or plan.get("format") not in (None, PLAN_FORMAT):
-            return {"ok": False, "err": "不是学习平台导出的计划文件"}
+            return {"ok": False, "code": "E_VALIDATION",
+                    "err": "不是学习平台导出的计划文件"}
         out = {"ok": True, "review": None, "todos": [], "errors": []}
         reviews = plan.get("reviewPlans")
         if isinstance(reviews, list) and reviews:
             op = {"kind": "review_plan_ai", "items": reviews,
                   "op_id": _stable_op_id("import_review", reviews)}
             r = self.dsvc.apply(op)
-            out["review"] = {"ok": r.get("ok"), "data": r.get("data"),
+            data = r.get("data") or {}
+            out["review"] = {"ok": r.get("ok"), "data": data,
                              "summary": r.get("summary") or r.get("err")}
             if not r.get("ok"):
                 out["errors"].append(r.get("err") or "复习计划导入失败")
+            for e in (data.get("errors") or []):
+                out["errors"].append("复习条目：%s" % e)
         todos = plan.get("todos")
         if isinstance(todos, list):
             for t in todos[:100]:
                 if not isinstance(t, dict):
+                    out["errors"].append("待办条目不是对象")
                     continue
                 text = str(t.get("text") or "").strip()
                 if not text or t.get("done"):
@@ -269,17 +338,70 @@ class StudyHub:
                            "at": str(t.get("at") or "")}
                 r = self.dsvc.apply({"kind": "todo_add", **payload,
                                      "op_id": _stable_op_id("import_todo", payload)})
-                out["todos"].append({"text": text, "ok": r.get("ok"),
-                                     "already": bool(r.get("already") or r.get("dedup"))})
+                item = {"text": text, "ok": r.get("ok"),
+                        "already": bool(r.get("already") or r.get("dedup"))}
+                if not r.get("ok"):
+                    item["err"] = r.get("err") or r.get("summary") or "导入失败"
+                    out["errors"].append("待办「%s」：%s" % (text[:20], item["err"]))
+                out["todos"].append(item)
+        if not isinstance(reviews, list) and not isinstance(todos, list):
+            out["errors"].append("计划里没有 reviewPlans / todos 字段，没导入任何内容")
+        elif not (reviews if isinstance(reviews, list) else []) and \
+                not (todos if isinstance(todos, list) else []):
+            out["errors"].append("计划里没有可导入的条目")
+        out["ok"] = not out["errors"]
+        if not out["ok"]:
+            out["err"] = "；".join(out["errors"][:3])[:200]
+            out["code"] = "E_VALIDATION"
         return out
+
+    def _full_snapshot(self):
+        """snapshot 补齐打卡/错题/课表/目标/日志等完整数据（MCP/REST 共用）。"""
+        snap = dict(self.dsvc.snapshot())
+        try:
+            full = self.full_state().get('state') or {}
+        except Exception:
+            full = {}
+        for k in ('checkinTasks', 'mistakes', 'courses', 'goals', 'daylog',
+                  'dues', 'token', 'apiBase'):
+            if k in full:
+                snap[k] = full[k]
+        return snap
 
     # ---------- MCP tools/call ----------
     def mcp_call(self, name, arguments):
         args = arguments if isinstance(arguments, dict) else {}
         if name == "study_snapshot":
-            return self.dsvc.snapshot()
+            return self._full_snapshot()
         if name == "study_review_list":
-            return self.dsvc.review_plans()
+            rp = self.dsvc.review_plans()
+            return {"ok": True, **rp}
+        if name == "study_todo_list":
+            snap = self.dsvc.snapshot()
+            return {"ok": True, "items": snap.get("todos") or [],
+                    "today": snap.get("today") or [], "overdue": snap.get("overdue") or []}
+        if name == "study_checkin_list":
+            st = self.full_state().get("state") or {}
+            return {"ok": True, "items": st.get("checkinTasks") or []}
+        if name == "study_mistake_list":
+            st = self.full_state().get("state") or {}
+            return {"ok": True, "items": st.get("mistakes") or []}
+        if name == "study_course_list":
+            st = self.full_state().get("state") or {}
+            return {"ok": True, "items": st.get("courses") or []}
+        if name == "study_goal_list":
+            st = self.full_state().get("state") or {}
+            return {"ok": True, "items": st.get("goals") or []}
+        if name == "study_daylog_list":
+            st = self.full_state().get("state") or {}
+            return {"ok": True, "items": st.get("daylog") or {}}
+        if name == "study_focus_status":
+            snap = self.dsvc.snapshot()
+            return {"ok": True, "focus": snap.get("focus"), "ended": snap.get("ended"),
+                    "focusToday": snap.get("focusToday") or {},
+                    "focusRounds": snap.get("focusRounds") or []}
+        if name == "study_export_plan":
+            return {"ok": True, "plan": self.export_plan()}
         if name == "study_import_plan":
             return self.import_plan(args.get("plan"))
         kind_map = {
@@ -288,12 +410,40 @@ class StudyHub:
             "study_review_done": "review_done",
             "study_review_delete": "review_delete",
             "study_review_plan": "review_plan_ai",
+            "study_review_shift": "review_shift",
             "study_todo_add": "todo_add",
+            "study_todo_update": "todo_update",
             "study_todo_done": "todo_done",
+            "study_todo_delete": "todo_delete",
+            "study_checkin_add": "checkin_add",
+            "study_checkin_mark": "checkin_mark",
+            "study_checkin_rename": "checkin_rename",
+            "study_checkin_delete": "checkin_delete",
+            "study_mistake_add": "mistake_add",
+            "study_mistake_review": "mistake_review",
+            "study_mistake_delete": "mistake_delete",
+            "study_focus_start": "focus_start",
+            "study_focus_pause": "focus_pause",
+            "study_focus_resume": "focus_resume",
+            "study_focus_end": "focus_end",
+            "study_focus_cancel": "focus_cancel",
+            "study_focus_recall": "focus_recall",
+            "study_focus_decide": "focus_decide",
+            "study_course_add": "course_add",
+            "study_course_update": "course_update",
+            "study_course_delete": "course_delete",
+            "study_goal_add": "goal_add",
+            "study_goal_update": "goal_update",
+            "study_goal_done": "goal_done",
+            "study_goal_delete": "goal_delete",
+            "study_daylog_add": "daylog_add",
+            "study_due_add": "due_add",
+            "study_due_update": "due_update",
+            "study_due_delete": "due_delete",
         }
         kind = kind_map.get(name)
         if not kind:
-            return {"ok": False, "err": "不认识的工具：" + str(name)}
+            return {"ok": False, "code": "E_VALIDATION", "err": "不认识的工具：" + str(name)}
         op = {"kind": kind, **{k: v for k, v in args.items() if k != "op_id"}}
         op["op_id"] = str(args.get("op_id") or _stable_op_id(kind, op))
         return self.dsvc.apply(op)
@@ -310,21 +460,58 @@ class StudyHub:
             return status, "application/json; charset=utf-8", data
 
         if not self._authed(headers, query):
-            return resp(401, {"ok": False, "err": "需要本机 token（X-Study-Token 或 ?token=）"})
+            return resp(401, {"ok": False, "code": "E_AUTH",
+                              "err": "需要本机 token（X-Study-Token 或 ?token=）"})
 
         if method == "GET" and path == "/api/study/health":
             return resp(200, {"ok": True, "service": "whalepet-study", "version": PLAN_VERSION})
         if method == "GET" and path == "/api/study/state":
             return resp(200, self.full_state())
         if method == "GET" and path == "/api/study/snapshot":
-            return resp(200, {"ok": True, "snapshot": self.dsvc.snapshot()})
+            return resp(200, {"ok": True, "snapshot": self._full_snapshot()})
+        if method == "GET" and path in ("/api/study/review", "/api/study/reviews"):
+            return resp(200, {"ok": True, **self.dsvc.review_plans()})
+        if method == "GET" and path in ("/api/study/todo", "/api/study/todos"):
+            snap = self.dsvc.snapshot()
+            return resp(200, {"ok": True, "items": snap.get("todos") or [],
+                              "today": snap.get("today") or [],
+                              "overdue": snap.get("overdue") or []})
+        if method == "GET" and path in ("/api/study/checkin", "/api/study/checkins"):
+            st = self.full_state().get("state") or {}
+            return resp(200, {"ok": True, "items": st.get("checkinTasks") or []})
+        if method == "GET" and path in ("/api/study/mistake", "/api/study/mistakes"):
+            st = self.full_state().get("state") or {}
+            return resp(200, {"ok": True, "items": st.get("mistakes") or []})
+        if method == "GET" and path in ("/api/study/course", "/api/study/courses"):
+            st = self.full_state().get("state") or {}
+            return resp(200, {"ok": True, "items": st.get("courses") or []})
+        if method == "GET" and path in ("/api/study/goal", "/api/study/goals"):
+            st = self.full_state().get("state") or {}
+            return resp(200, {"ok": True, "items": st.get("goals") or []})
+        if method == "GET" and path in ("/api/study/due", "/api/study/dues"):
+            snap = self._full_snapshot()
+            return resp(200, {"ok": True, "items": snap.get("dues") or []})
+        if method == "GET" and path in ("/api/study/daylog", "/api/study/daylogs"):
+            logs = self.dsvc._map("daylog")
+            day = str(query.get("day") or "").strip()
+            if day:
+                return resp(200, {"ok": True, "day": day, "entry": logs.get(day)})
+            return resp(200, {"ok": True, "items": logs})
+        if method == "GET" and path in ("/api/study/focus", "/api/study/focus/status"):
+            snap = self.dsvc.snapshot()
+            return resp(200, {"ok": True, "focus": snap.get("focus"),
+                              "ended": snap.get("ended"),
+                              "focusToday": snap.get("focusToday") or {},
+                              "focusRounds": snap.get("focusRounds") or []})
         if method == "POST" and path == "/api/study/apply":
             try:
                 op = json.loads(body.decode("utf-8") or "{}")
             except Exception:
-                return resp(400, {"ok": False, "err": "请求体不是合法 JSON"})
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "请求体不是合法 JSON"})
             if not isinstance(op, dict) or not op.get("op_id"):
-                return resp(400, {"ok": False, "err": "缺少 op_id（幂等操作 ID）"})
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "缺少 op_id（幂等操作 ID）"})
             return resp(200, self.dsvc.apply(op))
         if method == "GET" and path == "/api/study/export":
             return resp(200, {"ok": True, "plan": self.export_plan()})
@@ -332,12 +519,14 @@ class StudyHub:
             try:
                 d = json.loads(body.decode("utf-8") or "{}")
             except Exception:
-                return resp(400, {"ok": False, "err": "请求体不是合法 JSON"})
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "请求体不是合法 JSON"})
             plan = d.get("plan") if isinstance(d, dict) else None
             return resp(200, self.import_plan(plan))
         if method == "POST" and path == "/mcp":
             return self._handle_mcp(body)
-        return resp(404, {"ok": False, "err": "没有这个接口：" + path})
+        return resp(404, {"ok": False, "code": "E_NOTFOUND",
+                          "err": "没有这个接口：" + path})
 
     def _handle_mcp(self, body):
         def resp(status, obj):

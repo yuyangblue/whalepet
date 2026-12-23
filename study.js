@@ -172,7 +172,7 @@
       <div class="plan-bar">
         <div class="chips plan-modes">${modes.map(([v, t]) =>
           `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>
-        <div class="row"><button class="btn pri sm" id="rp-add">＋ 添加任务</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button></div>
+        <div class="row"><button class="btn pri sm" id="rp-add">＋ 添加任务</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button><button class="btn sm" id="rp-overdue" title="把所有逾期的未完成学习计划顺延到今天">逾期顺延到今天</button></div>
       </div>`;
     if (!items.length) html += `<div class="empty">还没有学习计划，点「＋ 添加任务」排一条</div>`;
     else html += renderPlanGroups(items, today);
@@ -181,6 +181,10 @@
 
     $('#rp-add').onclick = () => reviewForm(null, today);
     $('#rp-ai').onclick = aiReviewForm;
+    $('#rp-overdue').onclick = async () => {
+      const r = await apply('review_shift', { days: 0, only_overdue: true });
+      if (r && r.ok) { toast(r.summary || '已顺延'); await refresh(); } else if (r) toast(r.err || '顺延失败');
+    };
     $$('.plan-modes .chip').forEach(c => c.onclick = () => { REVIEW_MODE = c.dataset.mode; renderReview(); });
     bindItemOps('review');
   }
@@ -231,6 +235,7 @@
           <div class="cal dpick-grid" id="dp-grid"></div>
         </div>
       </div>
+      <div class="field"><label>提醒时间（可选）</label><input id="f_at" type="time" value="${r && r.at ? esc(String(r.at).slice(11, 16)) : ''}" style="width:150px"></div>
       <div class="field"><label>优先级</label><select id="f_priority">
         <option value="0">普通</option><option value="1">重要</option><option value="2">紧急</option></select></div>
       <div class="field"><label>备注</label><textarea id="f_note" placeholder="要复习什么、做哪几道题…">${esc(r ? r.note : '')}</textarea></div>
@@ -241,9 +246,11 @@
     $('#m_ok').onclick = async () => {
       const subject = $('#f_subject').value.trim(), chapter = $('#f_chapter').value.trim();
       if (!subject && !chapter) { toast('科目或章节至少填一个'); return; }
-      const d = { subject, chapter, date: picker.get(), priority: Number($('#f_priority').value || 0), note: $('#f_note').value.trim() };
+      const d = { subject, chapter, date: picker.get(), at: $('#f_at').value || '',
+        priority: Number($('#f_priority').value || 0), note: $('#f_note').value.trim() };
       const res = r ? await apply('review_update', Object.assign({ id: r.id }, d)) : await apply('review_add', d);
       if (res && res.ok) { closeModal(); toast(res.summary || '已保存'); await refresh(); }
+      else if (res) toast(res.err || res.summary || '保存失败');
     };
   }
   function aiReviewForm() {
@@ -260,7 +267,8 @@
       catch (e) { toast('JSON 格式不对'); return; }
       if (!Array.isArray(items)) { toast('要是一个数组 []'); return; }
       const r = await apply('review_plan_ai', { items });
-      if (r.ok) { closeModal(); toast(r.summary || '排好了'); await refresh(); }
+      if (r && r.ok) { closeModal(); toast(r.summary || '排好了'); await refresh(); }
+      else if (r) toast(r.err || r.summary || '没排进去');
     };
   }
 
@@ -416,11 +424,13 @@
     html += `</div>`;
     html += `<div class="card"><h2>目标 <span class="hint">${goals.length} 个</span></h2>`;
     html += `<div class="row" style="margin-bottom:10px"><input id="go-title" class="grow" placeholder="新目标…"><button class="btn pri" id="go-add">加目标</button></div>`;
-    html += goals.length ? goals.map(g => `<div class="item"><div class="body">
-      <div class="t">${esc(g.title)}</div>
+    html += goals.length ? goals.map(g => `<div class="item${g.status === 'done' ? ' done' : ''}"><div class="body">
+      <div class="t">${esc(g.title)}${g.status === 'done' ? ' <span class="tag ok">已完成</span>' : (g.status === 'paused' ? ' <span class="tag warn">搁置</span>' : '')}</div>
       ${g.steps && g.steps.length ? `<div class="meta">步骤 ${g.doneSteps}/${g.totalSteps}</div><div class="bar"><i style="width:${Math.round(g.doneSteps / g.totalSteps * 100)}%"></i></div>
         <div class="meta" style="margin-top:5px">${g.steps.map(s => `<span>${s.done ? '✓' : '·'} ${esc(s.text)}</span>`).join('　')}</div>` : ''}
-      </div><div class="ops"><button class="btn sm" data-op="go-step" data-id="${esc(g.id)}">+ 步骤</button></div></div>`).join('')
+      </div><div class="ops"><button class="btn sm" data-op="go-step" data-id="${esc(g.id)}">+ 步骤</button>
+        <button class="btn sm" data-op="go-done" data-id="${esc(g.id)}" data-done="${g.status === 'done' ? 0 : 1}">${g.status === 'done' ? '重开' : '完成'}</button>
+        <button class="btn sm danger" data-op="go-del" data-id="${esc(g.id)}">删</button></div></div>`).join('')
       : `<div class="empty">还没有目标</div>`;
     html += `</div>`;
     html += `<div class="card"><h2>倒数日</h2>`;
@@ -451,17 +461,26 @@
     };
     $$('[data-op="co-del"]').forEach(b => b.onclick = async () => {
       if (!confirm('从课表删掉这门？')) return;
-      const r = await apply('course_delete', { keyword: (S.courses || []).find(c => c.id === b.dataset.id)?.name });
+      const r = await apply('course_delete', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
     $$('[data-op="du-del"]').forEach(b => b.onclick = async () => {
       if (!confirm('删掉这个倒数日？')) return;
-      const r = await apply('due_delete', { keyword: (S.dues || []).find(d => d.id === b.dataset.id)?.name });
+      const r = await apply('due_delete', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
     $$('[data-op="go-step"]').forEach(b => b.onclick = () => {
       formModal('给目标加一步', [{ name: 'step', label: '步骤' }], async d =>
-        apply('goal_update', { keyword: (S.goals || []).find(g => g.id === b.dataset.id)?.title, add_step: d.step }));
+        apply('goal_update', { id: b.dataset.id, add_step: d.step }));
+    });
+    $$('[data-op="go-done"]').forEach(b => b.onclick = async () => {
+      const r = await apply('goal_done', { id: b.dataset.id, done: b.dataset.done === '1' });
+      if (r.ok) { toast(r.summary); await refresh(); } else toast(r.err || '操作失败');
+    });
+    $$('[data-op="go-del"]').forEach(b => b.onclick = async () => {
+      if (!confirm('删掉这个目标？')) return;
+      const r = await apply('goal_delete', { id: b.dataset.id });
+      if (r.ok) { toast(r.summary); await refresh(); } else toast(r.err || '删除失败');
     });
   }
 
@@ -474,6 +493,12 @@
       <div class="field"><label>本机 token（请求头 X-Study-Token，重置后旧的立即失效）</label><div class="code">${esc(TOKEN)}</div></div>
       <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button><button class="btn" id="ai-skill">查看 AI 接入说明</button></div></div>`;
     html += `<div class="card"><h2>接口速查</h2><div class="code">GET  ${esc(base)}/api/study/state     读取全部学习数据
+GET  ${esc(base)}/api/study/review    只读学习计划
+GET  ${esc(base)}/api/study/todos     只读待办（含今天/逾期）
+GET  ${esc(base)}/api/study/checkins  只读打卡
+GET  ${esc(base)}/api/study/mistakes  只读错题本
+GET  ${esc(base)}/api/study/courses   只读课表
+GET  ${esc(base)}/api/study/goals     只读目标
 POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
 GET  ${esc(base)}/api/study/export    导出学习计划与待办
 POST ${esc(base)}/api/study/import    一键导入计划 JSON
@@ -481,7 +506,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=1');
+      const r = await fetch('/study_skill.md?v=2');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -502,7 +527,12 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       $('#m_ok').onclick = async () => {
         let plan; try { plan = JSON.parse($('#im-json').value); } catch (e) { toast('JSON 格式不对'); return; }
         const r = await api('POST', '/api/study/import', { plan });
-        if (r.ok) { closeModal(); toast('导入完成'); await refresh(); } else toast(r.err || '导入失败');
+        if (r.ok) { closeModal(); toast('导入完成'); await refresh(); }
+        else {
+          if (r.review && r.review.ok) await refresh();
+          const msg = r.err || ((r.errors || []).join('；') || '导入失败');
+          toast(msg.slice(0, 140));
+        }
       };
     };
   }
@@ -516,6 +546,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
         <button class="chk${r.done ? ' on' : ''}" data-op="rp-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}">✓</button>
         <div class="body"><div class="t">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
           <div class="meta">${r.date ? `<span class="tag${due ? ' warn' : ''}">${esc(r.date)}</span>` : ''}
+            ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
             ${r.priority ? `<span class="tag ${r.priority === 2 ? 'danger' : 'warn'}">${r.priority === 2 ? '紧急' : '重要'}</span>` : ''}
             ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>
         <div class="ops"><button class="btn sm" data-op="rp-edit" data-id="${esc(r.id)}">改</button>
@@ -624,6 +655,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r =>
       `<div class="dp-row"><div class="t${r.done ? ' done' : ''}">${esc([r.subject, r.chapter].filter(Boolean).join(' · ') || '复习')}</div>
        <div class="meta">${r.done ? '<span class="tag ok">已完成</span>' : ''}
+         ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
          ${r.priority === 2 ? '<span class="tag danger">紧急</span>' : (r.priority === 1 ? '<span class="tag warn">重要</span>' : '')}
          ${r.note ? `<span>${esc(r.note)}</span>` : ''}</div></div>`).join('')]);
     if (b.todo.length) secs.push(['待办', 'v', b.todo.map(t =>

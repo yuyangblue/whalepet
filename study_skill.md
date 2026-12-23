@@ -1,11 +1,11 @@
 ---
 name: whalepet-study
-description: 操作「鲸鱼娘 · 学习平台」的复习计划、待办、打卡、错题、专注、课表与目标。当用户要查今天该复习什么、帮他排复习/学习计划、标记复习完成、导入计划 JSON，或通过本机 MCP/接口改学习数据时使用。
+description: 操作「鲸鱼娘 · 学习平台」的学习计划、待办、打卡、错题、专注、课表、目标与学习日志。当用户要查今天该复习什么、帮他排学习计划、标记完成、记错题/打卡/学习日志、批量顺延逾期计划、导入导出计划 JSON，或通过本机 MCP/接口改学习数据时使用。
 ---
 
 # 鲸鱼娘 · 学习平台接入说明
 
-学习平台与桌宠共用同一份本机 `domain.db`，所有写入都走统一幂等入口（`op_id` 去重 + 域版本防覆盖），不会重复或互相覆盖。
+学习平台与桌宠共用同一份本机 `domain.db`，所有写入都走统一幂等入口（`op_id` 去重 + 域版本防覆盖），不会重复或互相覆盖。写入落盘失败会明确返回失败（不会假成功）。
 
 ## 1. 先拿本机地址和 token
 
@@ -16,37 +16,68 @@ description: 操作「鲸鱼娘 · 学习平台」的复习计划、待办、打
 ## 2. 方式一：MCP（推荐，支持 MCP 的客户端直接挂）
 
 MCP 地址：`{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支持 `initialize` / `tools/list` / `tools/call`。
+工具很多，先 `tools/list` 看完整 schema（每个参数都写了说明与必填项）。常用：
 
-可用工具：
-- `study_snapshot`：读全部学习数据
-- `study_review_list`：只看复习计划与今日到期/逾期统计
-- `study_review_add`：排一条复习（`subject` / `chapter` / `date` / `priority` / `note`，`date` 必填，格式 `YYYY-MM-DD`）
-- `study_review_update`：改一条复习（改日期 = 拖拽排期，`id` 从 `study_review_list` 拿）
-- `study_review_done`：标记复习完成/取消（`id`，`done`）
-- `study_review_delete`：删除一条复习（`id`）
-- `study_review_plan`：**批量排复习**，传 `items` 数组，按「科目+章节+日期」自动去重，帮用户排计划优先用这个
-- `study_todo_add` / `study_todo_done`：增删完成待办
-- `study_import_plan`：导入整份计划 JSON
+**学习计划（复习计划）**
+- `study_snapshot`：读全部学习数据（复习、待办、打卡、错题、专注、课表、目标、倒数日、日志）
+- `study_review_list`：只看学习计划与今日到期/逾期统计
+- `study_review_add`：排一条学习计划（`subject` / `chapter` / `date` / `at` / `priority` / `note`，`date` **必填且必须是真实存在的 YYYY-MM-DD**；`at` 可选提醒时间 `HH:MM` 或 `YYYY-MM-DDTHH:MM`）
+- `study_review_update`：改一条学习计划（`id` + 要改的字段；`at: ""` 可清空提醒）
+- `study_review_done`：标记完成/重新排上（`id`，`done`）
+- `study_review_delete`：删除一条（`id`）
+- `study_review_plan`：**批量排学习计划**，传 `items` 数组，按「科目+章节+日期+提醒时间」自动去重（同一天同一章想排两轮，给不同 `at` 即可）
+- `study_review_shift`：**批量调整日期**。`days` 整数可负，默认所有未完成整体平移；`only_overdue:true` 只把逾期未完成的顺延到「今天+days」（`days:0` = 一键顺延到今天）；`ids` 限定条目；`include_done:true` 才带上已完成
+
+**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`
+**打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
+**错题**：`study_mistake_list` / `study_mistake_add` / `study_mistake_review` / `study_mistake_delete`
+**专注**：`study_focus_status` / `study_focus_start` / `study_focus_pause` / `study_focus_resume` / `study_focus_end` / `study_focus_cancel` / `study_focus_recall` / `study_focus_decide`
+**课表**：`study_course_list` / `study_course_add` / `study_course_update` / `study_course_delete`（`course_update` / `course_delete` 支持 `id` 或 `keyword` 课程名）
+**目标**：`study_goal_list` / `study_goal_add` / `study_goal_update` / `study_goal_done` / `study_goal_delete`
+**学习日志**：`study_daylog_list` / `study_daylog_add`（`day` 或 `date`、`study_min`、`play_min`、`topics`、`note`、`mode`）
+**倒数日**：`study_due_add` / `study_due_update` / `study_due_delete`
+**导入导出**：`study_export_plan` / `study_import_plan`（导入整份计划 JSON）
 
 ## 3. 方式二：REST（任何能发 HTTP 的 AI / 程序）
 
 ```
-GET  {apiBase}/api/study/state      读取全部 6 大模块数据
-POST {apiBase}/api/study/apply      统一写入，body 为 {"kind":...,"op_id":..., ...参数}
-GET  {apiBase}/api/study/export     导出计划 JSON
-POST {apiBase}/api/study/import     一键导入计划 JSON，body 为 {"plan": {...}}
+GET  {apiBase}/api/study/state       读取全部学习数据
+GET  {apiBase}/api/study/review      只读学习计划（含今日到期/逾期）
+GET  {apiBase}/api/study/todos       只读待办（含今天/逾期）
+GET  {apiBase}/api/study/checkins    只读打卡
+GET  {apiBase}/api/study/mistakes    只读错题本
+GET  {apiBase}/api/study/courses     只读课表
+GET  {apiBase}/api/study/goals       只读目标
+GET  {apiBase}/api/study/dues        只读倒数日
+GET  {apiBase}/api/study/daylog      只读学习日志（可加 ?day=YYYY-MM-DD 取单天）
+GET  {apiBase}/api/study/focus       只读专注状态与今日统计
+POST {apiBase}/api/study/apply       统一写入，body 为 {"kind":...,"op_id":..., ...参数}
+GET  {apiBase}/api/study/export      导出计划 JSON
+POST {apiBase}/api/study/import      一键导入计划 JSON，body 为 {"plan": {...}}
+POST {apiBase}/mcp                   MCP（tools/list、tools/call）
 ```
 
+失败统一返回 `{"ok":false,"code":"E_...","err":"中文说明","summary":"..."}`。错误码：
+`E_VALIDATION`（参数不合法）/ `E_NOTFOUND`（找不到目标）/ `E_CONFLICT`（重名或匹配到多条）/
+`E_STORE`（落盘失败）/ `E_AUTH`（token 不对）/ `E_BAD_REQUEST`（请求体/缺 op_id）/
+`E_NOT_MIGRATED`（内核没有这个操作）。
+
 写入 `kind` 与参数（每个请求都要带唯一的 `op_id` 保证幂等）：
-- `review_add`：`subject` / `chapter` / `date` / `priority` / `note`
-- `review_update`：`id` + 要改的字段
-- `review_done`：`id` / `done`
-- `review_delete`：`id`
-- `review_plan_ai`：`items`（批量，自动去重）
-- `todo_add`：`text` / `date`；`todo_done`：`id` 或 `keyword`
-- `checkin_add`：`name`；`checkin_mark`：`id`
-- `mistake_add`：`subject` / `text` / `why`；`mistake_review`：`id`
-- `focus_start`：`minutes` / `text` / `free`
+- `review_add`：`subject` / `chapter` / `date`（必填）/ `at` / `priority` / `note`
+- `review_update`：`id` + 要改的字段（`at` 传空串清除提醒）
+- `review_done`：`id` / `done`；`review_delete`：`id`
+- `review_plan_ai`：`items`（批量，按 科目+章节+日期+提醒时间 去重）
+- `review_shift`：`days`（必填）/ `only_overdue` / `ids` / `include_done`
+- `todo_add` / `todo_update` / `todo_done` / `todo_delete`（均支持 `id`，查/删也可用 `keyword`/`text`）
+- `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id` 或 `keyword` + `name`；`checkin_delete`：`id`
+- `mistake_add`：`subject` / `text` / `why`；`mistake_review`：`id`；`mistake_delete`：`id`
+- `focus_start`：`minutes`，三种绑定任选：不传=自由专注 / `id`/`keyword`/`text` 绑待办 / `ck_id` 绑打卡；`free:true` 强制自由专注（忽略任何待办关键词）
+- `focus_pause` / `focus_resume` / `focus_end` / `focus_cancel` / `focus_recall` / `focus_decide`
+- `course_add`：`name` / `day`(1-7) / `start` / `end` / `place`；`course_update` / `course_delete`：`id` 或 `keyword`
+- `goal_add`：`title`（兼容别名 `text`）/ `why` / `steps`；`goal_update`：`id` 或 `keyword`/`title` + `add_step`/`done_step`/`status`/`why`
+- `goal_done`：`id` 或 `keyword`/`title` + `done`；`goal_delete`：`id` 或 `keyword`/`title`
+- `day_log`（别名 `daylog_add`）：`day`（或 `date`）/ `study_min` / `play_min` / `topics` / `note` / `mode`
+- `due_add` / `due_update` / `due_delete`（`id` 或 `keyword` 定位）
 
 ## 4. 方式三：生成计划 JSON 给用户一键导入
 
@@ -57,7 +88,7 @@ POST {apiBase}/api/study/import     一键导入计划 JSON，body 为 {"plan": 
   "format": "whalepet-study-plan",
   "version": 1,
   "reviewPlans": [
-    {"subject": "高数", "chapter": "第三章 积分", "date": "2026-12-25", "priority": 1, "note": "重做课后题"}
+    {"subject": "高数", "chapter": "第三章 积分", "date": "2026-12-25", "at": "20:00", "priority": 1, "note": "重做课后题"}
   ],
   "todos": [
     {"text": "整理本周错题", "date": "2026-12-24"}
@@ -65,9 +96,12 @@ POST {apiBase}/api/study/import     一键导入计划 JSON，body 为 {"plan": 
 }
 ```
 
-## 5. 帮用户排复习的建议做法
+注意字段名必须是 `reviewPlans` 与 `todos`；写错字段名或条目格式不对会返回失败并说明原因，不会假装修导成功。
+
+## 5. 帮用户排学习计划的建议做法
 
 1. 先调 `study_review_list` 看已有安排和到期/逾期情况，别排重复。
-2. 排期时按「科目+章节+日期」避免撞车；一次多条用 `study_review_plan` / `review_plan_ai`。
+2. 排期时按「科目+章节+日期+提醒时间」避免撞车；一次多条用 `study_review_plan` / `review_plan_ai`。
 3. 排完用一两句话告诉用户排了什么、哪天该过什么，别念工具原始结果。
-4. 日期一律用 `YYYY-MM-DD`；拿不准日期时先问用户或从当天往后排。
+4. 日期一律用 `YYYY-MM-DD` 且必须真实存在；拿不准日期时先问用户或从当天往后排。
+5. 逾期太多时用 `review_shift` 的 `only_overdue:true, days:0` 一键顺延到今天，别逐条改。
