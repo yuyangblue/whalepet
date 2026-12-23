@@ -163,3 +163,12 @@ def test_study_platform_entry_passes_token():
     assert "/study.html?token=%s" % "" in src or "study.html?token=" in src
     js = (Path(__file__).resolve().parents[1] / "study.js").read_text(encoding="utf-8")
     assert "askToken" in js and "study-token" in js
+
+
+def test_study_platform_enables_text_select():
+    """v257：学习平台窗口必须开启 text_select，否则 pywebview 注入 user-select:none 整页选不了复制不了。"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "study_platform.py").read_text(encoding="utf-8")
+    assert "text_select=True" in src
+    css = (Path(__file__).resolve().parents[1] / "study.css").read_text(encoding="utf-8")
+    assert "user-select:text!important" in css

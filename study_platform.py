@@ -61,7 +61,7 @@ def main():
 
     win = webview.create_window('鲸鱼娘 · 学习平台', url=url, width=1160, height=780,
                                 min_size=(860, 620), resizable=True, frameless=False,
-                                background_color='#f5f8ff')
+                                background_color='#f5f8ff', text_select=True)
     _dbg = lambda m: None
     threading.Thread(target=lambda: (time.sleep(0.6),
         webview.windows and _dbg('study platform ready')), daemon=True).start()
