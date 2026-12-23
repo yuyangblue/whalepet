@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v259'
+APP_VERSION = 'v260'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1039,7 +1039,9 @@ AGENT_TOOLS += [
             'date': {'type': 'string', 'description': '复习日期 YYYY-MM-DD（必填）'},
             'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
             'priority': {'type': 'integer', 'description': '0 普通 / 1 重要 / 2 紧急'},
-            'note': {'type': 'string', 'description': '备注，如做哪几道题'}},
+            'note': {'type': 'string', 'description': '备注，如做哪几道题'},
+            'stages': {'type': 'array', 'items': {'type': 'string'},
+                       'description': '可选：小阶段/子步骤文字数组，如 ["看例题", "默写公式"]'}},
             'required': ['date']}}},
     {'type': 'function', 'function': {
         'name': 'review_done',
@@ -1059,8 +1061,36 @@ AGENT_TOOLS += [
                 'subject': {'type': 'string'}, 'chapter': {'type': 'string'},
                 'date': {'type': 'string', 'description': 'YYYY-MM-DD（必填）'},
                 'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
-                'priority': {'type': 'integer'}, 'note': {'type': 'string'}}}}},
+                'priority': {'type': 'integer'}, 'note': {'type': 'string'},
+                'stages': {'type': 'array', 'items': {'type': 'string'},
+                           'description': '可选：小阶段文字数组'}}}}},
             'required': ['items']}}},
+    # ---- v260：学习计划的小阶段（子步骤）接口给内置 AI 用 ----
+    {'type': 'function', 'function': {
+        'name': 'review_stage_add',
+        'description': ('给一条学习计划加一个小阶段/子步骤（如「看例题」「默写公式」）。'
+                        '用户说「给高数第三章再加一步…」时用；id 从 review_list 拿；写入会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '学习计划 id'},
+            'text': {'type': 'string', 'description': '小阶段内容，最多 120 字'}},
+            'required': ['id', 'text']}}},
+    {'type': 'function', 'function': {
+        'name': 'review_stage_toggle',
+        'description': ('勾选/取消勾选学习计划的一个小阶段。完成会记录完成时间并写进任务记录；'
+                        '用户说「小阶段看例题做完了」时用。写入会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '学习计划 id'},
+            'stage_id': {'type': 'string', 'description': '小阶段 id（从 review_list 的 stages 拿）'},
+            'done': {'type': 'boolean', 'description': 'true 完成 / false 取消完成；不传则切换'}},
+            'required': ['id', 'stage_id']}}},
+    {'type': 'function', 'function': {
+        'name': 'review_stage_delete',
+        'description': ('删除学习计划里的一个小阶段。id 是学习计划 id，stage_id 是小阶段 id；'
+                        '写入会先弹确认卡。'),
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '学习计划 id'},
+            'stage_id': {'type': 'string', 'description': '小阶段 id'}},
+            'required': ['id', 'stage_id']}}},
     # ---- 总表 §15：有期限小计划与每日打卡 ----
     {'type': 'function', 'function': {
         'name': 'sprint_start',
@@ -1167,7 +1197,9 @@ TOOL_TAG_SUBSET = {
     'web': ['web_search', 'web_fetch', 'notify_user'],
     'schedule': ['schedule_list', 'schedule_add', 'schedule_update', 'schedule_delete', 'notify_user'],
     'course': ['course_add', 'course_update', 'course_delete', 'day_brief', 'plan_draft', 'notify_user'],
-    'review': ['review_list', 'review_add', 'review_done', 'review_plan_ai', 'day_brief', 'notify_user'],
+    'review': ['review_list', 'review_add', 'review_done', 'review_plan_ai',
+               'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
+               'day_brief', 'notify_user'],
 }
 
 
@@ -1189,6 +1221,7 @@ TOOL_ALWAYS = {
     'wardrobe_list', 'pet_dress', 'memory_update',
     # v250：复习计划随时可随口查/排/标记完成，不受窄标签过滤
     'review_list', 'review_add', 'review_done', 'review_plan_ai',
+    'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
 }
 
 
@@ -3315,6 +3348,7 @@ class Api:
         'mistake_check', 'mistake_week', 'memory_delete', 'memory_update',
         'sprint_start', 'sprint_day', 'sprint_check',
         'review_add', 'review_done', 'review_plan_ai',
+        'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
     # v223：打卡创建/标记也走 Python 学习域确认卡，避免批准后误调被 Python 接管禁用的网页工具。
@@ -3322,7 +3356,8 @@ class Api:
                      'todo_entry_toggle', 'todo_entry_delete', 'checkin_add', 'checkin_mark',
                      'focus_start', 'focus_recall', 'plan_apply', 'day_log',
                      'sprint_start', 'sprint_day', 'sprint_check',
-                     'review_add', 'review_done', 'review_plan_ai'}
+                     'review_add', 'review_done', 'review_plan_ai',
+                     'review_stage_add', 'review_stage_toggle', 'review_stage_delete'}
     # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
     FILE_CONFIRM = {'file_write', 'note_append', 'sticker_save'}
     # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
@@ -3423,13 +3458,22 @@ class Api:
         if name == 'review_add':
             label = ' · '.join(x for x in (str(args.get('subject') or '').strip(),
                                            str(args.get('chapter') or '').strip()) if x)
-            return '排一条复习「%s」%s' % (label or '计划',
-                                      ('（' + str(args.get('date'))[:10] + '）') if args.get('date') else '')
+            stages = args.get('stages') if isinstance(args.get('stages'), list) else []
+            return '排一条复习「%s」%s%s' % (
+                label or '计划',
+                ('（' + str(args.get('date'))[:10] + '）') if args.get('date') else '',
+                ('（含 %d 个小阶段）' % len(stages)) if stages else '')
         if name == 'review_done':
             return '把复习计划标成%s' % ('完成' if args.get('done', True) else '未完成')
         if name == 'review_plan_ai':
             items = args.get('items') if isinstance(args.get('items'), list) else []
             return '批量排 %d 条复习计划' % len(items)
+        if name == 'review_stage_add':
+            return '给学习计划加小阶段「%s」' % str(args.get('text') or '').strip()[:30]
+        if name == 'review_stage_toggle':
+            return '把学习计划的小阶段标成%s' % ('完成' if args.get('done', True) else '未完成')
+        if name == 'review_stage_delete':
+            return '删掉学习计划的一个小阶段'
         return '动一下学习记录（%s）' % name
 
     def _action_target(self, win=None, win_tag=None):

@@ -1382,18 +1382,37 @@ class DomainService:
                 'touched': [], 'kind': kind}
 
     def _live_focus_view(self, r):
-        """快照里 focus 字段的形状，与旧 __liveFocus 保持一致。"""
+        """快照里 focus 字段的形状，与旧 __liveFocus 保持一致。
+
+        正计时（countup）轮次没有终点：下发给前端累计毫秒 elapsedMs 与快照时刻
+        syncedAt，前端按下标不断往上加；暂停时 elapsedMs 冻结。
+        """
+        now_ms = int(time.time() * 1000)
+        if r.get('countup') or r.get('mode') == 'countup':
+            elapsed = max(0, int(r.get('elapsedMs') or 0))
+            if r.get('status') == 'running':
+                elapsed += max(0, now_ms - int(r.get('startedAt') or now_ms))
+            return {'todo': r.get('todo') or '', 'id': r.get('todoId') or '',
+                    'kind': r.get('kind') or '', 'left': 0,
+                    'totalSec': 0, 'minutes': 0,
+                    'elapsedMs': elapsed, 'elapsedSec': elapsed // 1000,
+                    'syncedAt': now_ms, 'countup': True, 'mode': 'countup',
+                    'paused': r.get('status') == 'paused',
+                    'planId': r.get('planId') or '',
+                    'status': r.get('status') or '',
+                    'endsAt': 0, 'startedAt': int(r.get('startedAt') or 0),
+                    'at': int(r.get('at') or 0)}
         left = int(r.get('left') or 0)
         if r.get('status') == 'running':
-            ms = int(r.get('endsAt') or 0) - int(time.time() * 1000)
+            ms = int(r.get('endsAt') or 0) - now_ms
             left = max(0, (ms + 999) // 1000)
         return {'todo': r.get('todo') or '', 'id': r.get('todoId') or '',
                 'kind': r.get('kind') or '', 'left': left,
                 'totalSec': int(r.get('min') or 0) * 60, 'minutes': int(r.get('min') or 0),
-                'mode': 'work', 'paused': r.get('status') == 'paused',
+                'mode': 'work', 'countup': False, 'paused': r.get('status') == 'paused',
                 'planId': r.get('planId') or '',
                 'status': r.get('status') or '',
-                'endsAt': int(r.get('endsAt') or 0),
+                'endsAt': int(r.get('endsAt') or 0), 'syncedAt': now_ms,
                 'at': int(r.get('at') or 0)}
 
     def _live_at_match(self, live, op):
@@ -1440,10 +1459,27 @@ class DomainService:
             mins = int(op.get('minutes') or 0)
         except Exception:
             mins = 0
+        raw_cu = op.get('countup', op.get('count_up'))
+        is_countup = raw_cu is True \
+            or str(raw_cu).strip().lower() in ('1', 'true', 'yes', 'on') \
+            or str(op.get('mode') or '').strip().lower() in ('countup', 'count_up', 'stopwatch')
+        now_ms = int(time.time() * 1000)
+        if is_countup:
+            r = {'at': now_ms, 'min': 0, 'mode': 'countup', 'countup': True,
+                 'elapsedMs': 0, 'startedAt': now_ms, 'todo': bind_text[:40],
+                 'todoId': bind_id, 'kind': bind_kind, 'planId': bind_plan,
+                 'status': 'running', 'endsAt': 0, 'left': 0, 'decision': ''}
+            rev = self._save_live(r, 'focus_start', op.get('op_id'))
+            summary = ('开始专注「%s」（正计时）' % bind_text) if bind_text \
+                else '开始自由专注（正计时）'
+            return {'ok': True, 'id': bind_id, 'text': bind_text, 'minutes': 0,
+                    'countup': True, 'mode': 'countup', 'elapsedMs': 0,
+                    'startedAt': now_ms, 'at': now_ms, 'planId': bind_plan,
+                    'kind': bind_kind, 'summary': summary,
+                    'sync': self._live_sync(r, rev, 'focus_start')}
         if mins <= 0:
             mins = 25
         mins = max(1, min(120, mins))
-        now_ms = int(time.time() * 1000)
         r = {'at': now_ms, 'min': mins, 'todo': bind_text[:40], 'todoId': bind_id,
              'kind': bind_kind, 'planId': bind_plan,
              'status': 'running', 'endsAt': now_ms + mins * 60000,
@@ -1461,7 +1497,18 @@ class DomainService:
             return {'ok': False, 'code': 'E_NO_ROUND', 'err': '现在没有正在走的一轮'}
         if not self._live_at_match(live, op):
             return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
-        ms = int(live.get('endsAt') or 0) - int(time.time() * 1000)
+        now_ms = int(time.time() * 1000)
+        if live.get('countup') or live.get('mode') == 'countup':
+            elapsed = max(0, int(live.get('elapsedMs') or 0)) \
+                + max(0, now_ms - int(live.get('startedAt') or now_ms))
+            live.update(status='paused', elapsedMs=elapsed, startedAt=0,
+                        left=0, endsAt=0)
+            rev = self._save_live(live, 'focus_pause', op.get('op_id'))
+            return {'ok': True, 'at': live.get('at'), 'left': 0,
+                    'elapsedMs': elapsed, 'seconds': elapsed // 1000,
+                    'countup': True, 'summary': '计时暂停了',
+                    'sync': self._live_sync(live, rev, 'focus_pause')}
+        ms = int(live.get('endsAt') or 0) - now_ms
         left = max(0, (ms + 999) // 1000)
         if left <= 0:
             return self._op_focus_end(op)      # 时间其实已经到了，直接收尾
@@ -1476,8 +1523,17 @@ class DomainService:
             return {'ok': False, 'code': 'E_NO_ROUND', 'err': '现在没有暂停着的一轮'}
         if not self._live_at_match(live, op):
             return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
+        now_ms = int(time.time() * 1000)
+        if live.get('countup') or live.get('mode') == 'countup':
+            live.update(status='running', startedAt=now_ms, endsAt=0, left=0)
+            rev = self._save_live(live, 'focus_resume', op.get('op_id'))
+            elapsed = max(0, int(live.get('elapsedMs') or 0))
+            return {'ok': True, 'at': live.get('at'), 'left': 0,
+                    'elapsedMs': elapsed, 'seconds': elapsed // 1000,
+                    'countup': True, 'summary': '继续这一轮',
+                    'sync': self._live_sync(live, rev, 'focus_resume')}
         left = max(1, int(live.get('left') or 0))
-        live.update(status='running', endsAt=int(time.time() * 1000) + left * 1000)
+        live.update(status='running', endsAt=now_ms + left * 1000)
         rev = self._save_live(live, 'focus_resume', op.get('op_id'))
         return {'ok': True, 'at': live.get('at'), 'left': left, 'summary': '继续这一轮',
                 'sync': self._live_sync(live, rev, 'focus_resume')}
@@ -1490,15 +1546,24 @@ class DomainService:
             return {'ok': False, 'code': 'E_STALE', 'err': '这一轮已经换过了'}
         items = self._list('focus')
         feedback = str(op.get('feedback') or op.get('recall') or op.get('text') or '').strip()[:200]
-        total_sec = max(0, int(live.get('min') or 0) * 60)
-        total_ms = total_sec * 1000
-        if live.get('status') == 'paused':
-            left_sec = max(0, min(total_sec, int(live.get('left') or 0)))
-            elapsed_ms = (total_sec - left_sec) * 1000
+        now_ms = int(time.time() * 1000)
+        if live.get('countup') or live.get('mode') == 'countup':
+            if live.get('status') == 'paused':
+                elapsed_ms = max(0, int(live.get('elapsedMs') or 0))
+            else:
+                elapsed_ms = max(0, int(live.get('elapsedMs') or 0)) \
+                    + max(0, now_ms - int(live.get('startedAt') or now_ms))
+            elapsed_sec = elapsed_ms // 1000
         else:
-            rem_ms = int(live.get('endsAt') or 0) - int(time.time() * 1000)
-            elapsed_ms = max(0, min(total_ms, total_ms - max(0, rem_ms)))
-        elapsed_sec = max(0, min(total_sec, int((elapsed_ms + 500) // 1000)))
+            total_sec = max(0, int(live.get('min') or 0) * 60)
+            total_ms = total_sec * 1000
+            if live.get('status') == 'paused':
+                left_sec = max(0, min(total_sec, int(live.get('left') or 0)))
+                elapsed_ms = (total_sec - left_sec) * 1000
+            else:
+                rem_ms = int(live.get('endsAt') or 0) - now_ms
+                elapsed_ms = max(0, min(total_ms, total_ms - max(0, rem_ms)))
+            elapsed_sec = max(0, min(total_sec, int((elapsed_ms + 500) // 1000)))
         rec = {'d': today_key(), 'min': int(elapsed_sec // 60), 'sec': int(elapsed_sec),
                'at': int(live.get('at') or 0), 'recall': feedback}
         if live.get('todo'):
@@ -1536,7 +1601,8 @@ class DomainService:
                               'touched': [plan.get('id')], 'kind': 'focus_end'})
         # 自由专注没有待办可决定，落完记录就收掉活跃轮次（与旧版无结束卡一致）
         if live.get('todo') or live.get('todoId'):
-            live.update(status='ended', left=0, endsAt=0, recAt=rec['at'])
+            live.update(status='ended', left=0, endsAt=0, recAt=rec['at'],
+                        min=int(rec.get('min') or 0), sec=int(rec.get('sec') or elapsed_sec))
             lrev = self._save_live(live, 'focus_end', op.get('op_id'))
             live_payload = live
         else:
@@ -1605,6 +1671,18 @@ class DomainService:
             return {'ok': True, 'action': action, 'summary': summary, 'sync': syncs}
         if action == 'again':
             now_ms = int(time.time() * 1000)
+            if live.get('countup') or live.get('mode') == 'countup':
+                nr = {'at': now_ms, 'min': 0, 'mode': 'countup', 'countup': True,
+                      'elapsedMs': 0, 'startedAt': now_ms, 'todo': live.get('todo') or '',
+                      'todoId': live.get('todoId') or '', 'kind': live.get('kind') or '',
+                      'planId': live.get('planId') or '',
+                      'status': 'running', 'endsAt': 0, 'left': 0, 'decision': ''}
+                rev = self._save_live(nr, 'focus_decide', oid)
+                summary = ('再来一轮正计时：%s' % live.get('todo')) if live.get('todo') \
+                    else '再来一轮正计时'
+                return {'ok': True, 'action': action, 'minutes': 0, 'countup': True,
+                        'at': now_ms, 'summary': summary,
+                        'sync': self._live_sync(nr, rev, 'focus_decide')}
             mins = max(1, int(live.get('min') or 25))
             nr = {'at': now_ms, 'min': mins, 'todo': live.get('todo') or '',
                   'todoId': live.get('todoId') or '', 'kind': live.get('kind') or '',

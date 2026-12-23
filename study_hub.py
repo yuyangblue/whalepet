@@ -103,11 +103,13 @@ MCP_TOOLS = [
     _mcp_tool("study_review_delete", "删除一条学习计划。id 从 study_review_list 拿。",
               {"id": _STR}, ["id"]),
     _mcp_tool("study_review_plan",
-              "AI 帮用户批量排学习计划：items 每条 {subject, chapter, date, at?, note?, priority?}，"
-              "按 科目+章节+日期+at 去重（同一天同一章想排两轮，给不同 at 即可）。",
+              "AI 帮用户批量排学习计划：items 每条 {subject, chapter, date, at?, note?, priority?, stages?}，"
+              "stages 可带小阶段文字数组；按 科目+章节+日期+at 去重（同一天同一章想排两轮，给不同 at 即可）。",
               {"items": {"type": "array", "items": {"type": "object", "properties": {
                   "subject": _STR, "chapter": _STR, "date": _STR, "at": _STR,
-                  "note": _STR, "priority": _INT}}}}, ["items"]),
+                  "note": _STR, "priority": _INT,
+                  "stages": {**_STR_ARR, "description": "可选：小阶段文字数组（如 [\"看例题\",\"默写公式\"]）"}}}}},
+              ["items"]),
     _mcp_tool("study_review_shift",
               "批量调整学习计划日期：days 必填（整数，可负）。默认把所有未完成计划整体平移 date+days；"
               "only_overdue=true 时只顺延逾期未完成的（新日期=今天+days，days=0 即顺延到今天）；"
@@ -147,16 +149,18 @@ MCP_TOOLS = [
     _mcp_tool("study_mistake_delete", "删除一条错题。", {"id": _STR}, ["id"]),
     _mcp_tool("study_focus_status", "查看当前专注状态：正在走/暂停/结束后待决定、今日与本周专注统计。"),
     _mcp_tool("study_focus_start",
-              "开始一轮专注。minutes=分钟数（默认25）；不传绑定=自由专注，传 plan_id 绑到一条学习计划"
-              "（可在任务详情进入专注），传 id/keyword/text 绑待办，传 ck_id 绑打卡；free=true 强制自由专注。",
-              {"minutes": _INT, "plan_id": _STR, "id": _STR, "keyword": _STR,
+              "开始一轮专注。默认倒计时：minutes=分钟数（默认25）；传 countup=true 改成正计时"
+              "（从 0 开始，不暂停就一直累计，忽略 minutes）。绑定可选：不传=自由专注，"
+              "传 plan_id 绑到一条学习计划（可在任务详情进入专注），传 id/keyword/text 绑待办，"
+              "传 ck_id 绑打卡；free=true 强制自由专注。",
+              {"minutes": _INT, "countup": _BOOL, "plan_id": _STR, "id": _STR, "keyword": _STR,
                "text": _STR, "task": _STR, "ck_id": _STR, "free": _BOOL}),
-    _mcp_tool("study_focus_pause", "暂停当前专注。", {"at": _INT}),
-    _mcp_tool("study_focus_resume", "继续暂停中的专注。", {"at": _INT}),
+    _mcp_tool("study_focus_pause", "暂停当前专注（正计时暂停期间不累计时长）。", {"at": _INT}),
+    _mcp_tool("study_focus_resume", "继续暂停中的专注（正计时从暂停的累计时长接着往上走）。", {"at": _INT}),
     _mcp_tool("study_focus_end",
-              "结束当前专注并生成一条专注记录。feedback=结束反馈（最多 200 字，可留空）；"
-              "关联学习计划时会同时把本轮反馈记到计划记录里。",
-              {"at": _INT, "feedback": _STR, "recall": _STR, "text": _STR}),
+              "结束当前专注并生成一条专注记录。正计时按实际累计秒数记 sec；"
+              "关联学习计划时会同时把本轮专注记录写进计划记录。",
+              {"at": _INT}),
     _mcp_tool("study_focus_cancel", "放弃/收起当前专注轮次（不记记录）。", {"at": _INT}),
     _mcp_tool("study_focus_recall", "给某轮专注写/清空回顾。text=回顾内容，at=轮次时间戳（默认今天最后一轮），base_rev 防覆盖。",
               {"text": _STR, "at": _INT, "base_rev": _INT}),
@@ -531,6 +535,26 @@ class StudyHub:
                 return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
                                   "err": "缺少 op_id（幂等操作 ID）"})
             return resp(200, self.dsvc.apply(op))
+        # v260：小阶段的 REST 便捷写入（供不接 MCP 的 AI 直接调用；op_id 可省略）
+        stage_paths = {
+            "/api/study/review/stage_add": "review_stage_add",
+            "/api/study/review/stage_toggle": "review_stage_toggle",
+            "/api/study/review/stage_delete": "review_stage_delete",
+        }
+        if method == "POST" and path in stage_paths:
+            try:
+                data = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "请求体不是合法 JSON"})
+            if not isinstance(data, dict):
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "请求体要是 JSON 对象"})
+            kind = stage_paths[path]
+            op = {"kind": kind, **{k: v for k, v in data.items() if k != "op_id"}}
+            op["op_id"] = str(data.get("op_id") or ("rest:%s:%s" % (kind, secrets.token_hex(8))))
+            res = self.dsvc.apply(op)
+            return resp(200, res)
         if method == "GET" and path == "/api/study/export":
             return resp(200, {"ok": True, "plan": self.export_plan()})
         if method == "POST" and path == "/api/study/import":

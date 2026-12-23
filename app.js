@@ -3210,6 +3210,10 @@
   let fxTimer = 0;
   let fxBind = null;      // v140：从「今天」点进来的待办，本轮专注算在它头上
   let fxEnd = null;       // v142：本轮结束后等主人决定「完成 / 再来 / 稍后」
+  // v260：学习平台发起的正计时轮次（不暂停就一直增加），桌宠这边照着累计显示
+  fx.countup = false;
+  fx.elapsedBase = 0;
+  fx.runSince = 0;
 
   /* v197：轮次的权威状态在 Python focus_live 域，网页只照着显示。
      写入统一走 learn_apply；提交成功后 __domainSync 推回来，fxSyncFromDB 对表。
@@ -3236,13 +3240,29 @@
       if (fxEnd) { fxEnd = null; hideFxEndAndRecall(); }
       fxBind = (r.todoId || r.todo) ? { id: r.todoId || '', text: r.todo || '', kind: r.kind || '' } : null;
       fx.mode = 'work';
-      fx.total = Math.max(60, (Number(r.min) || 25) * 60);
-      if (r.status === 'running') {
+      fx.countup = !!(r.countup || r.mode === 'countup');
+      if (fx.countup) {
+        fx.total = 0;
+        fx.elapsedBase = Math.max(0, Number(r.elapsedMs) || 0);
+        fx.endsAt = 0;
+        if (r.status === 'running') {
+          fx.runSince = Number(r.startedAt) || Date.now();
+          fx.running = true;
+          fx.left = Math.floor((fx.elapsedBase + Math.max(0, Date.now() - fx.runSince)) / 1000);
+          if (!fxTimer) fxTimer = setInterval(fxTick, 500);
+        } else {
+          fx.running = false; fx.runSince = 0;
+          fx.left = Math.floor(fx.elapsedBase / 1000);
+          if (fxTimer) { clearInterval(fxTimer); fxTimer = 0; }
+        }
+      } else if (r.status === 'running') {
+        fx.total = Math.max(60, (Number(r.min) || 25) * 60);
         fx.running = true;
         fx.endsAt = Number(r.endsAt) || 0;
         fx.left = fxRemain();
         if (!fxTimer) fxTimer = setInterval(fxTick, 500);
       } else {
+        fx.total = Math.max(60, (Number(r.min) || 25) * 60);
         fx.running = false; fx.endsAt = 0;
         fx.left = Math.max(0, Number(r.left) || 0);
         if (fxTimer) { clearInterval(fxTimer); fxTimer = 0; }
@@ -3262,6 +3282,7 @@
       return;
     }
     // 没有活跃轮次：停掉业务计时、收掉结束卡（本地休息不受影响）
+    fx.countup = false; fx.elapsedBase = 0; fx.runSince = 0;
     if (fxEnd) { fxEnd = null; hideFxEndAndRecall(); }
     if (fx.running && fx.mode === 'work') {
       fx.running = false; fx.endsAt = 0;
@@ -3278,6 +3299,7 @@
     fx.left = fx.total;
     fx.endsAt = 0;
     fx.running = false;
+    fx.countup = false; fx.elapsedBase = 0; fx.runSince = 0;
     document.querySelectorAll('.fxLen').forEach(b => {
       const active = Number(b.dataset.min) === mins && (mode === 'break') === (mins === 5);
       b.classList.toggle('on', active);
@@ -3293,7 +3315,8 @@
     if (ph) {
       ph.textContent = fx.mode === 'break'
         ? (fx.running ? '休息中' : (fx.left === fx.total ? '休息待命' : '休息已暂停'))
-        : (fx.running ? '专注中' : (fx.left === fx.total ? '准备开始' : '已暂停'));
+        : (fx.countup ? (fx.running ? '正计时中' : '已暂停')
+          : (fx.running ? '专注中' : (fx.left === fx.total ? '准备开始' : '已暂停')));
     }
     if (bar) {
       const p = fx.total > 0 ? Math.max(0, Math.min(1, 1 - fx.left / fx.total)) : 0;
@@ -3309,9 +3332,9 @@
     });
     if (main) {
       main.textContent = fx.running ? '暂停'
-        : (fx.left === fx.total ? (fx.mode === 'break' ? '开始休息' : '开始专注') : '继续');
+        : (fx.countup ? '继续' : (fx.left === fx.total ? (fx.mode === 'break' ? '开始休息' : '开始专注') : '继续'));
       main.classList.toggle('run', fx.running);
-      main.classList.toggle('pause', !fx.running && fx.left !== fx.total);
+      main.classList.toggle('pause', !fx.running && (fx.countup || fx.left !== fx.total));
     }
     /* v155：这一轮到底在做什么，始终写在计时上方 */
     const taskEl = $('fxTask');
@@ -3350,6 +3373,12 @@
   }
   function fxResync() {
     if (!fx.running) return;
+    if (fx.countup) {
+      const left = Math.floor((Math.max(0, Number(fx.elapsedBase) || 0)
+        + Math.max(0, Date.now() - Number(fx.runSince || Date.now()))) / 1000);
+      if (left !== fx.left) { fx.left = left; fxRender(); }
+      return;
+    }
     const prev = fx.left;
     const left = fxRemain();
     if (left <= 0) { fx.left = 0; fxFinish(); return; }
@@ -3370,6 +3399,12 @@
   }
   function fxTick() {
     if (!fx.running) return;
+    if (fx.countup) {
+      const left = Math.floor((Math.max(0, Number(fx.elapsedBase) || 0)
+        + Math.max(0, Date.now() - Number(fx.runSince || Date.now()))) / 1000);
+      if (left !== fx.left) { fx.left = left; fxRender(); }
+      return;
+    }
     const prev = fx.left;
     const left = fxRemain();
     fx.left = left;
@@ -10318,6 +10353,14 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
      规则每 20 秒扫一次，同一分钟只触发一次。 */
   function schedList() { DB.sched = DB.sched || []; return DB.sched; }
 
+  /* v247：模型高峰时段（工作日 9-12、14-18）；巡检/总结这类后台自动任务避开高峰，省一半单价 */
+  function isModelPeakTime(d) {
+    const x = d || new Date();
+    const wd = x.getDay();
+    const h = x.getHours();
+    return wd >= 1 && wd <= 5 && ((h >= 9 && h < 12) || (h >= 14 && h < 18));
+  }
+
   function schedNorm(r) {
     const x = Object.assign({}, r);
     x.id = x.id || ('sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
@@ -10332,6 +10375,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     x.prompt = String(x.prompt || '').slice(0, 300);
     x.catchUp = !!x.catchUp;
     x.quiet = !!x.quiet;      // 到点做的事只落聊天、不弹气泡（v131）
+    x.offPeakOnly = !!x.offPeakOnly;   // v247：自动巡检/空间总结跳过模型高峰时段
     if (x.kind === 'once') {
       const d = String(x.date || '').trim();
       x.at = /^\d{4}-\d{2}-\d{2}$/.test(d) && x.time ? d + 'T' + x.time + ':00' : String(x.at || '');
@@ -10342,15 +10386,18 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
   function schedWhen(r) {
     const wd = ['', '一', '二', '三', '四', '五', '六', '日'];
-    if (r.kind === 'daily') return '每天 ' + r.time;
-    if (r.kind === 'weekly') return '每周' + (r.days || []).map(d => wd[d]).join('、') + ' ' + r.time;
+    const off = r.offPeakOnly ? ' · 避高峰' : '';
+    if (r.kind === 'daily') return '每天 ' + r.time + off;
+    if (r.kind === 'weekly') return '每周' + (r.days || []).map(d => wd[d]).join('、') + ' ' + r.time + off;
     if (r.kind === 'once') return String(r.at || '').replace('T', ' ').slice(5, 16);
-    return '每 ' + r.every + ' 分钟';
+    return '每 ' + r.every + ' 分钟' + off;
   }
 
   /* 到没到点：返回一个「这一分钟」的钥匙，同一个钥匙只跑一次 */
   function schedDue(r, nowMs) {
     const now = new Date(nowMs || Date.now());
+    // v247：后台自动巡检/空间总结在工作日模型高峰时不触发，等下一个空闲时段再跑
+    if (r.offPeakOnly && isModelPeakTime(now)) return null;
     const ds = ymd(now);
     const hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
     if (r.kind === 'once') {
@@ -10983,19 +11030,30 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
   function schedSeed() {
     const list = schedList();
-    if ((DB.schedSeedV || 0) >= 7) return 0;
+    // v247：给旧数据里的空间巡检/好友动态补上「避开模型高峰」标记（不改已有时间和开关）
+    let patched = 0;
+    list.forEach(r => {
+      if (r && !r.offPeakOnly && (r.op === 'qqzone' || r.op === 'idea' || /空间巡检|好友动态|一条建议/.test(String(r.title || '')))) {
+        r.offPeakOnly = true;
+        patched++;
+      }
+    });
+    if ((DB.schedSeedV || 0) >= 7) {
+      if (patched) saveDB();
+      return patched;
+    }
     const seeds = [
       { title: '久坐与熬夜', kind: 'interval', every: 1, action: 'local', op: 'rest' },
       { title: '上课前提醒', kind: 'interval', every: 1, action: 'local', op: 'course' },
       { title: '待办到点', kind: 'interval', every: 1, action: 'local', op: 'todo' },
       { title: '夜间功课', kind: 'daily', time: '02:00', catchUp: true, action: 'local', op: 'goalwork' },
-      { title: '每日一条建议', kind: 'daily', time: '10:00', catchUp: true, action: 'local', op: 'idea' },
+      { title: '每日一条建议', kind: 'daily', time: '10:00', catchUp: true, action: 'local', op: 'idea', offPeakOnly: true },
       { title: '每天查新版', kind: 'daily', time: '11:30', catchUp: true, action: 'local', op: 'updcheck' },
       // v131：QQ 值守（信箱空着就不发请求）+ 空间巡检（插件没开就不惊动模型）
       { title: 'QQ 消息值守', kind: 'interval', every: 30, window: ['08:00', '23:30'],
         action: 'local', op: 'qqtri', quiet: true },
       { title: 'QQ 空间巡检', kind: 'interval', every: 180, window: ['09:00', '23:00'],
-        action: 'local', op: 'qqzone', quiet: true },
+        action: 'local', op: 'qqzone', quiet: true, offPeakOnly: true },
       // v234：每 30 分钟看一眼真实安排，合适就主动陪聊/提醒学习（频控、专注、免打扰全在 proactiveProbe 里把关）
       { title: '主动陪聊', kind: 'interval', every: 30, window: ['08:00', '22:30'],
         action: 'local', op: 'proactive' },
@@ -11004,6 +11062,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         action: 'local', op: 'studyask' },
       // v246：每天 20:00 自动展示一次好友最近的空间动态；错过可在当天补跑一次，规则面板里可改可关
       { title: '每日好友动态', kind: 'daily', time: '20:00', catchUp: true, action: 'say',
+        offPeakOnly: true,
         prompt: (PURE.friendDigestTaskPrompt ? PURE.friendDigestTaskPrompt()
           : '先调用 qq_qzone_friends 查看好友最近空间动态，再用自己的语气讲给主人听；没看到就如实说，不要编。') }
     ];
@@ -14081,10 +14140,16 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
 
   let collapsed = false;
   function toggleCollapse(force) {
+    const wasCollapsed = collapsed;
     collapsed = (typeof force === 'boolean') ? force : !collapsed;
     DB.collapsed = collapsed;
     saveDB();
     applyCollapse();
+    // 点时间从小窗展开后，如果当前就在聊天页，立即清未读红点并刷新聊天内容
+    if (wasCollapsed && !collapsed && chatViewingNow()) {
+      chatMarkRead(true);
+      chatRender();
+    }
   }
   function applyCollapse() {
     document.body.classList.toggle('collapsed', collapsed);

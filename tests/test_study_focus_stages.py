@@ -54,7 +54,7 @@ def test_plan_stages_and_records_persist_through_update_and_shift(domain_service
     assert miss["ok"] is False and miss.get("code") == "E_NOTFOUND"
 
 
-def test_focus_bound_to_plan_records_elapsed_feedback_and_plan_log(domain_service):
+def test_focus_bound_to_plan_records_elapsed_and_plan_log(domain_service):
     pid = domain_service.apply(make_op("review_add", subject="高数", chapter="积分",
                                         date=date.today().isoformat(), note="复习笔记"))["data"]["id"]
     stage = domain_service.apply(make_op("review_stage_add", id=pid, text="背公式"))["data"]["stage"]
@@ -136,37 +136,104 @@ def test_focus_free_still_ignores_plan_and_ended_feedback_flow(domain_service):
     assert domain_service.snapshot()["focus"] is None
 
 
-def test_mcp_and_rest_expose_stage_and_focus_plan_fields(domain_service, tmp_path):
+def test_focus_countup_pause_resume_stop_without_feedback(domain_service):
+    pid = domain_service.apply(make_op("review_add", subject="高数", chapter="积分",
+                                        date=date.today().isoformat()))["data"]["id"]
+    st = domain_service.apply(make_op("focus_start", plan_id=pid, countup=True))
+    assert st["ok"] and st["countup"] is True and st["minutes"] == 0 and st["planId"] == pid, st
+    live = domain_service.snapshot()["focus"]
+    assert live["countup"] is True and live["kind"] == "plan" and live["totalSec"] == 0
+    assert live["startedAt"] > 0 and live["endsAt"] == 0
+
+    time.sleep(1.2)
+    live = domain_service.snapshot()["focus"]
+    assert live["elapsedSec"] >= 1 and live["elapsedMs"] >= 900, live
+    p = domain_service.apply(make_op("focus_pause", at=live["at"]))
+    assert p["ok"] and p["countup"] is True and p["elapsedMs"] >= 900
+    paused = domain_service.snapshot()["focus"]
+    assert paused["paused"] is True and paused["countup"] is True
+    frozen = paused["elapsedMs"]
+    time.sleep(1.1)
+    still = domain_service.snapshot()["focus"]
+    assert still["elapsedMs"] == frozen, (frozen, still["elapsedMs"])
+    assert still["elapsedSec"] == frozen // 1000
+
+    r = domain_service.apply(make_op("focus_resume", at=live["at"]))
+    assert r["ok"] and r["countup"] is True and r["elapsedMs"] == frozen
+    time.sleep(1.1)
+    end = domain_service.apply(make_op("focus_end", at=live["at"]))
+    assert end["ok"] and end["rec"]["sec"] >= 2, end
+    assert end["rec"].get("recall", "") == ""
+    assert end["minutes"] == end["rec"]["min"]
+    plan = next(x for x in domain_service.review_plans()["items"] if x["id"] == pid)
+    f = [e for e in plan["records"] if e["type"] == "focus"][-1]
+    assert f["sec"] == end["rec"]["sec"] and f["text"].startswith("专注 ")
+    assert "反馈" not in f["text"] and ("秒" in f["text"] or "分钟" in f["text"])
+    dz = domain_service.apply(make_op("focus_decide", action="later", at=end["rec"]["at"]))
+    assert dz["ok"] and domain_service.snapshot()["ended"] is None
+
+
+def test_mcp_and_rest_expose_stage_and_countup_fields(domain_service, tmp_path):
     import study_hub
     tools = {t["name"]: t for t in study_hub.MCP_TOOLS}
     for n in ("study_review_stage_add", "study_review_stage_toggle", "study_review_stage_delete"):
         assert n in tools
     assert "plan_id" in tools["study_focus_start"]["inputSchema"]["properties"]
-    assert "feedback" in tools["study_focus_end"]["inputSchema"]["properties"]
+    assert "countup" in tools["study_focus_start"]["inputSchema"]["properties"]
+    assert "feedback" not in tools["study_focus_end"]["inputSchema"]["properties"]
 
     hub = study_hub.StudyHub(domain_service, tmp_path)
     tk = date.today().isoformat()
-    pid = hub.mcp_call("study_review_add", {"subject": "物理", "chapter": "力学", "date": tk})["data"]["id"]
-    st = hub.mcp_call("study_review_stage_add", {"id": pid, "text": "受力分析"})
+    # 新建任务时直接带小阶段
+    pid = hub.mcp_call("study_review_add", {"subject": "物理", "chapter": "力学", "date": tk,
+                                             "stages": ["受力分析", "画受力图"]})["data"]["id"]
+    plan = next(x for x in hub.mcp_call("study_review_list", {})["items"] if x["id"] == pid)
+    assert [s["text"] for s in plan["stages"]] == ["受力分析", "画受力图"]
+    st = hub.mcp_call("study_review_stage_add", {"id": pid, "text": "列方程"})
     assert st["ok"], st
     sid = st["data"]["stage"]["id"]
     assert hub.mcp_call("study_review_stage_toggle", {"id": pid, "stage_id": sid})["ok"]
-    fs = hub.mcp_call("study_focus_start", {"plan_id": pid, "minutes": 10})
-    assert fs["ok"] and fs["planId"] == pid
+
+    fs = hub.mcp_call("study_focus_start", {"plan_id": pid, "countup": True})
+    assert fs["ok"] and fs["planId"] == pid and fs["countup"] is True
     live = hub.mcp_call("study_focus_status", {})["focus"]
-    assert live["planId"] == pid and live["kind"] == "plan"
-    fe = hub.mcp_call("study_focus_end", {"feedback": "MCP 反馈"})
-    assert fe["ok"] and fe["rec"]["recall"] == "MCP 反馈"
+    assert live["planId"] == pid and live["kind"] == "plan" and live["countup"] is True
+    fe = hub.mcp_call("study_focus_end", {})
+    assert fe["ok"] and fe["rec"].get("planId") == pid and fe["rec"].get("recall", "") == ""
     hub.mcp_call("study_focus_decide", {"action": "later", "at": fe["rec"]["at"]})
 
     h = {"X-Study-Token": hub.token}
+    # REST 便捷小阶段写入（省略 op_id 也能用）
+    code, _, body = hub.handle("POST", "/api/study/review/stage_add",
+                               headers=h, body=json.dumps({"id": pid, "text": "检查单位"}).encode("utf-8"))
+    add = json.loads(body)
+    assert code == 200 and add["ok"] and add["data"]["stage"]["text"] == "检查单位"
+    new_sid = add["data"]["stage"]["id"]
+    code, _, body = hub.handle("POST", "/api/study/review/stage_toggle",
+                               headers=h, body=json.dumps({"id": pid, "stage_id": new_sid, "done": True}).encode("utf-8"))
+    tg = json.loads(body)
+    assert code == 200 and tg["ok"] and tg["data"]["done"] is True and tg["data"]["doneAt"]
+    code, _, body = hub.handle("POST", "/api/study/review/stage_delete",
+                               headers=h, body=json.dumps({"id": pid, "stage_id": new_sid}).encode("utf-8"))
+    assert code == 200 and json.loads(body)["ok"]
+
     code, _, body = hub.handle("GET", "/api/study/review", headers=h)
     data = json.loads(body)
     assert code == 200 and data["ok"]
     plan = next(x for x in data["items"] if x["id"] == pid)
-    assert plan["stages"][0]["done"] is True
-    assert any(e["type"] == "focus" and e["text"] == "MCP 反馈" for e in plan["records"])
+    assert len(plan["stages"]) == 3 and any(s["done"] for s in plan["stages"])
+    assert any(e["type"] == "focus" for e in plan["records"])
     code, _, body = hub.handle("GET", "/api/study/focus", headers=h)
     fdata = json.loads(body)
     assert code == 200 and fdata["ok"] and "focusRounds" in fdata
     assert any(r["planId"] == pid for r in fdata["focusRounds"])
+
+
+def test_builtin_ai_exposes_stage_tools_and_review_add_stages():
+    import main
+    tools = {t["function"]["name"]: t["function"] for t in main.AGENT_TOOLS}
+    for n in ("review_stage_add", "review_stage_toggle", "review_stage_delete"):
+        assert n in tools and n in main.Api.LEARN_TOOLS and n in main.Api.LEARN_CONFIRM
+    assert "stages" in tools["review_add"]["parameters"]["properties"]
+    assert "stages" in tools["review_plan_ai"]["parameters"]["properties"]["items"]["items"]["properties"]
+    assert "stage_id" in tools["review_stage_toggle"]["parameters"]["properties"]
