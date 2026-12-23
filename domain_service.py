@@ -30,6 +30,7 @@ class StoreWriteError(RuntimeError):
 # 已经由 Python 接管的写入种类
 PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply',
             'focus_start', 'focus_pause', 'focus_resume', 'focus_end', 'focus_cancel', 'focus_decide',
+  'focus_result_save',
             'memory_add', 'memory_delete', 'memory_update',
             'todo_delete', 'todo_entry_add', 'todo_entry_toggle', 'todo_entry_delete',
             'due_add', 'due_update', 'due_delete',
@@ -157,6 +158,42 @@ def todo_when(t):
         head = '逾期 ' if dd < 0 else ('今天 ' if dd == 0 else '明天 ')
         return head + at[11:16]
     return ''
+
+
+_FOCUS_IMG_RE = re.compile(r'^focus/[a-f0-9]{16,64}\.(?:jpg|jpeg|png|webp|gif)$')
+
+
+def clean_focus_result(val):
+    """专注成果：可只写文字、只传图片、或都为空（视为清空）。"""
+    if not isinstance(val, dict):
+        return {}
+    text = str(val.get('text') or '').strip()[:1000]
+    imgs, seen = [], set()
+    raw_imgs = val.get('images') if isinstance(val.get('images'), list) else []
+    for im in raw_imgs:
+        if not isinstance(im, dict):
+            continue
+        file = str(im.get('file') or '').strip()
+        if not _FOCUS_IMG_RE.match(file) or file in seen:
+            continue
+        seen.add(file)
+        imgs.append({'file': file,
+                     'name': str(im.get('name') or '')[:120],
+                     'mime': str(im.get('mime') or '')[:40]})
+        if len(imgs) >= 6:
+            break
+    if not text and not imgs:
+        return {}
+    out = {'text': text, 'images': imgs}
+    if val.get('updatedAt'):
+        out['updatedAt'] = str(val.get('updatedAt'))[:40]
+    return out
+
+
+def focus_result_view(val):
+    d = clean_focus_result(val)
+    return {'text': d.get('text', ''), 'images': d.get('images', []),
+            'updatedAt': d.get('updatedAt', '')}
 
 
 def new_id(prefix='t'):
@@ -902,6 +939,7 @@ class DomainService:
                           'kind': lr.get('kind') or '', 'mins': int(lr.get('min') or 0),
                           'recAt': rec_at, 'recRev': int(rec.get('rev') or 0),
                           'recall': rec.get('recall') or '',
+                          'result': focus_result_view(rec.get('result')),
                           'planId': lr.get('planId') or rec.get('planId') or ''}
         today_rounds = [r for r in focus_rows if str(r.get('d') or '') == tk]
         week_rows = [r for r in focus_rows if wmon <= str(r.get('d') or '') <= wend]
@@ -952,7 +990,8 @@ class DomainService:
                              'sec': int(r.get('sec') or (int(r.get('min') or 0) * 60)),
                              'recall': r.get('recall') or '', 'at': r.get('at') or 0,
                              'rev': int(r.get('rev') or 0), 'planId': r.get('planId') or '',
-                             'kind': r.get('kind') or ''}
+                             'kind': r.get('kind') or '',
+                             'result': focus_result_view(r.get('result'))}
                             for r in reversed(today_rounds)],
             'ended': ended_view,
             'cks': cks,
@@ -1380,6 +1419,100 @@ class DomainService:
                                     'touched': [plan.get('id')], 'kind': 'focus_recall'}
         return out
 
+    def _op_focus_result_save(self, op):
+        """v264：记录/修改/清空某轮专注的成果（文字 + 图片均可选）。"""
+        focus_items = self._list('focus')
+        live = self._live_round()
+        live_active = bool(live and live.get('status') in ('running', 'paused'))
+        at_raw = op.get('at')
+        rec, at = None, None
+        if at_raw not in (None, ''):
+            try:
+                at = int(at_raw)
+            except Exception:
+                return {'ok': False, 'err': '这轮专注的时间不对'}
+            rec = next((r for r in focus_items
+                        if int(r.get('at') or 0) == at), None)
+            live_at = int(live.get('at') or 0) if live else 0
+            if rec is None and not (live and live_at == at
+                                    and live.get('status') in ('running', 'paused', 'ended')):
+                return {'ok': False, 'code': 'E_NOTFOUND',
+                        'err': '这一轮专注已找不到，没法记录成果'}
+        else:
+            if live_active:
+                at = int(live.get('at') or 0)
+            else:
+                tk = today_key()
+                todays = [r for r in focus_items if str(r.get('d') or '') == tk]
+                if todays:
+                    rec = todays[-1]
+                    at = int(rec.get('at') or 0)
+                else:
+                    return {'ok': False, 'code': 'E_NOTFOUND',
+                            'err': '还没有可记录成果的专注轮次'}
+        cleaned = clean_focus_result({'text': op.get('text'),
+                                      'images': op.get('images') or []})
+        if cleaned:
+            cleaned['updatedAt'] = datetime.now().isoformat(timespec='seconds')
+        view = focus_result_view(cleaned)
+        syncs = []
+        did = False
+        if rec is not None:
+            if cleaned:
+                rec['result'] = dict(cleaned)
+            else:
+                rec.pop('result', None)
+            rec['rev'] = int(rec.get('rev') or 0) + 1
+            saved = self.store.replace_domain('focus', focus_items, source='learn_apply',
+                                              action='focus_result_save',
+                                              note=str(op.get('op_id') or '')[:40], bump=True)
+            rev = self._saved_rev(saved, '专注成果')
+            syncs.append({'domain': 'focus', 'items': focus_items, 'rev': rev,
+                          'touched': [], 'kind': 'focus_result_save'})
+            did = True
+            pid = str(rec.get('planId') or '')
+            if pid:
+                pitems = self._list('review_plans')
+                plan = next((p for p in pitems if isinstance(p, dict)
+                             and str(p.get('id') or '') == pid), None)
+                if plan is not None:
+                    recs = plan.get('records') if isinstance(plan.get('records'), list) else []
+                    changed = False
+                    for e in recs:
+                        if isinstance(e, dict) and e.get('type') == 'focus' \
+                                and int(e.get('atMs') or 0) == int(rec.get('at') or 0):
+                            if cleaned:
+                                e['result'] = dict(cleaned)
+                            else:
+                                e.pop('result', None)
+                            changed = True
+                    if changed:
+                        plan['records'] = recs[-120:]
+                        prev = self._save_domain('review_plans', pitems,
+                                                 'focus_result_save', op.get('op_id'))
+                        syncs.append({'domain': 'review_plans', 'items': pitems, 'rev': prev,
+                                      'touched': [plan.get('id')], 'kind': 'focus_result_save'})
+        if live and int(live.get('at') or 0) == at \
+                and live.get('status') in ('running', 'paused', 'ended'):
+            if cleaned:
+                live['result'] = dict(cleaned)
+            else:
+                live.pop('result', None)
+            lrev = self._save_live(live, 'focus_result_save', op.get('op_id'))
+            syncs.append(self._live_sync(live, lrev, 'focus_result_save'))
+            did = True
+        if not did:
+            return {'ok': False, 'code': 'E_NOTFOUND',
+                    'err': '这一轮专注已找不到，没法记录成果'}
+        if cleaned:
+            if view.get('text'):
+                summary = '已记录本轮成果：' + trim_text(view['text'], 20)
+            else:
+                summary = '已记录本轮成果（%d 张图片）' % len(view.get('images') or [])
+        else:
+            summary = '本轮成果留空，专注记录没加内容'
+        return {'ok': True, 'at': at, 'result': view, 'summary': summary, 'sync': syncs}
+
     # ---------- v197：专注轮次（开始/暂停/继续/结束/取消/三选一） ----------
     # 活跃轮次存 focus_live 域（业务层独占写），结束那一刻才往 focus 域落记录，
     # 统计口径与旧版一致；两个窗口都照已提交状态显示，不再经旧主窗 JS 桥执行。
@@ -1416,7 +1549,8 @@ class DomainService:
                     'planId': r.get('planId') or '',
                     'status': r.get('status') or '',
                     'endsAt': 0, 'startedAt': int(r.get('startedAt') or 0),
-                    'at': int(r.get('at') or 0)}
+                    'at': int(r.get('at') or 0),
+                    'result': focus_result_view(r.get('result'))}
         left = int(r.get('left') or 0)
         if r.get('status') == 'running':
             ms = int(r.get('endsAt') or 0) - now_ms
@@ -1428,7 +1562,8 @@ class DomainService:
                 'planId': r.get('planId') or '',
                 'status': r.get('status') or '',
                 'endsAt': int(r.get('endsAt') or 0), 'syncedAt': now_ms,
-                'at': int(r.get('at') or 0)}
+                'at': int(r.get('at') or 0),
+                'result': focus_result_view(r.get('result'))}
 
     def _live_at_match(self, live, op):
         at = op.get('at')
@@ -1581,6 +1716,9 @@ class DomainService:
             elapsed_sec = max(0, min(total_sec, int((elapsed_ms + 500) // 1000)))
         rec = {'d': today_key(), 'min': int(elapsed_sec // 60), 'sec': int(elapsed_sec),
                'at': int(live.get('at') or 0), 'recall': feedback}
+        live_result = clean_focus_result(live.get('result'))
+        if live_result:
+            rec['result'] = dict(live_result)
         if live.get('todo'):
             rec['todo'] = str(live['todo'])[:40]
             rec['todoId'] = live.get('todoId') or ''
@@ -1605,11 +1743,14 @@ class DomainService:
                          and str(p.get('id') or '') == str(live.get('planId'))), None)
             if plan is not None:
                 recs = plan.get('records') if isinstance(plan.get('records'), list) else []
-                recs.append({'at': datetime.now().isoformat(timespec='seconds'),
-                             'type': 'focus', 'min': int(rec.get('min') or 0),
-                             'sec': int(elapsed_sec), 'atMs': rec['at'],
-                             'text': feedback or ((('专注 %d 分钟' % rec['min']) if rec['min']
-                                                    else ('专注 %d 秒' % elapsed_sec)))})
+                entry = {'at': datetime.now().isoformat(timespec='seconds'),
+                         'type': 'focus', 'min': int(rec.get('min') or 0),
+                         'sec': int(elapsed_sec), 'atMs': rec['at'],
+                         'text': feedback or ((('专注 %d 分钟' % rec['min']) if rec['min']
+                                                else ('专注 %d 秒' % elapsed_sec)))}
+                if live_result:
+                    entry['result'] = dict(live_result)
+                recs.append(entry)
                 plan['records'] = recs[-120:]
                 prev = self._save_domain('review_plans', pitems, 'focus_end', op.get('op_id'))
                 syncs.append({'domain': 'review_plans', 'items': pitems, 'rev': prev,

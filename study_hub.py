@@ -17,9 +17,11 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import datetime
@@ -178,6 +180,12 @@ MCP_TOOLS = [
     _mcp_tool("study_focus_cancel", "放弃/收起当前专注轮次（不记记录）。", {"at": _INT}),
     _mcp_tool("study_focus_recall", "给某轮专注写/清空回顾。text=回顾内容，at=轮次时间戳（默认今天最后一轮），base_rev 防覆盖。",
               {"text": _STR, "at": _INT, "base_rev": _INT}),
+    _mcp_tool("study_focus_result_save",
+              "记录/修改/清空某轮专注的成果（可选）：text=文字，images=图片引用数组"
+              "（/api/study/upload_image 返回的 {file,name,mime}）；text 与 images 都为空即清空。"
+              "at=轮次时间戳，省略默认当前轮或今天最后一轮。",
+              {"at": _INT, "text": _STR,
+               "images": {"type": "array", "items": {"type": "object"}}}),
     _mcp_tool("study_focus_decide", "对刚结束的专注做决定。action=done 完成待办 / again 再来一轮 / later 等下再说。",
               {"action": {**_STR, "enum": ["done", "again", "later"]}, "at": _INT}, ["action"]),
     _mcp_tool("study_course_list", "查看课表（按星期/节次，含 weeks/rawWeek 周次；按第 1 周 week1 换算当前周）。"),
@@ -255,6 +263,66 @@ class StudyHub:
         # 以磁盘上的 token 为准：主窗重置后，所有已存在的接口实例立即作废旧 token
         current = read_token(self.app_dir) or self.token
         return bool(got) and hmac.compare_digest(got, current)
+
+    # ---------- v264：专注成果图片上传与读取 ----------
+    _FOCUS_MEDIA_RE = re.compile(r"^focus/[a-f0-9]{16,64}\.(jpg|jpeg|png|webp|gif)$")
+    _MEDIA_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                   "webp": "image/webp", "gif": "image/gif"}
+
+    def upload_focus_image(self, payload):
+        """把前端压缩后的 data URL 存进 app_dir/study_uploads/focus/，返回图片引用。"""
+        if not isinstance(payload, dict):
+            return {"ok": False, "code": "E_VALIDATION", "err": "上传内容要是 JSON 对象"}
+        data_url = str(payload.get("data") or "")
+        m = re.match(r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,(.+)$", data_url, re.S)
+        if not m:
+            return {"ok": False, "code": "E_VALIDATION", "err": "只支持 png / jpg / webp / gif 图片"}
+        b64 = re.sub(r"\s+", "", m.group(1))
+        try:
+            raw = base64.b64decode(b64, validate=False)
+        except Exception:
+            return {"ok": False, "code": "E_VALIDATION", "err": "图片数据损坏了，换一张试试"}
+        if not raw:
+            return {"ok": False, "code": "E_VALIDATION", "err": "图片是空的"}
+        if len(raw) > 6 * 1024 * 1024:
+            return {"ok": False, "code": "E_VALIDATION", "err": "单张图片不能超过 6MB"}
+        if raw.startswith(b"\xff\xd8\xff"):
+            ext, mime = "jpg", "image/jpeg"
+        elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            ext, mime = "png", "image/png"
+        elif raw[:6] in (b"GIF87a", b"GIF89a"):
+            ext, mime = "gif", "image/gif"
+        elif len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            ext, mime = "webp", "image/webp"
+        else:
+            return {"ok": False, "code": "E_VALIDATION", "err": "图片内容不认识，换一张试试"}
+        raw_name = str(payload.get("name") or "").replace("\\", "/").split("/")[-1].strip()
+        safe_name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", raw_name)[:120] or ("image." + ext)
+        rel = "focus/%s.%s" % (secrets.token_hex(12), ext)
+        try:
+            folder = Path(self.app_dir) / "study_uploads" / "focus"
+            folder.mkdir(parents=True, exist_ok=True)
+            (Path(self.app_dir) / "study_uploads" / rel).write_bytes(raw)
+        except Exception as e:
+            return {"ok": False, "code": "E_IO", "err": "图片保存失败：" + str(e)[:80]}
+        return {"ok": True, "image": {"file": rel, "name": safe_name,
+                                      "mime": mime, "size": len(raw)}}
+
+    def _serve_media(self, rel):
+        rel = str(rel or "").replace("\\", "/").lstrip("/")
+        m = self._FOCUS_MEDIA_RE.match(rel)
+        if not m:
+            return 404, "application/json; charset=utf-8", \
+                json.dumps({"ok": False, "code": "E_NOTFOUND", "err": "图片不存在"},
+                           ensure_ascii=False).encode("utf-8")
+        p = Path(self.app_dir) / "study_uploads" / rel
+        try:
+            raw = p.read_bytes()
+        except Exception:
+            return 404, "application/json; charset=utf-8", \
+                json.dumps({"ok": False, "code": "E_NOTFOUND", "err": "图片不存在"},
+                           ensure_ascii=False).encode("utf-8")
+        return 200, self._MEDIA_MIME.get(m.group(1), "application/octet-stream"), raw
 
     # ---------- 学习平台完整状态（6 大模块） ----------
     def full_state(self):
@@ -473,6 +541,7 @@ class StudyHub:
             "study_focus_end": "focus_end",
             "study_focus_cancel": "focus_cancel",
             "study_focus_recall": "focus_recall",
+            "study_focus_result_save": "focus_result_save",
             "study_focus_decide": "focus_decide",
             "study_course_add": "course_add",
             "study_course_update": "course_update",
@@ -508,6 +577,18 @@ class StudyHub:
             return resp(401, {"ok": False, "code": "E_AUTH",
                               "err": "需要本机 token（X-Study-Token 或 ?token=）"})
 
+        if method == "GET" and path.startswith("/api/study/media/"):
+            return self._serve_media(path[len("/api/study/media/"):])
+        if method == "POST" and path == "/api/study/upload_image":
+            if len(body or b"") > 12 * 1024 * 1024:
+                return resp(413, {"ok": False, "code": "E_TOO_LARGE",
+                                  "err": "图片太大了，请选小一点的图片"})
+            try:
+                data = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                return resp(400, {"ok": False, "code": "E_BAD_REQUEST",
+                                  "err": "请求体不是合法 JSON"})
+            return resp(200, self.upload_focus_image(data))
         if method == "GET" and path == "/api/study/health":
             return resp(200, {"ok": True, "service": "whalepet-study", "version": PLAN_VERSION})
         if method == "GET" and path == "/api/study/state":

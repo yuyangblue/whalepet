@@ -403,11 +403,17 @@
     const recHtml = records.length ? records.slice().reverse().slice(0, 15).map(e => {
       const ftext = String(e.text || '').trim();
       const defaultFocusText = e.type === 'focus' && /^专注 \d+ (秒|分钟)$/.test(ftext);
+      const er = e.type === 'focus' ? focusResultNorm(e.result) : null;
+      const hasEr = er && hasFocusResult(er);
       return `<div class="pd-rec">
         <span class="tag ${e.type === 'focus' || e.type === 'stage_done' ? 'ok' : ''}">${esc(REC_LABEL[e.type] || e.type || '记录')}</span>
         ${e.type === 'focus' && e.sec !== undefined ? `<span class="tag">${fmtDur(e.sec, e.min)}</span>` : ''}
         ${defaultFocusText ? '' : `<span class="pd-rec-t">${esc(ftext)}</span>`}
         <span class="pd-rec-at">${esc(fmtStamp(e.at))}</span>
+        ${hasEr ? `<div class="pd-rec-result">
+          ${er.text.trim() ? `<div class="fx-result-text">${esc(er.text)}</div>` : ''}
+          ${er.images.length ? resultImagesHtml(er.images, false) : ''}
+        </div>` : ''}
       </div>`;
     }).join('') : '<div class="muted">还没有记录；完成小阶段或做一轮专注后会自动记下</div>';
     modal(`<h3>${esc(planLabel(r))} ${r.done ? '<span class="tag ok">已完成</span>' : ''}</h3>
@@ -691,6 +697,219 @@
     const total = Number(live.totalSec || 0);
     return Math.max(0, total - fxRemain(live));
   }
+  // ---------- v264：专注成果（可选文字 + 图片） ----------
+  const RESULT_DRAFTS = {};
+  const RESULT_MAX_IMGS = 6;
+  function focusResultNorm(v) {
+    const x = v && typeof v === 'object' ? v : {};
+    const text = String(x.text || '');
+    const images = (Array.isArray(x.images) ? x.images : []).filter(im =>
+      im && /^focus\/[a-f0-9]{16,64}\.(jpg|jpeg|png|webp|gif)$/.test(String(im.file || ''))
+    ).slice(0, RESULT_MAX_IMGS).map(im => ({
+      file: String(im.file), name: String(im.name || ''), mime: String(im.mime || '')
+    }));
+    return { text, images };
+  }
+  function hasFocusResult(v) {
+    const x = focusResultNorm(v);
+    return !!(x.text.trim() || x.images.length);
+  }
+  function mediaUrl(file) {
+    return '/api/study/media/' + String(file || '').split('/').map(encodeURIComponent).join('/')
+      + '?token=' + encodeURIComponent(TOKEN);
+  }
+  function resultDraft(key, saved) {
+    if (!RESULT_DRAFTS[key]) {
+      const x = focusResultNorm(saved);
+      RESULT_DRAFTS[key] = { text: x.text, images: x.images.slice(), dirty: false };
+    } else if (!RESULT_DRAFTS[key].dirty) {
+      const x = focusResultNorm(saved);
+      RESULT_DRAFTS[key].text = x.text;
+      RESULT_DRAFTS[key].images = x.images.slice();
+    }
+    return RESULT_DRAFTS[key];
+  }
+  function resultImagesHtml(images, preview) {
+    return `<div class="fx-thumbs">${(images || []).map(im => {
+      const src = mediaUrl(im.file);
+      return `<div class="fx-thumb-wrap"><img class="fx-thumb" src="${esc(src)}" alt="${esc(im.name || '成果图片')}"${preview ? ` data-preview-src="${esc(src)}"` : ''}></div>`;
+    }).join('')}</div>`;
+  }
+  function resultThumbsHtml(prefix, draft) {
+    const arr = draft.images || [];
+    if (!arr.length) return '';
+    return arr.map((im, i) => {
+      const src = im.file ? mediaUrl(im.file) : (im.dataUrl || '');
+      return `<div class="fx-thumb-wrap"><img class="fx-thumb" src="${esc(src)}" alt="${esc(im.name || '成果图片')}" data-preview-src="${esc(src)}"><button type="button" class="fx-thumb-del" data-result-del="${i}" title="移除这张图片">×</button></div>`;
+    }).join('');
+  }
+  function resultEditorHtml(prefix, draft) {
+    return `<div class="fx-result" id="${prefix}-wrap">
+      <div class="fx-result-h"><b>记录成果</b><span class="muted">可选：上传图片和写文字，也可以留空</span></div>
+      <textarea id="${prefix}-text" placeholder="记下这轮专注学到了什么、做完了哪些题…（也可以留空）">${esc(draft.text || '')}</textarea>
+      <div class="fx-thumbs" id="${prefix}-thumbs">${resultThumbsHtml(prefix, draft)}</div>
+      <div class="fx-result-actions">
+        <input type="file" id="${prefix}-file" accept="image/*" multiple hidden>
+        <button class="btn sm" type="button" data-result-pick="${prefix}">＋ 上传图片</button>
+        <span class="muted">最多 ${RESULT_MAX_IMGS} 张，图片会自动压缩</span>
+        <button class="btn pri sm" type="button" id="${prefix}-save">保存成果</button>
+      </div>
+    </div>`;
+  }
+  function previewResultImage(src) {
+    if (!src) return;
+    modal(`<h3>成果图片</h3><img class="fx-img-full" src="${esc(src)}" alt="成果图片"><div class="foot"><button class="btn" id="m_cancel">关闭</button></div>`);
+    $('#m_cancel').onclick = closeModal;
+  }
+  function readResultImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('read'));
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 1600;
+            const w = img.naturalWidth || img.width || 0, h = img.naturalHeight || img.height || 0;
+            if (!w || !h) { resolve(dataUrl); return; }
+            const scale = Math.min(1, maxDim / Math.max(w, h));
+            const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+            const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+            const ctx = cv.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch);
+            ctx.drawImage(img, 0, 0, cw, ch);
+            const out = cv.toDataURL('image/jpeg', 0.84);
+            resolve(out.length <= dataUrl.length ? out : dataUrl);
+          } catch (e) { resolve(dataUrl); }
+        };
+        img.onerror = () => reject(new Error('decode'));
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function wireResultThumbs(prefix, draft, allowPreview) {
+    const wrap = $('#' + prefix + '-thumbs');
+    if (!wrap) return;
+    $$('[data-result-del]', wrap).forEach(btn => btn.onclick = () => {
+      const i = Number(btn.dataset.resultDel);
+      if (isNaN(i)) return;
+      draft.images.splice(i, 1);
+      draft.dirty = true;
+      wrap.innerHTML = resultThumbsHtml(prefix, draft);
+      wireResultThumbs(prefix, draft, allowPreview);
+    });
+    if (allowPreview) $$('img.fx-thumb', wrap).forEach(img => img.onclick = () =>
+      previewResultImage(img.dataset.previewSrc || img.getAttribute('src')));
+  }
+  function bindResultEditor(prefix, draft, saveFn, opts) {
+    const ta = $('#' + prefix + '-text'), fileIn = $('#' + prefix + '-file'),
+      pick = $('[data-result-pick="' + prefix + '"]'), save = $('#' + prefix + '-save');
+    const thumbs = $('#' + prefix + '-thumbs');
+    const allowPreview = !(opts && opts.noPreview);
+    const redraw = () => {
+      if (!thumbs) return;
+      thumbs.innerHTML = resultThumbsHtml(prefix, draft);
+      wireResultThumbs(prefix, draft, allowPreview);
+    };
+    if (ta) ta.oninput = () => { draft.text = ta.value; draft.dirty = true; };
+    if (thumbs) wireResultThumbs(prefix, draft, allowPreview);
+    if (pick && fileIn) pick.onclick = () => fileIn.click();
+    if (fileIn) fileIn.onchange = async () => {
+      const files = Array.from(fileIn.files || []);
+      fileIn.value = '';
+      if (!files.length) return;
+      if ((draft.images || []).length >= RESULT_MAX_IMGS) {
+        toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); return;
+      }
+      if (pick) pick.disabled = true;
+      try {
+        for (const f of files) {
+          if ((draft.images || []).length >= RESULT_MAX_IMGS) {
+            toast('最多放 ' + RESULT_MAX_IMGS + ' 张图片'); break;
+          }
+          if (!/^image\//.test(String(f.type || ''))) { toast('只能选图片文件'); continue; }
+          if (f.size > 20 * 1024 * 1024) { toast('「' + (f.name || '图片') + '」太大了（20MB 内）'); continue; }
+          try {
+            const dataUrl = await readResultImage(f);
+            if (Math.floor(dataUrl.length * 3 / 4) > 6 * 1024 * 1024) {
+              toast('「' + (f.name || '图片') + '」压缩后还是太大，换一张或截图小一点'); continue;
+            }
+            draft.images.push({ name: f.name || 'image', mime: 'image/jpeg', dataUrl });
+            draft.dirty = true;
+            redraw();
+          } catch (e) { toast('「' + (f.name || '图片') + '」读不出来，换一张试试'); }
+        }
+      } finally { if (pick) pick.disabled = false; }
+    };
+    if (save) save.onclick = async () => {
+      if (!saveFn) return;
+      const old = save.textContent;
+      save.disabled = true; save.textContent = '保存中…';
+      try { await saveFn(draft); } finally {
+        if (document.body.contains(save)) { save.disabled = false; save.textContent = old; }
+      }
+    };
+  }
+  async function saveResultDraft(prefix, at, draft, opts) {
+    const allowPreview = !(opts && opts.noPreview);
+    const images = [];
+    for (const im of (draft.images || [])) {
+      if (im.file) {
+        images.push({ file: im.file, name: im.name || '', mime: im.mime || '' });
+        continue;
+      }
+      const up = await api('POST', '/api/study/upload_image', { name: im.name || 'image', data: im.dataUrl });
+      if (!up || !up.ok || !up.image) {
+        toast((up && up.err) || '图片上传失败');
+        return false;
+      }
+      images.push({ file: up.image.file, name: up.image.name || im.name || '', mime: up.image.mime || '' });
+    }
+    const text = String(draft.text || '').trim();
+    const res = await applyQuiet('focus_result_save', { at, text, images });
+    if (!res || !res.ok) {
+      toast((res && res.err) || '成果保存失败');
+      return false;
+    }
+    const saved = focusResultNorm(res.result || { text, images });
+    draft.text = saved.text;
+    draft.images = saved.images.slice();
+    draft.dirty = false;
+    const wrap = $('#' + prefix + '-thumbs');
+    if (wrap) {
+      wrap.innerHTML = resultThumbsHtml(prefix, draft);
+      wireResultThumbs(prefix, draft, allowPreview);
+    }
+    toast(res.summary || '成果已保存');
+    return true;
+  }
+  function openFocusResultEditor(at) {
+    at = Number(at);
+    const r = (S.focusRounds || []).find(x => Number(x.at) === at);
+    if (!r) { toast('这一轮专注记录找不到了'); return; }
+    const key = 'round:' + at;
+    const draft = resultDraft(key, r.result);
+    modal(`<h3>${hasFocusResult(r.result) ? '改专注成果' : '记录专注成果'}</h3>
+      <div class="meta" style="margin-bottom:10px"><span class="tag">${fmtDur(r.sec, r.min)}</span><span>${esc(r.todo || '自由专注')}</span></div>
+      ${resultEditorHtml('mres', draft)}
+      <div class="foot"><button class="btn" id="m_cancel">关闭</button></div>`);
+    $('#m_cancel').onclick = closeModal;
+    bindResultEditor('mres', draft, async d => {
+      const ok = await saveResultDraft('mres', at, d, { noPreview: true });
+      if (ok) { delete RESULT_DRAFTS[key]; closeModal(); await refresh(); }
+    }, { noPreview: true });
+  }
+  function focusRoundResultHtml(r) {
+    const res = focusResultNorm(r.result);
+    if (!hasFocusResult(res)) return '';
+    return `<div class="fx-round-result">
+      ${res.text.trim() ? `<div class="fx-result-text">${esc(res.text)}</div>` : ''}
+      ${res.images.length ? resultImagesHtml(res.images, true) : ''}
+    </div>`;
+  }
+
   function renderFocus() {
     const ft = S.focusToday || { mins: 0, rounds: 0, week: 0 };
     const rounds = S.focusRounds || [];
@@ -709,14 +928,17 @@
       bars.push({ k, lb: WD[(d.getDay() + 6) % 7], m, today: k === today });
     }
     const max = Math.max(30, ...bars.map(b => b.m));
+    let fxDraft = null;
     let html = '';
     if (live) {
       const livePlan = live.planId ? byDateFlat(live.planId) : null;
+      const liveTodo = live.id ? (S.todos || []).find(t => t.id === live.id) : null;
       const up = fxIsCountup(live);
       const paused = !!(live.paused || live.status === 'paused');
       const shown = up ? fxElapsedSec(live) : fxRemain(live);
       const total = Number(live.totalSec || 0);
       const pct = !up && total ? Math.max(0, Math.min(100, (1 - shown / total) * 100)) : 0;
+      fxDraft = resultDraft('live:' + live.at, live.result);
       if (!FX_ENDING && FX_AUTO_AT && FX_AUTO_AT !== live.at) FX_AUTO_AT = 0;
       html += `<div class="card fx-card fx-running"><h2>专注中 <span class="hint">${paused ? '已暂停，点「继续」接着计时' : (up ? '正计时中，不暂停会一直累计' : '正在计时')}${live.kind === 'plan' ? ' · 学习计划' : ''}</span></h2>
         <div class="fx-layout">
@@ -730,8 +952,8 @@
             </div>
             <div class="muted" style="margin-top:8px">正计时不暂停就一直往上加，可随时暂停或结束；结束会按实际专注时长记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。</div>
           </div>
-          <div class="fx-task">
-            <div class="fx-plan-kicker">${livePlan ? '正在学的计划' : '本轮专注'}</div>
+          <div class="fx-task${livePlan ? '' : ' fx-task-lite'}">
+            <div class="fx-plan-kicker">${livePlan ? '正在学的计划' : (liveTodo ? '本轮待办' : '本轮专注')}</div>
             ${livePlan ? `<div class="fx-task-title">${esc(planLabel(livePlan))}</div>
               ${planMetaLine(livePlan, today)}
               <div class="fx-plan-content">
@@ -741,9 +963,15 @@
               <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(livePlan)}</span></div>
               ${planStageList(livePlan, 'fx-stage', false)}
               <div class="muted" style="margin-top:8px">打勾会立刻记录完成时间，并写进任务记录。</div>`
-              : `<div class="muted">${live.kind === 'plan' ? '关联的学习计划已删除，仍可继续本轮专注。' : '本轮专注没有关联学习计划。'}</div>`}
+              : liveTodo ? `<div class="fx-task-title">${esc(liveTodo.text || live.todo || '')}</div>
+                <div class="meta">${todoDateTime(liveTodo).day ? `<span class="tag">${esc(todoDateTime(liveTodo).day)}</span>` : ''}${todoDateTime(liveTodo).hm ? `<span>${esc(todoDateTime(liveTodo).hm)}</span>` : ''}<span class="tag ok">待办专注中</span></div>
+                <div class="muted" style="margin-top:10px">本轮从待办开始，结束后回待办列表勾完成即可；下方可以顺手记下成果。</div>`
+              : `<div class="fx-task-title">${esc(live.todo || '自由专注')}</div>
+                <div class="muted">本轮没有关联学习计划或待办，自由专注；下方可以记下这轮成果。</div>`}
           </div>
-        </div></div>`;
+        </div>
+        ${resultEditorHtml('fxres', fxDraft)}
+      </div>`;
     } else {
       if (sel) {
         html += `<div class="card fx-card fx-standby"><h2>准备专注 <span class="hint">任务已就绪，点「开始专注」开始正计时</span></h2>
@@ -788,13 +1016,19 @@
     html += `<div class="card"><h2>今天的专注轮次 <span class="hint">${rounds.length} 轮 · 按实际专注时长记录</span></h2>`;
     html += rounds.length ? rounds.map(r => {
       const rp = r.planId ? byDateFlat(r.planId) : null;
+      const hasRes = hasFocusResult(r.result);
       return `<div class="item"><div class="body">
         <div class="t">${esc(r.todo || '自由专注')}${rp ? ' <span class="tag">学习计划</span>' : ''}</div>
         <div class="meta"><span class="tag">${fmtDur(r.sec, r.min)}</span>
-          ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">看任务</button>` : ''}</div>
+          ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">看任务</button>` : ''}
+          <button class="btn sm" data-op="fx-result-edit" data-at="${esc(String(r.at))}">${hasRes ? '改成果' : '记成果'}</button></div>
+        ${focusRoundResultHtml(r)}
         </div></div>`;
     }).join('') : `<div class="empty">今天还没开始专注</div>`;
     html += `</div>`;
+    const typingId = document.activeElement && document.activeElement.id === 'fxres-text' ? 'fxres-text' : '';
+    const typingStart = typingId ? document.activeElement.selectionStart : 0;
+    const typingEnd = typingId ? document.activeElement.selectionEnd : 0;
     $('#view').innerHTML = html;
 
     if (live) {
@@ -805,6 +1039,10 @@
         if (x && x.ok) { toast(paused ? '继续专注，正计时接着走' : '已暂停，点「继续」接着计时'); await refresh(); }
       };
       $('#fx-stop').onclick = () => stopFocus(live);
+      if (fxDraft) bindResultEditor('fxres', fxDraft, async d => {
+        const ok = await saveResultDraft('fxres', live.at, d, {});
+        if (ok) await refresh();
+      }, {});
     } else {
       if ($('#fx-pick-go')) $('#fx-pick-go').onclick = () => {
         const id = $('#fx-pick').value;
@@ -835,12 +1073,27 @@
       if (x && x.ok) { toast(x.summary || '已记录'); await refresh(); }
     });
     $$('[data-op="fx-open-plan"]').forEach(b => b.onclick = () => openPlanDetail(b.dataset.id));
+    $$('[data-op="fx-result-edit"]').forEach(b => b.onclick = () => openFocusResultEditor(b.dataset.at));
+    $$('#view .fx-round-result img.fx-thumb').forEach(img => img.onclick = () =>
+      previewResultImage(img.dataset.previewSrc || img.getAttribute('src')));
+    if (typingId) {
+      const ta = $('#' + typingId);
+      if (ta) {
+        ta.focus();
+        try { ta.setSelectionRange(typingStart, typingEnd); } catch (e) {}
+      }
+    }
   }
   async function stopFocus(live) {
     if (FX_ENDING || !live) return;
     FX_ENDING = true;
     const btn = $('#fx-stop'); if (btn) btn.disabled = true;
     try {
+      const draft = RESULT_DRAFTS['live:' + live.at];
+      if (draft && draft.dirty) {
+        const saved = await saveResultDraft('fxres', live.at, draft, {});
+        if (!saved) return;
+      }
       const r = await applyQuiet('focus_end', { at: live.at });
       if (r && r.ok) {
         if (r.rec) await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
@@ -875,6 +1128,8 @@
     FX_AUTO_AT = live.at;
     FX_ENDING = true;
     try {
+      const draft = RESULT_DRAFTS['live:' + live.at];
+      if (draft && draft.dirty) await saveResultDraft('fxres', live.at, draft, { quiet: true });
       const r = await applyQuiet('focus_end', { at: live.at });
       if (r && r.ok) {
         if (r.rec) await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
@@ -1032,7 +1287,7 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=7');
+      const r = await fetch('/study_skill.md?v=8');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>
@@ -1096,7 +1351,8 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
           ${tx.hm ? `<span>${esc(tx.hm)}</span>` : (tx.day ? '<span class="muted">只填日期</span>' : '')}
           ${!tx.day && r.at ? `<span>${esc(String(r.at).replace('T', ' '))}</span>` : ''}
           ${r.entryTotal ? `<span>子项 ${r.entryDone}/${r.entryTotal}</span>` : ''}</div></div>
-      <div class="ops"><button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">+子项</button>
+      <div class="ops">${r.done ? '' : `<button class="btn sm" data-op="td-focus" data-id="${esc(r.id)}" title="用这条待办开始正计时专注">专注</button>`}
+        <button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">+子项</button>
         <button class="btn sm" data-op="td-edit" data-id="${esc(r.id)}">改</button>
         <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">删</button></div></div>`;
   }
@@ -1124,6 +1380,21 @@ POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
     $$('[data-op^="td-"]').forEach(b => b.onclick = async () => {
       const op = b.dataset.op, id = b.dataset.id;
       if (op === 'td-done') { const x = await apply('todo_done', { id, done: b.dataset.done === '1' }); if (x.ok) { toast(x.summary); await refresh(); } }
+      else if (op === 'td-focus') {
+        const t = (S.todos || []).find(x => x.id === id);
+        const x = await applyQuiet('focus_start', { id, countup: true });
+        if (x && x.ok) {
+          setFocusPlan('');
+          toast(x.summary || '开始专注，正计时中');
+          await refresh();
+          switchView('focus');
+        } else if (x && x.code === 'E_RUNNING') {
+          toast('已有一轮专注在进行');
+          switchView('focus');
+        } else {
+          toast((x && (x.err || x.summary)) || ('开始专注失败' + (t ? '' : '，这条待办可能已经不在了')));
+        }
+      }
       else if (op === 'td-edit') {
         const t = (S.todos || []).find(x => x.id === id);
         if (t) todoForm(t); else toast('这条待办已经不在了');
