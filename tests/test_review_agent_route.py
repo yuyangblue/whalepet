@@ -15,13 +15,32 @@ def test_review_tools_route():
         main.Api.LEARN_CONFIRM,
         ui_confirm=UI_CONFIRM,
     )
-    # 读工具直接走后端
+    # 桌宠只能读学习计划
     assert router.resolve("review_list").scope == "backend"
-    # 写工具先弹确认卡
-    for name in ("review_add", "review_done", "review_plan_ai"):
-        route = router.resolve(name)
-        assert route.scope == LEARN_CONFIRM, name
-        assert route.approval == "confirm", name
+    # 计划写工具已从桌宠移除，也不再出确认卡
+    for name in main.PET_PLAN_WRITE_TOOLS:
+        assert name not in main.Api.LEARN_TOOLS, name
+        assert name not in main.Api.LEARN_CONFIRM, name
+        assert router.resolve(name).scope != LEARN_CONFIRM, name
+
+
+def test_pet_plan_write_tools_blocked_before_router():
+    api = object.__new__(main.Api)
+    called = []
+
+    class FakeRouter:
+        def call(self, name, args, win=None):
+            called.append((name, args))
+            return {"ok": True, "summary": "read ok"}
+
+    api._tool_router = FakeRouter()
+    for name in main.PET_PLAN_WRITE_TOOLS:
+        res = main.Api._run_tool(api, name, {"id": "p1", "text": "x"})
+        assert res["ok"] is False, name
+        assert "外部 AI" in res["summary"] and "学习平台" in res["summary"], name
+    assert called == []
+    assert main.Api._run_tool(api, "review_list", {})["summary"] == "read ok"
+    assert called == [("review_list", {})]
 
 
 def test_review_apply_whitelist_passes_fields():
@@ -53,10 +72,28 @@ def test_review_apply_whitelist_passes_fields():
 
 def test_review_tools_in_catalog_and_always():
     names = {t["function"]["name"] for t in main.AGENT_TOOLS}
-    assert {"review_list", "review_add", "review_done", "review_plan_ai"} <= names
+    assert "review_list" in names
+    assert not (names & main.PET_PLAN_WRITE_TOOLS)
     assert "review_list" in main.TOOL_ALWAYS
-    assert "review_add" in main.TOOL_ALWAYS
+    assert not (main.TOOL_ALWAYS & main.PET_PLAN_WRITE_TOOLS)
     assert "review" in main.TOOL_TAG_SUBSET
+    assert not (set(main.TOOL_TAG_SUBSET["review"]) & main.PET_PLAN_WRITE_TOOLS)
+
+
+def test_pet_prompts_say_plan_is_readonly():
+    import tool_catalog as tc
+    for block in (tc.STABLE_CHAT_RULES, tc.STABLE_AGENT_RULES):
+        assert "review_list" in block
+        assert "外部 AI" in block and "学习平台" in block
+        for bad in ("review_add", "review_plan_ai", "review_done", "review_stage"):
+            assert bad not in block, bad
+    assert "review_list" in tc.CORE_AGENT
+    assert not (tc.CORE_AGENT & main.PET_PLAN_WRITE_TOOLS)
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "app.js").read_text(encoding="utf-8")
+    assert "学习计划是只读的" in app
+    assert "学习计划只能查看和提醒" in app
+    assert "review_add" not in app and "review_plan_ai" not in app
 
 
 def test_review_remind_prompt_and_seed():

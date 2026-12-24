@@ -229,11 +229,12 @@ def test_mcp_and_rest_expose_stage_and_countup_fields(domain_service, tmp_path):
     assert any(r["planId"] == pid for r in fdata["focusRounds"])
 
 
-def test_builtin_ai_exposes_stage_tools_and_review_add_stages():
+def test_builtin_ai_review_plan_is_readonly():
     import main
     tools = {t["function"]["name"]: t["function"] for t in main.AGENT_TOOLS}
-    for n in ("review_stage_add", "review_stage_toggle", "review_stage_delete"):
-        assert n in tools and n in main.Api.LEARN_TOOLS and n in main.Api.LEARN_CONFIRM
-    assert "stages" in tools["review_add"]["parameters"]["properties"]
-    assert "stages" in tools["review_plan_ai"]["parameters"]["properties"]["items"]["items"]["properties"]
-    assert "stage_id" in tools["review_stage_toggle"]["parameters"]["properties"]
+    assert "review_list" in tools
+    for n in ("review_add", "review_done", "review_plan_ai",
+              "review_stage_add", "review_stage_toggle", "review_stage_delete"):
+        assert n not in tools, n
+        assert n not in main.Api.LEARN_TOOLS, n
+        assert n not in main.Api.LEARN_CONFIRM, n

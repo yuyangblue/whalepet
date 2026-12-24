@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v270'
+APP_VERSION = 'v271'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1032,77 +1032,16 @@ AGENT_TOOLS += [
             'scope': {'type': 'string', 'enum': ['day', 'week']},
             'day': {'type': 'string', 'description': '参考日期 YYYY-MM-DD（周/日所在），留空取今天'}},
         }}},
-    # ---- v250：学习平台 · 复习计划（督促学习，与独立窗口/外部 AI 共用同一份数据） ----
+    # ---- v271：学习计划（桌宠只读；具体计划由外部 AI 写入或主人在学习平台编辑） ----
     {'type': 'function', 'function': {
         'name': 'review_list',
-        'description': ('看复习计划：一共几条、今天该过几条、逾期几条、已完成几条，'
-                        '以及每条的科目/章节/复习日期/完成状态/备注。'
-                        '用户问「今天该复习什么/复习计划排得怎么样/有没有过期的」，'
-                        '或要按计划督促、提醒复习时先用它查。直接读本地学习库。'),
+        'description': ('查看学习计划（只读）：一共几条、今天该过几条、逾期几条、已完成几条，'
+                        '以及每条的科目/章节/日期/完成状态/备注/小阶段。'
+                        '用户问「今天该复习什么/我的学习计划是什么/有没有过期的」，'
+                        '或要按计划督促、提醒时用它查。桌宠不能新增、修改、标记完成、改期或拆小阶段；'
+                        '用户要排计划或改计划时，告诉主人由外部 AI 写入或在独立学习平台里自己编辑。'
+                        '直接读本地学习库。'),
         'parameters': {'type': 'object', 'properties': {}}}},
-    {'type': 'function', 'function': {
-        'name': 'review_add',
-        'description': ('排一条复习计划（科目/章节/复习日期）。用户说「X 月 X 日复习高数第三章」'
-                        '「帮我排个复习」时用；这是写入，会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'subject': {'type': 'string', 'description': '科目，如 高数 / 英语'},
-            'chapter': {'type': 'string', 'description': '章节或主题'},
-            'date': {'type': 'string', 'description': '复习日期 YYYY-MM-DD（必填）'},
-            'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
-            'priority': {'type': 'integer', 'description': '0 普通 / 1 重要 / 2 紧急'},
-            'note': {'type': 'string', 'description': '备注，如做哪几道题'},
-            'stages': {'type': 'array', 'items': {'type': 'string'},
-                       'description': '可选：小阶段/子步骤文字数组，如 ["看例题", "默写公式"]'}},
-            'required': ['date']}}},
-    {'type': 'function', 'function': {
-        'name': 'review_done',
-        'description': ('把一条复习计划标记完成（或重新排上）。id 从 review_list 拿。'
-                        '用户说「高数第三章复习完了」时用；写入会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '复习计划 id'},
-            'done': {'type': 'boolean', 'description': 'true 完成 / false 取消完成，默认 true'}},
-            'required': ['id']}}},
-    {'type': 'function', 'function': {
-        'name': 'review_plan_ai',
-        'description': ('一次帮用户批量排多条复习计划，按科目+章节+日期自动去重。'
-                        '只有在用户明确说「帮我把这周复习排一下/按艾宾浩斯给我排/这几章每天复习一点」时才用；'
-                        '不要主动根据笔记/资料设计整份计划（日常只做简单提醒和陪伴）。'
-                        '先结合 review_list 看已有安排，别排重复。写入会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'items': {'type': 'array', 'items': {'type': 'object', 'properties': {
-                'subject': {'type': 'string'}, 'chapter': {'type': 'string'},
-                'date': {'type': 'string', 'description': 'YYYY-MM-DD（必填）'},
-                'at': {'type': 'string', 'description': '提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，可选'},
-                'priority': {'type': 'integer'}, 'note': {'type': 'string'},
-                'stages': {'type': 'array', 'items': {'type': 'string'},
-                           'description': '可选：小阶段文字数组'}}}}},
-            'required': ['items']}}},
-    # ---- v260：学习计划的小阶段（子步骤）接口给内置 AI 用 ----
-    {'type': 'function', 'function': {
-        'name': 'review_stage_add',
-        'description': ('给一条学习计划加一个小阶段/子步骤（如「看例题」「默写公式」）。'
-                        '用户说「给高数第三章再加一步…」时用；id 从 review_list 拿；写入会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '学习计划 id'},
-            'text': {'type': 'string', 'description': '小阶段内容，最多 120 字'}},
-            'required': ['id', 'text']}}},
-    {'type': 'function', 'function': {
-        'name': 'review_stage_toggle',
-        'description': ('勾选/取消勾选学习计划的一个小阶段。完成会记录完成时间并写进任务记录；'
-                        '用户说「小阶段看例题做完了」时用。写入会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '学习计划 id'},
-            'stage_id': {'type': 'string', 'description': '小阶段 id（从 review_list 的 stages 拿）'},
-            'done': {'type': 'boolean', 'description': 'true 完成 / false 取消完成；不传则切换'}},
-            'required': ['id', 'stage_id']}}},
-    {'type': 'function', 'function': {
-        'name': 'review_stage_delete',
-        'description': ('删除学习计划里的一个小阶段。id 是学习计划 id，stage_id 是小阶段 id；'
-                        '写入会先弹确认卡。'),
-        'parameters': {'type': 'object', 'properties': {
-            'id': {'type': 'string', 'description': '学习计划 id'},
-            'stage_id': {'type': 'string', 'description': '小阶段 id'}},
-            'required': ['id', 'stage_id']}}},
     # ---- 总表 §15：有期限小计划与每日打卡 ----
     {'type': 'function', 'function': {
         'name': 'sprint_start',
@@ -1209,9 +1148,7 @@ TOOL_TAG_SUBSET = {
     'web': ['web_search', 'web_fetch', 'notify_user'],
     'schedule': ['schedule_list', 'schedule_add', 'schedule_update', 'schedule_delete', 'notify_user'],
     'course': ['course_add', 'course_update', 'course_delete', 'day_brief', 'plan_draft', 'notify_user'],
-    'review': ['review_list', 'review_add', 'review_done', 'review_plan_ai',
-               'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
-               'day_brief', 'notify_user'],
+    'review': ['review_list', 'day_brief', 'notify_user'],
 }
 
 
@@ -1231,10 +1168,15 @@ TOOL_ALWAYS = {
     'chat_sticker', 'sticker_list', 'sticker_save',
     # v242：换装/衣柜随随口一句发生，记忆改写也不应受窄标签限制
     'wardrobe_list', 'pet_dress', 'memory_update',
-    # v250：复习计划随时可随口查/排/标记完成，不受窄标签过滤
-    'review_list', 'review_add', 'review_done', 'review_plan_ai',
-    'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
+    # v271：学习计划只读（具体计划由外部 AI 写入或主人在学习平台编辑），随时可查
+    'review_list',
 }
+
+# v271：这些学习计划写工具不再下发给桌宠内置模型；即使模型硬编出调用也在这里拦下。
+PET_PLAN_WRITE_TOOLS = frozenset({
+    'review_add', 'review_done', 'review_plan_ai',
+    'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
+})
 
 
 def _filter_tools_by_tag(tag, tools):
@@ -3359,17 +3301,14 @@ class Api:
         'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
         'mistake_check', 'mistake_week', 'memory_delete', 'memory_update',
         'sprint_start', 'sprint_day', 'sprint_check',
-        'review_add', 'review_done', 'review_plan_ai',
-        'review_stage_add', 'review_stage_toggle', 'review_stage_delete',
     }
     # v158：这几样是「写」。Agent 说要改，先出一张确认卡，主人点头才落库。
     # v223：打卡创建/标记也走 Python 学习域确认卡，避免批准后误调被 Python 接管禁用的网页工具。
+    # v271：学习计划写工具已从桌宠移除（只保留只读 review_list），不在这里出确认卡。
     LEARN_CONFIRM = {'todo_add', 'todo_update', 'todo_done', 'todo_entry_add',
                      'todo_entry_toggle', 'todo_entry_delete', 'checkin_add', 'checkin_mark',
                      'focus_start', 'focus_recall', 'plan_apply', 'day_log',
-                     'sprint_start', 'sprint_day', 'sprint_check',
-                     'review_add', 'review_done', 'review_plan_ai',
-                     'review_stage_add', 'review_stage_toggle', 'review_stage_delete'}
+                     'sprint_start', 'sprint_day', 'sprint_check'}
     # v172：文件/笔记写入也走同一张动作卡，不再各用一套 PENDING 令牌。
     FILE_CONFIRM = {'file_write', 'note_append', 'sticker_save'}
     # v173：插件/UI 的有副作用动作用包装动作，由路由在确认后执行。
@@ -5775,6 +5714,9 @@ class Api:
 
     def _run_tool(self, name, args, win=None):
         '''Agent 的统一工具入口：路由到 Python、插件、ActionCenter 或页面。'''
+        if str(name or '') in PET_PLAN_WRITE_TOOLS:
+            return {'ok': False,
+                    'summary': '学习计划由外部 AI 或主人在学习平台编辑，桌宠只能查看和提醒，不能新增或修改学习计划。'}
         return self._tool_router.call(name, args, win)
 
     def tool_catalog(self):
