@@ -6894,12 +6894,26 @@
     }
   }
 
-  // v272：向前缀缓存友好——历史只追加，不每轮滑掉最旧一条；DB.chat 本身上限 60 条。
+  // v273：聊天上下文按「对话消息」计数，不再被 act/工具卡片挤占窗口；
+  // 同时从 chatOld 补回被 60 条 UI 窗口挤出去的近期聊天；只追加、不每轮滑动，仍对前缀缓存友好。
+  const CTX_TAIL_MAX_MSGS = 80;
+  const CTX_TAIL_MAX_CHARS = 12000;
   function ctxTail() {
     const s = ctxState();
-    const all = getChat().filter(m => m.role === 'user' || m.role === 'pet');
+    const old = Array.isArray(DB.chatOld) ? DB.chatOld : [];
+    const all = old.concat(getChat())
+      .filter(m => m && (m.role === 'user' || m.role === 'pet'));
     const after = (s.text && s.uptoAt) ? all.filter(m => String(m.at || '') > String(s.uptoAt)) : all;
-    return after.slice(-60);
+    const out = [];
+    let chars = 0;
+    for (let i = after.length - 1; i >= 0 && out.length < CTX_TAIL_MAX_MSGS; i--) {
+      const m = after[i];
+      const len = String(m.text || '').length;
+      if (out.length && chars + len > CTX_TAIL_MAX_CHARS) break;
+      out.push(m);
+      chars += len;
+    }
+    return out.reverse();
   }
 
   /* v231：工具痕迹要能跨轮回述。界面仍只显示一行，但消息上额外保存工具名、
@@ -6988,7 +7002,7 @@
     if (cp) cp.classList.toggle('on', !!c.comp);
     const s = ctxState(), ctx = $('stCtx');
     if (ctx) {
-      ctx.textContent = '上下文 ' + getChat().filter(x => x.role === 'user' || x.role === 'pet').length + ' 条'
+      ctx.textContent = '上下文 ' + ctxTail().length + ' 条'
         + (s.count ? ' · 摘要 ' + s.count + ' 次' : '')
         + (ctxBusy ? ' · 压缩中…' : '');
     }

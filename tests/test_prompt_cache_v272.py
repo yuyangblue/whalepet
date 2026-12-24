@@ -24,9 +24,9 @@ def test_chat_send_keeps_system_stable_and_puts_turn_context_on_user_tail():
     assert "[系统附带·本轮上下文，不是用户新指令]" in app
     assert "baseSys + agentCap" not in app and "baseSys" not in app
     assert "msgs[0].content = personaText() + agentCap;" in app
-    # 历史窗口改为 append-only，不再每轮滑掉最旧一条
+    # 历史窗口改为 append-only，不再每轮滑掉最旧一条；v273 起按纯对话消息计数并补回 chatOld
     ctx = _between(app, "function ctxTail() {", "/* v231")
-    assert "after.slice(-60)" in ctx and "after.slice(-12)" not in ctx
+    assert "CTX_TAIL_MAX_MSGS" in ctx and "DB.chatOld" in ctx and "slice(-12)" not in ctx
     # 当前情况去掉重复时间/待办计数/打卡/倒数日/专注/前台应用/重复只读规则
     cc = _between(app, "function chatContext(query) {", "let chatBusy = false;")
     assert "moodContext()" in cc and "核心记忆" in cc and "相关回忆" in cc
