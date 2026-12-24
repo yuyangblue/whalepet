@@ -94,3 +94,8 @@ def test_single_operation_registry_is_source_of_truth():
     assert reg.validate_skill_catalog(skill) is True
     for s in reg.APPLY_OPS:
         assert s['rest'] in skill and s['mcp'] in skill, s['kind']
+    # study_skill.md 是给外部 AI 的接口说明，不写桌宠内置模型的默认行为/人设
+    for builtin_only in ('模型默认只做', '只做提醒与陪伴', '桌宠模型只做', '提醒/陪伴优先',
+                         '不必硬找任务', '简单播报/提醒即可'):
+        assert builtin_only not in skill, builtin_only
+    assert '按用户请求操作' in skill and '按用户当前请求操作' in skill

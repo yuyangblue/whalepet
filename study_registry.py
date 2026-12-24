@@ -404,7 +404,7 @@ META_MCP_TOOLS = [{'name': 'study_snapshot',
   'description': '读取完整学习快照：复习计划、待办、打卡、错题与疑惑、专注、课表、目标、倒数日、学习日志与今日/逾期统计。',
   'inputSchema': {'type': 'object', 'properties': {}}},
  {'name': 'study_today',
-  'description': '读取今天要提醒的事（给提醒/陪伴用，轻量）：待办到期/逾期、未打卡习惯、今日到期的错题与疑惑、今日/逾期学习计划、最近倒数日、今日课程与当前专注状态；含 summary 计数和 reminders '
+  'description': '读取今天要提醒的事项（轻量，用户只问今日安排时调用）：待办到期/逾期、未打卡习惯、今日到期的错题与疑惑、今日/逾期学习计划、最近倒数日、今日课程与当前专注状态；含 summary 计数和 reminders '
                  '数组。',
   'inputSchema': {'type': 'object', 'properties': {}}},
  {'name': 'study_review_list',

@@ -196,7 +196,7 @@ class StudyQuery:
         return {"ok": True, "item": item}
 
     def today_overview(self):
-        """今日提醒汇总：给只做提醒/陪伴的模型用的轻量接口（也供界面/AI 查询）。"""
+        """今日提醒汇总：轻量只读查询（供外部 AI、界面与内部提醒共用）。"""
         snap = self.dsvc.snapshot()
         st = self.full_state().get("state") or {}
         tk = str((snap.get("now") or {}).get("date") or "")
