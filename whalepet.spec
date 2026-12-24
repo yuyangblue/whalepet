@@ -34,6 +34,7 @@ a = Analysis(
         # v247：独立学习平台入口与前端（--study 参数启动独立窗口，共享 domain.db）
         (str(BASE / "study_platform.py"), "."),
         (str(BASE / "study.html"), "."),
+        (str(BASE / "theme.css"), "."),
         (str(BASE / "study.css"), "."),
         (str(BASE / "study.js"), "."),
         (str(BASE / "study_skill.md"), "."),

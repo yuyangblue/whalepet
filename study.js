@@ -1,4 +1,4 @@
-/* 鲸鱼娘 · 学习平台前端 v247（阶段 2）
+/* 鲸鱼娘 · 星海手账 v267
  * 所有写入统一走 /api/study/apply -> DomainService.apply，与桌宠/外部 AI 同一份数据。
  */
 (function () {
@@ -6,6 +6,8 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ICON = (name, cls) => `<svg class="ico${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  const emptyHtml = (text, sub) => `<div class="empty"><div class="empty-art">${ICON('whale-sleep')}</div><div class="empty-t">${esc(text)}</div>${sub ? `<div class="empty-s">${esc(sub)}</div>` : ''}</div>`;
   const uid = () => 'ui:' + Date.now().toString(36) + ':' + Math.random().toString(36).slice(2, 8);
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -118,15 +120,17 @@
   let toastTimer;
   function toast(msg) {
     const el = $('#toast');
-    el.textContent = msg; el.hidden = false;
+    el.innerHTML = `${ICON('whale', 'toast-ico')}<span>${esc(msg)}</span>`;
+    el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
   }
   function modal(html, cls) {
     const box = $('#modal-box');
     box.className = 'modal' + (cls ? ' ' + cls : '');
-    box.innerHTML = html;
+    box.innerHTML = `<button class="modal-x" id="modal-x" type="button" title="关闭" aria-label="关闭">${ICON('close')}</button><div class="modal-body">${html}</div>`;
     $('#modal').hidden = false;
+    const mx = $('#modal-x'); if (mx) mx.onclick = closeModal;
   }
   function closeModal() { $('#modal').hidden = true; }
 
@@ -161,14 +165,14 @@
     const focus = S.focusToday || { mins: 0, rounds: 0 };
     const mkDue = (S.mistakes || []).filter(m => m.due).length;
     const cards = [
-      { k: '今日该复习', v: rp.dueCount, u: '条', c: 'b' },
-      { k: '未完成待办', v: todos.length, u: '件', c: '' },
-      { k: '今日打卡', v: cksDone + '/' + cks.length, u: '', c: 'g' },
-      { k: '今日专注', v: focus.mins, u: '分钟', c: 'w' },
-      { k: '今日到期错题/疑惑', v: mkDue, u: '道', c: 'b' }
+      { k: '今日该复习', v: rp.dueCount, u: '条', c: 'sky', i: 'book' },
+      { k: '未完成待办', v: todos.length, u: '件', c: 'cream', i: 'todo' },
+      { k: '今日打卡', v: cksDone + '/' + cks.length, u: '', c: 'mint', i: 'stamp' },
+      { k: '今日专注', v: focus.mins, u: '分钟', c: 'coral', i: 'focus' },
+      { k: '今日到期错题/疑惑', v: mkDue, u: '道', c: 'lilac', i: 'starfish' }
     ];
-    $('#stats').innerHTML = cards.map(c =>
-      `<div class="stat ${c.c}"><div class="k">${c.k}</div><div class="v">${c.v}<small>${c.u}</small></div></div>`).join('');
+    $('#stats').innerHTML = cards.map((c, idx) =>
+      `<div class="stat ${c.c}" style="--i:${idx}"><span class="stat-ico">${ICON(c.i)}</span><div class="k">${c.k}</div><div class="v">${c.v}${c.u ? `<small>${c.u}</small>` : ''}</div></div>`).join('');
     const badges = {
       review: rp.dueCount || '', todo: todos.length || '', checkin: cksDone + '/' + cks.length,
       mistake: mkDue || '', focus: focus.mins ? focus.mins + '′' : '', plan: ''
@@ -216,7 +220,7 @@
     const items = rp.items || [];
     const today = (S.now && S.now.date) || ymd(new Date());
     let html = `<div class="card"><h2>今日该过 <span class="hint">${rp.dueCount} 条到期${rp.overdueCount ? ' · ' + rp.overdueCount + ' 条逾期' : ''}，点圆圈标完成</span></h2>`;
-    if (!rp.due || !rp.due.length) html += `<div class="empty">今天没有到期的复习，先排点计划吧</div>`;
+    if (!rp.due || !rp.due.length) html += emptyHtml('今天没有到期的复习，先排点计划吧', '喝口水，或者翻开下面的计划便签');
     else html += rp.due.map(r => itemRow(r, 'review')).join('');
     html += `</div>`;
 
@@ -225,9 +229,9 @@
       <div class="plan-bar">
         <div class="chips plan-modes">${modes.map(([v, t]) =>
           `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>
-        <div class="row"><button class="btn pri sm" id="rp-add">＋ 添加任务</button><button class="btn sm" id="rp-ai">✦ AI 帮排期</button><button class="btn sm" id="rp-overdue" title="把所有逾期的未完成学习计划顺延到今天">逾期顺延到今天</button></div>
+        <div class="row"><button class="btn pri sm" id="rp-add">${ICON('plus')}添加任务</button><button class="btn sm" id="rp-ai">${ICON('magic')}AI 帮排期</button><button class="btn sm" id="rp-overdue" title="把所有逾期的未完成学习计划顺延到今天">${ICON('refresh')}逾期顺延到今天</button></div>
       </div>`;
-    if (!items.length) html += `<div class="empty">还没有学习计划，点「＋ 添加任务」排一条</div>`;
+    if (!items.length) html += emptyHtml('还没有学习计划，点「添加任务」排一条', '把第一张便签贴进星海手账吧');
     else html += renderPlanGroups(items, today);
     html += `</div>`;
     $('#view').innerHTML = html;
@@ -380,10 +384,10 @@
     const stages = Array.isArray(r.stages) ? r.stages : [];
     if (!stages.length) return '<div class="muted">还没有小阶段，可以先加一个（比如「看例题」「默写公式」）</div>';
     return stages.map(s => `<div class="pd-stage${s.done ? ' done' : ''}">
-      <button class="chk${s.done ? ' on' : ''}" data-op="${opName}" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="${s.done ? '取消完成' : '完成这个小阶段'}">✓</button>
+      <button class="chk${s.done ? ' on' : ''}" data-op="${opName}" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="${s.done ? '取消完成' : '完成这个小阶段'}">${ICON('check')}</button>
       <div class="grow"><div class="pd-st-text">${esc(s.text)}</div>
         <div class="pd-st-meta">${s.done ? '已完成 ' + esc(fmtStamp(s.doneAt)) : '待完成'}</div></div>
-      ${withDel ? `<button class="btn sm danger" data-op="pd-stage-del" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="删掉这个小阶段">删</button>` : ''}
+      ${withDel ? `<button class="btn sm danger" data-op="pd-stage-del" data-plan="${esc(r.id)}" data-stage="${esc(s.id)}" title="删掉这个小阶段">${ICON('trash')}删</button>` : ''}
     </div>`).join('');
   }
   const REC_LABEL = { stage_add: '加阶段', stage_done: '完成阶段', stage_undo: '取消完成', stage_del: '删阶段', focus: '专注' };
@@ -504,7 +508,7 @@
       <div class="field"><label>日期 <span class="muted" id="dp-cur"></span></label>
         <div class="dpick">
           <div class="dpick-head">
-            <div class="row"><button class="btn sm" type="button" id="dp-prev">‹</button><b id="dp-title"></b><button class="btn sm" type="button" id="dp-next">›</button></div>
+            <div class="row"><button class="btn sm" type="button" id="dp-prev" aria-label="上个月">${ICON('chev-left')}</button><b id="dp-title"></b><button class="btn sm" type="button" id="dp-next" aria-label="下个月">${ICON('chev-right')}</button></div>
             <button class="btn sm" type="button" id="dp-today">今天</button>
           </div>
           <div class="cal dpick-grid" id="dp-grid"></div>
@@ -555,7 +559,7 @@
   }
   function aiReviewForm() {
     const today = (S.now && S.now.date) || ymd(new Date());
-    modal(`<h3>✦ AI 帮排学习计划</h3>
+    modal(`<h3>${ICON('magic')} AI 帮排学习计划</h3>
       <p class="muted">把你想复习的科目/章节交给桌宠或外部 AI（Cursor、GPT、豆包等），让它生成下面的 JSON 再粘贴进来；也可以直接填一条。</p>
       <div class="field"><label>排期 JSON（数组）</label>
         <textarea id="ai-items" style="min-height:120px" placeholder='[{"subject":"高数","chapter":"第三章 积分","date":"${today}","stages":["看例题","默写公式"]}]'></textarea></div>
@@ -580,7 +584,7 @@
     const today = (S.now && S.now.date) || ymd(new Date());
     const overdue = open.filter(t => { const x = todoDateTime(t); return !!x.day && x.day < today; });
     let html = `<div class="card"><h2>新增待办</h2>
-      <div class="row"><input id="td-text" class="grow" placeholder="要做的事…"><input id="td-date" type="date" style="width:150px"><button class="btn pri" id="td-add">添加</button></div></div>`;
+      <div class="row td-addbar"><input id="td-text" class="grow" placeholder="写下新愿望…"><input id="td-date" type="date" style="width:150px"><button class="btn pri" id="td-add">${ICON('plus')}添加</button></div></div>`;
     html += `<div class="card"><h2>待完成 <span class="hint">${open.length} 件${overdue.length ? ' · ' + overdue.length + ' 件逾期' : ''}</span></h2>
       <div class="row td-toolbar"><span class="muted">排序</span>
         <select id="td-sort" style="width:auto">
@@ -589,10 +593,10 @@
           <option value="default"${TODO_SORT === 'default' ? ' selected' : ''}>添加顺序</option>
         </select>
         <span class="muted">只写日期的排当天最前，写了具体时间按时分排；没写日期/提醒的排最后</span></div>`;
-    html += open.length ? open.map(t => itemRow(t, 'todo')).join('') : `<div class="empty">暂无待办</div>`;
+    html += open.length ? open.map(t => itemRow(t, 'todo')).join('') : emptyHtml('暂无待办', '在便签条上写下第一件想做的事');
     html += `</div>`;
     html += `<div class="card"><h2>已完成 <span class="hint">${done.length} 件</span></h2>`;
-    html += done.length ? done.map(t => itemRow(t, 'todo')).join('') : `<div class="empty">还没有完成的</div>`;
+    html += done.length ? done.map(t => itemRow(t, 'todo')).join('') : emptyHtml('还没有完成的', '盖下第一枚 DONE 印章吧');
     html += `</div>`;
     $('#view').innerHTML = html;
     const ts = $('#td-sort');
@@ -610,18 +614,39 @@
   // ---------- 视图 3：打卡与习惯 ----------
   function renderCheckin() {
     const cks = S.checkinTasks || [];
+    const ckToday = (S.now && S.now.date) || ymd(new Date());
+    const cksDone = cks.filter(c => c.done).length;
+    const ckPct = cks.length ? Math.round(cksDone / cks.length * 100) : 0;
+    const last7 = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(ckToday + 'T00:00:00'); d.setDate(d.getDate() - i);
+      last7.push({ k: ymd(d), lb: WD[(d.getDay() + 6) % 7], today: i === 0 });
+    }
     let html = `<div class="card"><h2>新增打卡习惯</h2>
-      <div class="row"><input id="ck-name" class="grow" placeholder="如 每天背单词"><button class="btn pri" id="ck-add">添加</button></div></div>`;
-    html += `<div class="card"><h2>每日打卡 <span class="hint">${cks.filter(c => c.done).length}/${cks.length} 今天已打 · 点「专注」进入打卡专注模式并跳到专注页</span></h2>`;
-    html += cks.length ? cks.map(c => `<div class="item${c.done ? ' done' : ''}">
-      <button class="chk${c.done ? ' on' : ''}" data-op="ck-mark" data-id="${esc(c.id)}">✓</button>
+      <div class="row"><input id="ck-name" class="grow" placeholder="如 每天背单词"><button class="btn pri" id="ck-add">${ICON('plus')}添加</button></div></div>`;
+    html += `<div class="card"><h2>每日打卡 <span class="hint">${cksDone}/${cks.length} 今天已打 · 点「专注」进入打卡专注模式并跳到专注页</span></h2>
+      <div class="ck-hero">
+        <div class="ck-ring" style="--pct:${ckPct}%"><div class="ck-ring-in">${ICON('whale')}<b>${cksDone}/${cks.length}</b><span>今日完成</span></div></div>
+        <div class="ck-hero-tx"><span class="ck-kicker">${ICON('stamp')}今日打卡集章册</span>
+          <b>${cks.length ? (cksDone >= cks.length ? '今天全部盖章完成啦！' : '今天还有 ' + (cks.length - cksDone) + ' 枚小星星等你盖') : '还没有打卡习惯'}</b>
+          <p>每完成一天就盖一颗星，连续的小火苗会越长越旺；点「专注」还能边计时边打卡。</p></div>
+      </div>`;
+    html += cks.length ? cks.map(c => {
+      const stamps = last7.map(d => {
+        const done = !!(c.days && c.days[d.k]);
+        return `<span class="ck-stamp${done ? ' done' : ''}${d.today ? ' today' : ''}" title="${esc(d.k)} ${done ? '已打卡' : '未打卡'}"><i>${done ? ICON('star') : ''}</i><small>${d.lb}</small></span>`;
+      }).join('');
+      return `<div class="item${c.done ? ' done' : ''}">
+      <button class="chk${c.done ? ' on' : ''}" data-op="ck-mark" data-id="${esc(c.id)}">${ICON('check')}</button>
       <div class="body"><div class="t">${esc(c.name)}</div>
-        <div class="meta"><span class="tag${c.streak ? ' ok' : ''}">连续 ${c.streak} 天</span><span>累计 ${c.total} 天</span><span>始于 ${esc(c.since)}</span>
+        <div class="meta"><span class="tag${c.streak ? ' ok' : ''} ck-streak-tag">${ICON('crown')}连续 ${c.streak} 天</span><span>累计 ${c.total} 天</span><span>始于 ${esc(c.since)}</span>
           ${c.done ? '<span class="tag ok">今天已打</span>' : '<span class="tag">今天待打卡</span>'}</div>
+        <div class="ck-stamps">${stamps}</div>
       </div><div class="ops">
-        <button class="btn sm" data-op="ck-focus" data-id="${esc(c.id)}" title="以这个打卡习惯开始正计时专注（打卡模式），并跳到专注页">专注</button>
-        <button class="btn sm danger" data-op="ck-del" data-id="${esc(c.id)}">删</button></div></div>`).join('')
-      : `<div class="empty">还没有打卡习惯，上面加一个</div>`;
+        <button class="btn sm" data-op="ck-focus" data-id="${esc(c.id)}" title="以这个打卡习惯开始正计时专注（打卡模式），并跳到专注页">${ICON('focus')}专注</button>
+        <button class="btn sm danger" data-op="ck-del" data-id="${esc(c.id)}">${ICON('trash')}删</button></div></div>`;
+    }).join('')
+      : emptyHtml('还没有打卡习惯，上面加一个', '从早睡、背单词或喝水开始');
     html += `</div>`;
     $('#view').innerHTML = html;
     $('#ck-add').onclick = async () => {
@@ -688,7 +713,7 @@
     const filtering = !!(MK_KIND || SUBJECT || MK_CATEGORY || MK_TAG);
     let html = `<div class="card"><h2>记一条错题或疑惑</h2>
       <div class="row"><span class="chips" style="margin:0"><span class="chip${!addDoubt ? ' on' : ''}" data-add-kind="mistake">错题</span><span class="chip${addDoubt ? ' on' : ''}" data-add-kind="doubt">疑惑</span></span>
-        <input id="mk-subject" style="width:120px" placeholder="科目"><input id="mk-text" class="grow" placeholder="${addDoubt ? '哪里没弄懂/卡在哪' : '题目/错在哪'}"><button class="btn pri" id="mk-add">记下</button></div>
+        <input id="mk-subject" style="width:120px" placeholder="科目"><input id="mk-text" class="grow" placeholder="${addDoubt ? '哪里没弄懂/卡在哪' : '题目/错在哪'}"><button class="btn pri" id="mk-add">${ICON('starfish')}记下</button></div>
       <div class="row" style="margin-top:8px">
         <input id="mk-why" class="grow" placeholder="${addDoubt ? '我的疑问/想查什么（可选）' : '原因 / 正确思路（可选）'}">
         <input id="mk-category" list="mk-cat-list" style="width:130px" placeholder="分类（可选）">
@@ -704,22 +729,23 @@
         `<span class="chip${MK_CATEGORY === c ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</span>`).join('')}</div>
       <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">标签</span><span class="chip${!MK_TAG ? ' on' : ''}" data-tag="">全部</span>${allTags.length ? allTags.map(t =>
         `<span class="chip${MK_TAG === t ? ' on' : ''}" data-tag="${esc(t)}">#${esc(t)}</span>`).join('') : '<span class="muted">还没有标签</span>'}</div>`;
-    html += list.length ? list.map(m => {
+    html += list.length ? list.map((m, idx) => {
       const kind = mistakeKind(m), label = mistakeKindLabel(m), tags = mistakeTags(m);
-      return `<div class="item${m.archived ? ' done' : ''}">
+      return `<div class="item mk-card mk-tone-${idx % 5}${m.archived ? ' done' : ''}">
         <div class="body mk-body" data-op="mk-open" data-id="${esc(m.id)}" role="button" tabindex="0" title="点开看详情">
+          <span class="mk-sticker">${ICON(kind === 'doubt' ? 'shell' : 'starfish')}</span>
           <div class="t">${esc(m.text)}</div>
           ${m.why ? `<div class="muted mk-why">${esc(m.why)}</div>` : ''}
           <div class="meta"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span><span class="tag">${esc(m.subject)}</span>
             <span class="tag cat">${esc(mistakeCategory(m))}</span>
-            ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
+            ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${ICON('bell')}${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
             <span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div>
           ${mkTagsHtml(tags)}
         </div><div class="ops">
-          ${m.archived ? '' : `<button class="btn sm" data-op="mk-review" data-id="${esc(m.id)}">过一遍</button>`}
-          <button class="btn sm" data-op="mk-detail" data-id="${esc(m.id)}">详情</button>
-          <button class="btn sm danger" data-op="mk-del" data-id="${esc(m.id)}">删</button></div></div>`;
-    }).join('') : `<div class="empty">${all.length ? (filtering ? '这个筛选下还没有记录' : '还没有错题或疑惑') : '还没有错题或疑惑'}</div>`;
+          ${m.archived ? '' : `<button class="btn sm" data-op="mk-review" data-id="${esc(m.id)}">${ICON('refresh')}过一遍</button>`}
+          <button class="btn sm" data-op="mk-detail" data-id="${esc(m.id)}">${ICON('eye')}详情</button>
+          <button class="btn sm danger" data-op="mk-del" data-id="${esc(m.id)}">${ICON('trash')}删</button></div></div>`;
+    }).join('') : emptyHtml(all.length ? (filtering ? '这个筛选下还没有记录' : '还没有错题或疑惑') : '还没有错题或疑惑', '把错过的小海星收进收藏卡里吧');
     html += `</div>`;
     $('#view').innerHTML = html;
     $$('.chip[data-add-kind]').forEach(c => c.onclick = () => {
@@ -776,15 +802,23 @@
     modal(`<h3>${label}详情</h3>
       <div class="mk-detail-hero"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span>
         <span class="tag">${esc(m.subject || '未分类')}</span><span class="tag cat">${esc(mistakeCategory(m))}</span>${status}</div>
-      <div class="field"><label>${kind === 'doubt' ? '疑惑内容' : '题目 / 错处'}</label><div class="mk-detail-block">${esc(m.text || '')}</div></div>
-      <div class="field"><label>${kind === 'doubt' ? '疑问 / 卡点' : '错因 / 正确思路'}</label><div class="mk-detail-block${m.why ? '' : ' muted'}">${m.why ? esc(m.why) : '还没写'}</div></div>
-      <div class="field"><label>标签</label><div class="mk-detail-tags">${tags.length ? tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('') : '<span class="muted">暂无标签</span>'}</div></div>
-      <div class="field"><label>复习进度</label><div class="mk-detail-progress"><span>第 ${Number(m.stage) || 0} 档</span><span>过了 ${Number(m.hits) || 0} 次</span>${m.next ? `<span>下次 ${esc(m.next)}</span>` : ''}${m.at ? `<span>记于 ${esc(String(m.at).slice(0, 10))}</span>` : ''}${m.lastAt ? `<span>上次 ${esc(String(m.lastAt).replace('T', ' ').slice(0, 16))}</span>` : ''}</div></div>
+      <div class="spread-book">
+        <section class="spread-page left">
+          <div class="mk-section-t">${ICON(kind === 'doubt' ? 'shell' : 'starfish')}${kind === 'doubt' ? '疑惑内容' : '题目 / 错处'}</div>
+          <div class="mk-detail-block">${esc(m.text || '')}</div>
+          <div class="field"><label>标签</label><div class="mk-detail-tags">${tags.length ? tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('') : '<span class="muted">暂无标签</span>'}</div></div>
+        </section>
+        <section class="spread-page right">
+          <div class="mk-section-t">${ICON('magic')}${kind === 'doubt' ? '疑问 / 卡点' : '错因 / 正确思路'}</div>
+          <div class="mk-detail-block${m.why ? '' : ' muted'}">${m.why ? esc(m.why) : '还没写'}</div>
+          <div class="field"><label>复习进度</label><div class="mk-detail-progress"><span>第 ${Number(m.stage) || 0} 档</span><span>过了 ${Number(m.hits) || 0} 次</span>${m.next ? `<span>下次 ${esc(m.next)}</span>` : ''}${m.at ? `<span>记于 ${esc(String(m.at).slice(0, 10))}</span>` : ''}${m.lastAt ? `<span>上次 ${esc(String(m.lastAt).replace('T', ' ').slice(0, 16))}</span>` : ''}</div></div>
+        </section>
+      </div>
       <div class="foot mk-detail-foot">
-        ${m.archived ? '' : '<button class="btn" id="mkd-review">过一遍</button>'}
-        <button class="btn" id="mkd-edit">编辑</button>
-        <button class="btn danger" id="mkd-del">删除</button>
-        <button class="btn" id="mkd-close">关闭</button></div>`);
+        ${m.archived ? '' : `<button class="btn" id="mkd-review">${ICON('refresh')}过一遍</button>`}
+        <button class="btn" id="mkd-edit">${ICON('edit')}编辑</button>
+        <button class="btn danger" id="mkd-del">${ICON('trash')}删除</button>
+        <button class="btn" id="mkd-close">关闭</button></div>`, 'modal-wide spread-modal');
     $('#mkd-close').onclick = closeModal;
     $('#mkd-edit').onclick = () => openMistakeEdit(id);
     $('#mkd-del').onclick = async () => {
@@ -891,7 +925,7 @@
     if (!arr.length) return '';
     return arr.map((im, i) => {
       const src = im.file ? mediaUrl(im.file) : (im.dataUrl || '');
-      return `<div class="fx-thumb-wrap"><img class="fx-thumb" src="${esc(src)}" alt="${esc(im.name || '成果图片')}" data-preview-src="${esc(src)}"><button type="button" class="fx-thumb-del" data-result-del="${i}" title="移除这张图片">×</button></div>`;
+      return `<div class="fx-thumb-wrap"><img class="fx-thumb" src="${esc(src)}" alt="${esc(im.name || '成果图片')}" data-preview-src="${esc(src)}"><button type="button" class="fx-thumb-del" data-result-del="${i}" title="移除这张图片" aria-label="移除这张图片">${ICON('close')}</button></div>`;
     }).join('');
   }
   function resultEditorHtml(prefix, draft) {
@@ -901,7 +935,7 @@
       <div class="fx-thumbs" id="${prefix}-thumbs">${resultThumbsHtml(prefix, draft)}</div>
       <div class="fx-result-actions">
         <input type="file" id="${prefix}-file" accept="image/*" multiple hidden>
-        <button class="btn sm" type="button" data-result-pick="${prefix}">＋ 上传图片</button>
+        <button class="btn sm" type="button" data-result-pick="${prefix}">${ICON('upload')}上传图片</button>
         <span class="muted">最多 ${RESULT_MAX_IMGS} 张，自动压缩；图片可直接拖进来</span>
         <button class="btn pri sm" type="button" id="${prefix}-save">保存成果</button>
       </div>
@@ -1138,13 +1172,19 @@
       html += `<div class="card fx-card fx-running"><h2>专注中 <span class="hint">${paused ? '已暂停，点「继续」接着计时' : (up ? '正计时中，不暂停会一直累计' : '正在计时')}${live.kind === 'plan' ? ' · 学习计划' : (isCk ? ' · 打卡专注' : '')}</span></h2>
         <div class="fx-layout">
           <div class="fx-clock">
-            <div class="fx-count" id="fc-countdown">${fmtMMSS(shown)}</div>
+            <div class="fx-bubble${paused ? ' paused' : ''}">
+              <span class="bubble-fish bf1">${ICON('fish')}</span>
+              <span class="bubble-fish bf2">${ICON('fish')}</span>
+              <span class="bubble-spark bs1">${ICON('sparkle')}</span>
+              <span class="bubble-spark bs2">${ICON('sparkle')}</span>
+              <div class="fx-bubble-core">${ICON('whale', 'fx-bubble-whale')}<div class="fx-count" id="fc-countdown">${fmtMMSS(shown)}</div></div>
+            </div>
             ${up ? '' : `<div class="bar fx-bar"><i id="fc-progress" style="width:${pct.toFixed(1)}%"></i></div>`}
             <div class="meta"><span class="tag">${esc(live.todo || '自由专注')}</span>${up ? `<span>正计时${paused ? '已暂停' : '中'}</span>` : `<span>本轮 ${esc(String(live.minutes || Math.round(total / 60)))} 分钟</span>`}${paused ? '<span class="tag warn">已暂停</span>' : ''}${isCk ? '<span class="tag warn">打卡模式</span>' : ''}</div>
             <div class="row" style="margin-top:12px">
-              <button class="btn" id="fx-pause">${paused ? '继续' : '暂停'}</button>
+              <button class="btn" id="fx-pause">${ICON(paused ? 'play' : 'pause')}${paused ? '继续' : '暂停'}</button>
               <button class="btn pri" id="fx-stop">${isCk ? '结束并打卡' : '结束专注'}</button>
-              ${isCk ? '<button class="btn" id="fx-stop-lite" title="只记录专注时长，不给打卡习惯打今天的卡">只结束不打卡</button>' : ''}
+              ${isCk ? `<button class="btn" id="fx-stop-lite" title="只记录专注时长，不给打卡习惯打今天的卡">${ICON('edit')}只结束不打卡</button>` : ''}
             </div>
             <div class="muted" style="margin-top:8px">${isCk ? '本轮是「打卡专注」：点「结束并打卡」会按实际时长记进专注统计，并顺手打上今天的卡；「只结束不打卡」只记时长。' : `正计时不暂停就一直往上加，可随时暂停或结束；结束会按实际专注时长记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。`}</div>
           </div>
@@ -1162,7 +1202,7 @@
               : liveCheckin ? `<div class="fx-task-title">${esc(liveCheckin.name)}</div>
                 <div class="meta"><span class="tag${liveCheckin.done ? ' ok' : ''}">${liveCheckin.done ? '今天已打卡' : '今天待打卡'}</span><span class="tag">连续 ${Number(liveCheckin.streak) || 0} 天</span><span>累计 ${Number(liveCheckin.total) || 0} 天</span></div>
                 <div class="muted" style="margin-top:10px">这是「打卡专注」：结束后点「结束并打卡」，会把这轮专注时长记下来，并顺手打上今天的卡；也可以先去打卡页。</div>
-                <div class="row" style="margin-top:10px"><button class="btn sm" id="fx-go-checkin">去打卡页</button></div>`
+                <div class="row" style="margin-top:10px"><button class="btn sm" id="fx-go-checkin">${ICON('stamp')}去打卡页</button></div>`
               : liveTodo ? `<div class="fx-task-title">${esc(liveTodo.text || live.todo || '')}</div>
                 <div class="meta">${todoDateTime(liveTodo).day ? `<span class="tag">${esc(todoDateTime(liveTodo).day)}</span>` : ''}${todoDateTime(liveTodo).hm ? `<span>${esc(todoDateTime(liveTodo).hm)}</span>` : ''}<span class="tag ok">待办专注中</span></div>
                 <div class="muted" style="margin-top:10px">本轮从待办开始，结束后回待办列表勾完成即可；下方可以顺手记下成果。</div>`
@@ -1189,9 +1229,9 @@
               <div class="muted" style="margin-top:8px">开始前后都可以打勾小阶段；打勾会记下完成时间。</div>
             </div>
             <div class="fx-start-side">
-              <button class="btn pri" id="fx-start-plan">开始专注</button>
-              <button class="btn" id="fx-cancel-pick">换个任务</button>
-              <button class="btn" id="fx-detail-btn">看完整详情</button>
+              <button class="btn pri" id="fx-start-plan">${ICON('play')}开始专注</button>
+              <button class="btn" id="fx-cancel-pick">${ICON('refresh')}换个任务</button>
+              <button class="btn" id="fx-detail-btn">${ICON('book')}看完整详情</button>
               <div class="muted">开始后从 00:00 正计时，不暂停就一直增加；可随时暂停或结束，结束时按实际时长记录。</div>
             </div>
           </div></div>`;
@@ -1202,31 +1242,32 @@
         html += `<div class="card fx-card"><h2>选择任务进入专注 <span class="hint">也可以去「学习计划」点任务上的「专注」或进入详情</span></h2>
           <div class="row"><select id="fx-pick" class="grow">${open.map(p =>
             `<option value="${esc(p.id)}">${esc(planLabel(p))}${p.date ? ' · ' + esc(p.date) : ''}${p.at ? ' ' + esc(String(p.at).slice(11, 16)) : ''}</option>`).join('')}</select>
-            <button class="btn pri" id="fx-pick-go">选定任务</button></div></div>`;
+            <button class="btn pri" id="fx-pick-go">${ICON('check')}选定任务</button></div></div>`;
       } else {
         html += `<div class="card fx-card"><h2>开始专注 <span class="hint">还没有未完成的学习计划，可以先自由专注</span></h2>
           <div class="muted">去「学习计划」加一条任务后，点任务上的「专注」或「详情 → 进入专注」，就能带着任务细节和小阶段开始计时。</div></div>`;
       }
       html += `<div class="card fx-card"><h2>自由专注 / 其他待办 <span class="hint">留空=自由专注；填内容会绑定一条待办，开始后正计时</span></h2>
         <div class="row"><input id="fc-task" class="grow" placeholder="这次专注做什么（可留空）">
-          <button class="btn pri" id="fc-start">开始</button></div></div>`;
+          <button class="btn pri" id="fc-start">${ICON('play')}开始</button></div></div>`;
     }
-    html += `<div class="card"><h2>近 7 天专注 <span class="hint">今日 ${ft.mins} 分钟 · 本周 ${ft.week} 分钟</span></h2>
-      <div class="wk">${bars.map(b => `<div class="col"><div class="b" style="height:${Math.round(b.m / max * 100)}%;${b.today ? 'background:var(--ok)' : ''}" title="${b.k} ${b.m} 分钟"></div><div class="lb">${b.lb} ${b.m || ''}</div></div>`).join('')}</div></div>`;
+    const maxReal = Math.max(0, ...bars.map(b => b.m));
+    html += `<div class="card wk-wrap"><h2>近 7 天专注 <span class="hint">今日 ${ft.mins} 分钟 · 本周 ${ft.week} 分钟</span></h2>
+      <div class="wk">${bars.map(b => `<div class="wk-col${b.today ? ' today' : ''}"><div class="b" style="height:${Math.max(3, Math.round(b.m / max * 100))}%" title="${b.k} ${b.m} 分钟">${b.m > 0 && b.m === maxReal ? `<span class="wk-whale">${ICON('whale')}</span>` : ''}</div><div class="wk-lb">${b.lb} ${b.m || ''}</div></div>`).join('')}</div></div>`;
     html += `<div class="card"><h2>今天的专注轮次 <span class="hint">${rounds.length} 轮 · 按实际专注时长记录</span></h2>`;
     html += rounds.length ? rounds.map(r => {
       const rp = r.planId ? byDateFlat(r.planId) : null;
       const isCk = r.kind === 'ck';
       const hasRes = hasFocusResult(r.result);
-      return `<div class="item"><div class="body">
+      return `<div class="item fx-round"><div class="body">
         <div class="t">${esc(r.todo || '自由专注')}${rp ? ' <span class="tag">学习计划</span>' : ''}${isCk ? ' <span class="tag warn">打卡</span>' : ''}</div>
-        <div class="meta"><span class="tag">${fmtDur(r.sec, r.min)}</span>
-          ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">看任务</button>` : ''}
-          ${isCk ? '<button class="btn sm" data-op="fx-open-checkin">去打卡页</button>' : ''}
-          <button class="btn sm" data-op="fx-result-edit" data-at="${esc(String(r.at))}">${hasRes ? '改成果' : '记成果'}</button></div>
+        <div class="meta"><span class="tag">${ICON('clock')}${fmtDur(r.sec, r.min)}</span>
+          ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">${ICON('book')}看任务</button>` : ''}
+          ${isCk ? `<button class="btn sm" data-op="fx-open-checkin">${ICON('stamp')}去打卡页</button>` : ''}
+          <button class="btn sm" data-op="fx-result-edit" data-at="${esc(String(r.at))}">${ICON('edit')}${hasRes ? '改成果' : '记成果'}</button></div>
         ${focusRoundResultHtml(r)}
         </div></div>`;
-    }).join('') : `<div class="empty">今天还没开始专注</div>`;
+    }).join('') : emptyHtml('今天还没开始专注', '点上面的「开始」或挑一条任务出发');
     html += `</div>`;
     const typingId = document.activeElement && document.activeElement.id === 'fxres-text' ? 'fxres-text' : '';
     const typingStart = typingId ? document.activeElement.selectionStart : 0;
@@ -1387,10 +1428,10 @@
       <div class="row" style="margin-top:8px"><input id="du-name" style="width:180px" placeholder="倒数日事件"><input id="du-date" type="date" style="width:150px"><button class="btn" id="du-add">加倒数日</button></div></div>`;
     html += `<div class="card"><h2>课表${viewWeek != null ? ' · 第 ' + viewWeek + ' 周' : ''} <span class="hint">${term ? esc(term) + ' · ' : ''}${viewWeek != null ? (viewWeek === curWeek ? '本周' : '查看周次') + ' ' : ''}${activeCourses.length} 门${tbaCourses.length ? ' · 另 ' + tbaCourses.length + ' 门待安排' : ''}</span></h2>`;
     if (week1) {
-      html += `<div class="row co-weekbar"><button class="btn sm" id="co-prev"${viewWeek <= 1 ? ' disabled' : ''}>‹ 上一周</button>
+      html += `<div class="row co-weekbar"><button class="btn sm" id="co-prev"${viewWeek <= 1 ? ' disabled' : ''}>${ICON('chev-left')}上一周</button>
         <select id="co-week" style="width:150px">${Array.from({ length: maxWeek }, (_, i) => i + 1).map(w =>
           `<option value="${w}"${w === viewWeek ? ' selected' : ''}>第 ${w} 周${w === curWeek ? '（本周）' : ''}</option>`).join('')}</select>
-        <button class="btn sm" id="co-next"${viewWeek >= maxWeek ? ' disabled' : ''}>下一周 ›</button>
+        <button class="btn sm" id="co-next"${viewWeek >= maxWeek ? ' disabled' : ''}>下一周${ICON('chev-right')}</button>
         <button class="btn sm" id="co-now"${curWeek == null || viewWeek === curWeek ? ' disabled' : ''}>回到本周${curWeek ? '（第 ' + curWeek + ' 周）' : ''}</button>
         <span class="muted">第 1 周周一：${esc(week1)} · 只显示所选周实际要上的课</span></div>`;
     } else {
@@ -1399,31 +1440,33 @@
     html += courses.length ? (activeCourses.length ? WD.map((w, i) => {
       const cs = activeCourses.filter(c => Number(c.day) === i + 1);
       if (!cs.length) return '';
-      return `<div class="row" style="margin-top:6px"><span class="tag" style="width:38px;text-align:center">周${w}</span><div class="grow">${cs.map(c =>
-        `<div class="item" style="margin-bottom:5px"><div class="body"><div class="t">${esc(c.name)}</div>
-          <div class="meta"><span>${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span><span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>
-          <div class="ops"><button class="btn sm danger" data-op="co-del" data-id="${esc(c.id)}">删</button></div></div>`).join('')}</div></div>`;
-    }).join('') : `<div class="empty">第 ${viewWeek} 周没有要上的课，可切换其他周查看</div>`) : `<div class="empty">课表是空的</div>`;
+      return `<div class="row" style="margin-top:6px"><span class="tag co-day">周${w}</span><div class="grow">${cs.map(c => {
+        const tone = Math.max(0, courses.indexOf(c)) % 6;
+        return `<div class="item co-item co-t${tone}" style="margin-bottom:5px"><div class="body"><div class="t">${esc(c.name)}</div>
+          <div class="meta"><span class="tag">${ICON('clock')}${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span><span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>
+          <div class="ops"><button class="btn sm danger" data-op="co-del" data-id="${esc(c.id)}">${ICON('trash')}删</button></div></div>`;
+      }).join('')}</div></div>`;
+    }).join('') : emptyHtml(`第 ${viewWeek} 周没有要上的课`, '可切换其他周查看，或享受这一周的空白页')) : emptyHtml('课表是空的', '把课表贴进手账，就不会忘记上课啦');
     if (tbaCourses.length) {
       html += `<div class="muted" style="margin-top:10px">未排时间/待安排（${tbaCourses.length} 门）：${tbaCourses.slice(0, 8).map(c => esc(c.name)).join('、')}${tbaCourses.length > 8 ? ' 等' : ''}</div>`;
     }
     html += `</div>`;
     html += `<div class="card"><h2>目标 <span class="hint">${goals.length} 个</span></h2>`;
     html += `<div class="row" style="margin-bottom:10px"><input id="go-title" class="grow" placeholder="新目标…"><button class="btn pri" id="go-add">加目标</button></div>`;
-    html += goals.length ? goals.map(g => `<div class="item${g.status === 'done' ? ' done' : ''}"><div class="body">
+    html += goals.length ? goals.map(g => `<div class="item goal-item${g.status === 'done' ? ' done' : ''}"><div class="body">
       <div class="t">${esc(g.title)}${g.status === 'done' ? ' <span class="tag ok">已完成</span>' : (g.status === 'paused' ? ' <span class="tag warn">搁置</span>' : '')}</div>
       ${g.steps && g.steps.length ? `<div class="meta">步骤 ${g.doneSteps}/${g.totalSteps}</div><div class="bar"><i style="width:${Math.round(g.doneSteps / g.totalSteps * 100)}%"></i></div>
-        <div class="meta" style="margin-top:5px">${g.steps.map(s => `<span>${s.done ? '✓' : '·'} ${esc(s.text)}</span>`).join('　')}</div>` : ''}
-      </div><div class="ops"><button class="btn sm" data-op="go-step" data-id="${esc(g.id)}">+ 步骤</button>
-        <button class="btn sm" data-op="go-done" data-id="${esc(g.id)}" data-done="${g.status === 'done' ? 0 : 1}">${g.status === 'done' ? '重开' : '完成'}</button>
-        <button class="btn sm danger" data-op="go-del" data-id="${esc(g.id)}">删</button></div></div>`).join('')
-      : `<div class="empty">还没有目标</div>`;
+        <div class="goal-steps">${g.steps.map(s => `<span class="goal-step${s.done ? ' done' : ''}">${ICON('star')}${esc(s.text)}</span>`).join('')}</div>` : ''}
+      </div><div class="ops"><button class="btn sm" data-op="go-step" data-id="${esc(g.id)}">${ICON('plus')}步骤</button>
+        <button class="btn sm" data-op="go-done" data-id="${esc(g.id)}" data-done="${g.status === 'done' ? 0 : 1}">${ICON(g.status === 'done' ? 'refresh' : 'check')}${g.status === 'done' ? '重开' : '完成'}</button>
+        <button class="btn sm danger" data-op="go-del" data-id="${esc(g.id)}">${ICON('trash')}删</button></div></div>`).join('')
+      : emptyHtml('还没有目标', '把愿望装进漂流瓶，一步一步点亮星星');
     html += `</div>`;
     html += `<div class="card"><h2>倒数日</h2>`;
-    html += dues.length ? dues.map(d => `<div class="item"><div class="body"><div class="t">${esc(d.name)}</div>
-      <div class="meta"><span>${esc(d.date)}</span><span class="tag${d.diff >= 0 && d.diff <= 7 ? ' warn' : ''}">${d.diff >= 0 ? '还有 ' + d.diff + ' 天' : '已过 ' + (-d.diff) + ' 天'}</span></div></div>
-      <div class="ops"><button class="btn sm danger" data-op="du-del" data-id="${esc(d.id)}">删</button></div></div>`).join('')
-      : `<div class="empty">没有倒数日</div>`;
+    html += dues.length ? dues.map(d => `<div class="item due-item"><span class="due-ico">${ICON('bottle')}</span><div class="body"><div class="t">${esc(d.name)}</div>
+      <div class="meta"><span class="tag">${esc(d.date)}</span><span class="tag${d.diff >= 0 && d.diff <= 7 ? ' warn' : ''}">${d.diff >= 0 ? '还有 ' + d.diff + ' 天' : '已过 ' + (-d.diff) + ' 天'}</span></div></div>
+      <div class="ops"><button class="btn sm danger" data-op="du-del" data-id="${esc(d.id)}">${ICON('trash')}删</button></div></div>`).join('')
+      : emptyHtml('没有倒数日', '放一只漂流瓶，记住重要日子');
     html += `</div>`;
     $('#view').innerHTML = html;
     $('#co-add').onclick = async () => {
@@ -1486,10 +1529,11 @@
   function renderAI() {
     const base = S.apiBase || ('http://127.0.0.1:' + (S.port || 18761));
     let html = `<div class="card"><h2>接口与 AI 接入</h2>
+      <div class="contract-hero"><span class="contract-seal">${ICON('whale')}</span><div><b>鲸鱼娘的魔法契约书</b><span>把本机接口交给值得信赖的 AI 伙伴，一起照看星海手账。</span></div></div>
       <p class="muted">学习平台和桌宠共用同一份数据。桌宠的模型可以只做简单提醒和陪伴（读「今日提醒」即可），不用根据笔记生成整份计划；所有功能也都能通过本机 REST / MCP 接口读写。</p>
       <div class="field" style="margin-top:12px"><label>MCP 地址（支持 MCP 的客户端直接挂这个）</label><div class="code">${esc(base)}/mcp</div></div>
       <div class="field"><label>本机 token（请求头 X-Study-Token，重置后旧的立即失效）</label><div class="code">${esc(TOKEN)}</div></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button><button class="btn" id="ai-skill">查看 AI 接入说明</button></div></div>`;
+      <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">${ICON('download')}导出计划 JSON</button><button class="btn" id="ai-import">${ICON('upload')}粘贴导入计划</button><button class="btn" id="ai-skill">${ICON('book')}查看 AI 接入说明</button></div></div>`;
     html += `<div class="card"><h2>接口速查 <span class="hint">完整清单：GET /api/study/capabilities（REST + MCP 工具）</span></h2><div class="code">GET  ${esc(base)}/api/study/today     今日提醒汇总（待办/打卡/错题/计划/倒数日/课程/专注）
 GET  ${esc(base)}/api/study/state     读取全部学习数据
 GET  ${esc(base)}/api/study/review    只读学习计划（含小阶段 stages / 记录 records）
@@ -1556,35 +1600,35 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
       const stages = Array.isArray(r.stages) ? r.stages : [];
       const stageDone = stages.filter(s => s.done).length;
       const focusN = (Array.isArray(r.records) ? r.records : []).filter(e => e.type === 'focus').length;
-      return `<div class="item${r.done ? ' done' : ''}">
-        <button class="chk${r.done ? ' on' : ''}" data-op="rp-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}">✓</button>
+      return `<div class="item plan-item${r.done ? ' done' : ''}">
+        <button class="chk${r.done ? ' on' : ''}" data-op="rp-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}">${ICON('check')}</button>
         <div class="body plan-body" data-op="rp-open" data-id="${esc(r.id)}" title="点开看详情、小阶段与记录">
           <div class="t">${esc(planLabel(r))}</div>
           <div class="meta">${r.date ? `<span class="tag${due ? ' warn' : ''}">${esc(r.date)}</span>` : ''}
-            ${r.at ? `<span class="tag">提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
+            ${r.at ? `<span class="tag">${ICON('bell')}提醒 ${esc(String(r.at).replace('T', ' '))}</span>` : ''}
             ${r.priority ? `<span class="tag ${r.priority === 2 ? 'danger' : 'warn'}">${r.priority === 2 ? '紧急' : '重要'}</span>` : ''}
             ${stages.length ? `<span class="tag${stageDone === stages.length ? ' ok' : ''}">小阶段 ${stageDone}/${stages.length}</span>` : ''}
-            ${focusN ? `<span class="tag">专注 ${focusN} 次</span>` : ''}
+            ${focusN ? `<span class="tag">${ICON('focus')}专注 ${focusN} 次</span>` : ''}
             ${r.note ? `<span class="note-one">${esc(r.note)}</span>` : ''}</div></div>
-        <div class="ops"><button class="btn sm" data-op="rp-focus" data-id="${esc(r.id)}" title="选这条任务进入专注模式">专注</button>
-          <button class="btn sm" data-op="rp-detail" data-id="${esc(r.id)}">详情</button>
-          <button class="btn sm" data-op="rp-edit" data-id="${esc(r.id)}">改</button>
-          <button class="btn sm danger" data-op="rp-del" data-id="${esc(r.id)}">删</button></div></div>`;
+        <div class="ops"><button class="btn sm" data-op="rp-focus" data-id="${esc(r.id)}" title="选这条任务进入专注模式">${ICON('play')}专注</button>
+          <button class="btn sm" data-op="rp-detail" data-id="${esc(r.id)}">${ICON('eye')}详情</button>
+          <button class="btn sm" data-op="rp-edit" data-id="${esc(r.id)}">${ICON('edit')}改</button>
+          <button class="btn sm danger" data-op="rp-del" data-id="${esc(r.id)}">${ICON('trash')}删</button></div></div>`;
     }
     const today = (S.now && S.now.date) || ymd(new Date());
     const tx = todoDateTime(r);
     const overdue = !r.done && !!tx.day && tx.day < today;
-    return `<div class="item${r.done ? ' done' : ''}">
-      <button class="chk${r.done ? ' on' : ''}" data-op="td-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}" title="${r.done ? '点一下恢复为未完成' : '标记完成'}">✓</button>
+    return `<div class="item todo-item${r.done ? ' done' : ''}">
+      <button class="chk${r.done ? ' on' : ''}" data-op="td-done" data-id="${esc(r.id)}" data-done="${r.done ? 0 : 1}" title="${r.done ? '点一下恢复为未完成' : '标记完成'}">${ICON('check')}</button>
       <div class="body"><div class="t">${esc(r.text)}</div>
         <div class="meta">${tx.day ? `<span class="tag${overdue ? ' danger' : ''}">${esc(tx.day)}</span>` : ''}
           ${tx.hm ? `<span>${esc(tx.hm)}</span>` : (tx.day ? '<span class="muted">只填日期</span>' : '')}
           ${!tx.day && r.at ? `<span>${esc(String(r.at).replace('T', ' '))}</span>` : ''}
-          ${r.entryTotal ? `<span>子项 ${r.entryDone}/${r.entryTotal}</span>` : ''}</div></div>
-      <div class="ops">${r.done ? '' : `<button class="btn sm" data-op="td-focus" data-id="${esc(r.id)}" title="用这条待办开始正计时专注">专注</button>`}
-        <button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">+子项</button>
-        <button class="btn sm" data-op="td-edit" data-id="${esc(r.id)}">改</button>
-        <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">删</button></div></div>`;
+          ${r.entryTotal ? `<span class="tag cat">子项 ${r.entryDone}/${r.entryTotal}</span>` : ''}</div></div>
+      <div class="ops">${r.done ? '' : `<button class="btn sm" data-op="td-focus" data-id="${esc(r.id)}" title="用这条待办开始正计时专注">${ICON('play')}专注</button>`}
+        <button class="btn sm" data-op="td-entry" data-id="${esc(r.id)}">${ICON('plus')}子项</button>
+        <button class="btn sm" data-op="td-edit" data-id="${esc(r.id)}">${ICON('edit')}改</button>
+        <button class="btn sm danger" data-op="td-del" data-id="${esc(r.id)}">${ICON('trash')}删</button></div></div>`;
   }
   function bindItemOps(scope) {
     $$('[data-op^="rp-"]').forEach(b => {
@@ -1664,10 +1708,10 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
     const today = (S.now && S.now.date) || ymd(new Date());
     if (!SEL_DAY) SEL_DAY = today;
     let html = `<div class="card">
-      <h2>日历总览 <span class="hint">点某天看当天安排，点「＋ 添加任务」或双击日期都能给那天加任务</span></h2>
+      <h2>日历总览 <span class="hint">点某天看当天安排，点「添加任务」或双击日期都能给那天加任务</span></h2>
       <div class="cal-head">
-        <div class="row"><button class="btn sm" id="cb-prev">‹</button><b id="cb-title"></b><button class="btn sm" id="cb-next">›</button></div>
-        <div class="row"><button class="btn sm" id="cb-today">回到今天</button></div>
+        <div class="row"><button class="btn sm" id="cb-prev" aria-label="上个月">${ICON('chev-left')}</button><b id="cb-title"></b><button class="btn sm" id="cb-next" aria-label="下个月">${ICON('chev-right')}</button></div>
+        <div class="row"><button class="btn sm" id="cb-today">${ICON('calendar')}回到今天</button></div>
       </div>
       <div class="cal-board"><div class="cal" id="cb-cal"></div><div class="day-pane" id="cb-day"></div></div>
     </div>`;
@@ -1689,7 +1733,7 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
         ].filter(Boolean).slice(0, 4).map(c => `<i class="cdot ${c}"></i>`).join('');
         cells += `<div class="cb-cell${out ? ' out' : ''}${key === today ? ' today' : ''}${key === SEL_DAY ? ' sel' : ''}" data-day="${key}">
           <div class="dnum">${dt.getDate()}</div>
-          <div class="cb-dots">${dots}</div>${n ? `<span class="cb-n">${n}</span>` : ''}</div>`;
+          <div class="cb-dots">${dots}</div>${n ? `<span class="cb-n">${n}</span>` : ''}${key === today ? `<span class="whale-stamp">${ICON('whale')}</span>` : ''}</div>`;
       }
       $('#cb-cal').innerHTML = cells;
       $$('.cb-cell', $('#cb-cal')).forEach(el => {
@@ -1709,7 +1753,7 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
     const wd = '周' + WD[(d.getDay() + 6) % 7];
     const n = dayCount(b);
     let html = `<div class="dp-head"><div><b>${esc(day)}</b> <span class="muted">${wd}${day === today ? ' · 今天' : ''}</span></div>
-      <div class="row"><span class="tag">${n} 项</span><button class="btn pri sm" id="cb-add">＋ 添加任务</button></div></div>`;
+      <div class="row"><span class="tag">${n} 项</span><button class="btn pri sm" id="cb-add">${ICON('plus')}添加任务</button></div></div>`;
     const secs = [];
     if (b.review.length) secs.push(['学习计划', 'b', b.review.map(r => {
       const st = Array.isArray(r.stages) ? r.stages : [];
@@ -1737,7 +1781,7 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
       `<div class="dp-row"><div class="t">${esc(m.text)}</div>
        <div class="meta"><span class="tag${mistakeKind(m) === 'doubt' ? ' warn' : ''}">${mistakeKindLabel(m)}</span><span class="tag">${esc(m.subject)}</span><span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div></div>`).join('')]);
     if (b.checkin.length) secs.push(['当日打卡', 'g', b.checkin.map(c =>
-      `<div class="dp-row"><div class="t">✓ ${esc(c.name)}</div><div class="meta"><span class="tag ok">已打卡</span></div></div>`).join('')]);
+      `<div class="dp-row"><div class="t">${ICON('check')} ${esc(c.name)}</div><div class="meta"><span class="tag ok">已打卡</span></div></div>`).join('')]);
     if (b.focus.length) secs.push(['专注', 'w', b.focus.map(r =>
       `<div class="dp-row"><div class="t">${esc(r.todo || '自由专注')}</div>
        <div class="meta"><span class="tag">${r.min} 分钟</span></div></div>`).join('')]);
@@ -1746,7 +1790,7 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
        <div class="meta"><span class="tag${x.diff >= 0 && x.diff <= 7 ? ' warn' : ''}">${x.diff >= 0 ? '还有 ' + x.diff + ' 天' : '已过 ' + (-x.diff) + ' 天'}</span></div></div>`).join('')]);
     if (b.log.length) secs.push(['当日记录', 'b', b.log.map(l =>
       `<div class="dp-row"><div class="t">${esc(typeof l === 'string' ? l : (l.text || l.title || JSON.stringify(l)))}</div></div>`).join('')]);
-    if (!secs.length) html += `<div class="empty">这一天还没有安排</div>`;
+    if (!secs.length) html += emptyHtml('这一天还没有安排', '撕一张小纸条，写下第一件想做的事');
     else html += secs.map(s => `<div class="dp-sec"><h4 class="${s[1]}">${s[0]}</h4>${s[2]}</div>`).join('');
     $('#cb-day').innerHTML = html;
     const addBtn = $('#cb-add');
@@ -1775,6 +1819,9 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
     $('#view-title').textContent = t[0];
     $('#view-sub').textContent = t[1];
     $('#side-today').textContent = (S.now ? S.now.date : '') + (S.now ? ' ' + S.now.hm : '') + ' · 数据已与桌宠互通';
+    const viewEl = $('#view');
+    if (viewEl) viewEl.className = 'view page page-' + VIEW;
+    document.body.dataset.view = VIEW;
     renderStats();
     (RENDER[VIEW] || renderReview)();
   }
@@ -1792,7 +1839,9 @@ GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     const btn = $('#theme-btn');
     if (btn) {
-      btn.textContent = THEME_MODE === 'auto' ? '◐ 跟随系统' : (dark ? '◐ 暗色' : '☀ 浅色');
+      const icon = THEME_MODE === 'auto' ? 'auto' : (dark ? 'moon' : 'sun');
+      const label = THEME_MODE === 'auto' ? '跟随系统' : (dark ? '暗色' : '浅色');
+      btn.innerHTML = `${ICON(icon, 'ico-sm')}<span>${label}</span>`;
       btn.title = '点击切换：跟随系统 → 暗色 → 浅色';
     }
   }

@@ -1,0 +1,101 @@
+/* 鲸鱼娘 · 星海手账 共享主题（v267）
+   色板、字体、圆角、阴影、纸纹、胶带、贴纸、图标与按钮基底。
+   学习平台与后续页面共用；尺寸与布局细节放在各自页面样式里。 */
+@font-face{
+  font-family:"WP LXGW Subset";
+  src:url("assets/fonts/lxgw-wenkai-medium-subset.woff2?v=2") format("woff2");
+  font-weight:500;font-style:normal;font-display:swap;
+}
+
+:root{
+  /* 奶油纸 · 墨蓝 · 海洋糖果色 */
+  --paper:#FBF6EC; --paper-2:#FFFDF8; --paper-3:#FFF8EB; --paper-deep:#F3E7D3;
+  --ink:#22335C; --ink-2:#59688F; --ink-3:#8491B1;
+  --deep:#3B5EA8; --deep-2:#2C498B; --sky:#A8D8F0; --sky-soft:#E7F5FC;
+  --coral:#F2A0AE; --coral-deep:#D96D85; --coral-soft:#FCE4E9;
+  --cream:#F6D98B; --cream-soft:#FFF3D2;
+  --mint:#A8E0D0; --mint-deep:#3E9E78; --mint-soft:#E1F7F1;
+  --lilac:#CDBDF2; --lilac-soft:#F0EAFF;
+  --ok:#3E9E78; --ok-2:#DDF4EB; --warn:#D8952F; --warn-2:#FFF0D8;
+  --danger:#C9503E; --danger-2:#FBE6E1;
+  --line:rgba(59,94,168,.18); --line-2:rgba(59,94,168,.11);
+  --line-strong:rgba(59,94,168,.32);
+  --shadow-paper:0 1px 0 rgba(255,255,255,.85) inset,0 10px 26px rgba(59,94,168,.12),0 2px 4px rgba(59,94,168,.06);
+  --shadow-sticker:0 2px 0 rgba(255,255,255,.9) inset,0 8px 18px rgba(59,94,168,.14),0 2px 3px rgba(59,94,168,.08);
+  --shadow-hover:0 2px 0 rgba(255,255,255,.9) inset,0 16px 30px rgba(59,94,168,.18),0 4px 8px rgba(59,94,168,.08);
+  --shadow-jelly:0 4px 0 rgba(44,73,139,.18),0 9px 18px rgba(59,94,168,.22);
+  --font-display:"WP LXGW Subset","LXGW WenKai","LXGW WenKai Screen","KaiTi","STKaiti","Kaiti SC","Microsoft YaHei UI",sans-serif;
+  --font-round:"Nunito","Quicksand","Arial Rounded MT Bold","Segoe UI",sans-serif;
+  --font-body:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  --radius-xl:26px; --radius-lg:20px; --radius:16px; --radius-sm:12px; --radius-xs:9px; --radius-pill:999px;
+  --fz-xs:11.5px; --fz-sm:13px; --fz-md:14px; --fz-lg:16px; --fz-xl:22px; --fz-hero:30px;
+  --paper-noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.23 0 0 0 0 0.20 0 0 0 0 0.12 0 0 0 0.045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --wave-svg:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath d='M0 74C180 16 310 124 520 74S840 6 1080 70s240 34 360-2v82H0Z' fill='%23A8D8F0' fill-opacity='.24'/%3E%3Cpath d='M0 102C210 62 390 130 620 92s390-58 640 2c80 19 130 20 180 8v48H0Z' fill='%233B5EA8' fill-opacity='.10'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"]{
+  /* 夜间星海手账：深蓝纸、暖金星、发光气泡 */
+  --paper:#111C37; --paper-2:#1A2849; --paper-3:#1E2E54; --paper-deep:#25365F;
+  --ink:#F7EEDC; --ink-2:#BCC8E4; --ink-3:#8392B7;
+  --deep:#7CA5EE; --deep-2:#9DBDF8; --sky:#8ECDF3; --sky-soft:#1D3758;
+  --coral:#F0A2B5; --coral-deep:#F4B5C4; --coral-soft:#4A2A40;
+  --cream:#F2D487; --cream-soft:#3E3622;
+  --mint:#8FD7C5; --mint-deep:#7CD8B9; --mint-soft:#1C3D3C;
+  --lilac:#B9A4EA; --lilac-soft:#332B54;
+  --ok:#6FD3AF; --ok-2:#1C3B36; --warn:#F0BE6A; --warn-2:#40331F;
+  --danger:#F29588; --danger-2:#45272B;
+  --line:rgba(242,212,135,.22); --line-2:rgba(242,212,135,.13);
+  --line-strong:rgba(242,212,135,.42);
+  --shadow-paper:0 1px 0 rgba(255,255,255,.06) inset,0 12px 28px rgba(2,8,26,.45),0 2px 5px rgba(2,8,26,.35);
+  --shadow-sticker:0 1px 0 rgba(255,255,255,.08) inset,0 10px 20px rgba(2,8,26,.42),0 2px 4px rgba(2,8,26,.3);
+  --shadow-hover:0 1px 0 rgba(255,255,255,.1) inset,0 18px 34px rgba(2,6,22,.58),0 4px 8px rgba(2,6,22,.4);
+  --shadow-jelly:0 4px 0 rgba(5,12,32,.35),0 10px 20px rgba(3,10,30,.45);
+  --paper-noise:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.95 0 0 0 0 0.82 0 0 0 0 0.52 0 0 0 0.04 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --wave-svg:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 150' preserveAspectRatio='none'%3E%3Cpath d='M0 74C180 16 310 124 520 74S840 6 1080 70s240 34 360-2v82H0Z' fill='%237CA5EE' fill-opacity='.13'/%3E%3Cpath d='M0 102C210 62 390 130 620 92s390-58 640 2c80 19 130 20 180 8v48H0Z' fill='%23F2D487' fill-opacity='.07'/%3E%3C/svg%3E");
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  font:14px/1.6 var(--font-body);
+  color:var(--ink);
+  background:var(--paper) var(--paper-noise);
+  -webkit-font-smoothing:antialiased;
+  -webkit-user-select:text!important;user-select:text!important;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button,select{transition:transform .16s cubic-bezier(.34,1.56,.64,1),background .16s,border-color .16s,color .16s,box-shadow .16s,filter .16s}
+button:disabled{cursor:not-allowed;opacity:.5;transform:none!important;filter:none!important}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,
+[tabindex]:focus-visible{outline:2px solid var(--deep);outline-offset:2px}
+
+/* 图标：统一 Q 版手绘 SVG */
+.ico{width:1.2em;height:1.2em;display:inline-block;vertical-align:-.2em;flex:none;
+  fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.ico-sm{width:1em;height:1em}
+.ico-lg{width:1.55em;height:1.55em}
+.ico-fill{fill:currentColor;stroke:none}
+.sr-sprite{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* 共享装饰语言：纸胶带 / 贴纸 / 手账分录线 */
+.tape{
+  position:absolute;width:52px;height:16px;pointer-events:none;opacity:.82;
+  background:linear-gradient(135deg,rgba(255,255,255,.5),transparent 45%),var(--tape-color,var(--coral));
+  box-shadow:0 2px 4px rgba(59,94,168,.12);
+  -webkit-mask:linear-gradient(135deg,transparent 3px,#000 0) top left/10px 100% no-repeat,
+               linear-gradient(-135deg,transparent 3px,#000 0) top right/10px 100% no-repeat,
+               linear-gradient(#000 0 0) center/calc(100% - 14px) 100% no-repeat;
+          mask:linear-gradient(135deg,transparent 3px,#000 0) top left/10px 100% no-repeat,
+               linear-gradient(-135deg,transparent 3px,#000 0) top right/10px 100% no-repeat,
+               linear-gradient(#000 0 0) center/calc(100% - 14px) 100% no-repeat;
+}
+.sticker-dot{
+  width:9px;height:9px;border-radius:50%;display:inline-block;flex:none;
+  background:var(--coral);box-shadow:0 0 0 2px var(--paper-2),0 1px 3px rgba(59,94,168,.25);
+}
+.paper-lines{
+  background-image:repeating-linear-gradient(180deg,transparent 0 27px,var(--line-2) 27px 28px);
+  background-position:0 8px;
+}
