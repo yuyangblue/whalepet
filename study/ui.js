@@ -66,14 +66,14 @@ export function askToken() {
     const focus = S.focusToday || { mins: 0, rounds: 0 };
     const mkDue = (S.mistakes || []).filter(m => m.due).length;
     const cards = [
-      { k: '今日该复习', v: rp.dueCount, u: '条', c: 'sky', i: 'book' },
-      { k: '未完成待办', v: todos.length, u: '件', c: 'cream', i: 'todo' },
-      { k: '今日打卡', v: cksDone + '/' + cks.length, u: '', c: 'mint', i: 'stamp' },
-      { k: '今日专注', v: focus.mins, u: '分钟', c: 'coral', i: 'focus' },
-      { k: '今日到期错题/疑惑', v: mkDue, u: '道', c: 'lilac', i: 'starfish' }
+      { k: '今日该复习', v: rp.dueCount, u: '条', c: 'sky', i: 'book', go: 'review' },
+      { k: '未完成待办', v: todos.length, u: '件', c: 'cream', i: 'todo', go: 'todo' },
+      { k: '今日打卡', v: cksDone + '/' + cks.length, u: '', c: 'mint', i: 'stamp', go: 'checkin' },
+      { k: '今日专注', v: focus.mins, u: '分钟', c: 'coral', i: 'focus', go: 'focus' },
+      { k: '今日到期错题/疑惑', v: mkDue, u: '道', c: 'lilac', i: 'starfish', go: 'mistake' }
     ];
     $('#stats').innerHTML = cards.map((c, idx) =>
-      `<div class="stat ${c.c}" style="--i:${idx}"><span class="stat-ico">${ICON(c.i)}</span><div class="k">${c.k}</div><div class="v">${c.v}${c.u ? `<small>${c.u}</small>` : ''}</div></div>`).join('');
+      `<div class="stat ${c.c}" style="--i:${idx}" data-go="${c.go}" role="button" tabindex="0" title="点击查看${esc(c.k)}" aria-label="点击查看${esc(c.k)}"><span class="stat-ico">${ICON(c.i)}</span><div class="k">${c.k}</div><div class="v">${c.v}${c.u ? `<small>${c.u}</small>` : ''}</div></div>`).join('');
     const badges = {
       review: rp.dueCount || '', todo: todos.length || '', checkin: cksDone + '/' + cks.length,
       mistake: mkDue || '', focus: focus.mins ? focus.mins + '′' : '', plan: ''

@@ -7,9 +7,22 @@ import re
 BASE = Path(__file__).resolve().parent.parent
 
 
+def test_stats_cards_jump_to_matching_views():
+    ui = (BASE / 'study' / 'ui.js').read_text(encoding='utf-8')
+    main = (BASE / 'study' / 'main.js').read_text(encoding='utf-8')
+    css = (BASE / 'study.css').read_text(encoding='utf-8')
+    for view in ('review', 'todo', 'checkin', 'focus', 'mistake'):
+        assert re.search(r"go:\s*'%s'" % view, ui), view
+    assert 'data-go="${c.go}"' in ui
+    assert "role=\"button\" tabindex=\"0\"" in ui
+    assert "statsEl.addEventListener('click'" in main and 'switchView(card.dataset.go)' in main
+    assert "statsEl.addEventListener('keydown'" in main
+    assert '.stat[data-go]{cursor:pointer}' in css and '.stat[data-go]:focus-visible' in css
+
+
 def test_study_js_is_es_modules_split():
     html = (BASE / 'study.html').read_text(encoding='utf-8')
-    assert 'type="module" src="study/main.js' in html
+    assert 'type="module" src="study/main.js?v=17' in html
     assert '<script src="study.js' not in html
     # 旧入口保留的兼容 shim 不应再堆积实现
     shim = (BASE / 'study.js').read_text(encoding='utf-8')

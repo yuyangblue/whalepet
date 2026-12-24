@@ -24,6 +24,19 @@ registerView('ai', renderAI);
 configureApi({ toast, askToken, onRender: render });
 
 $$('#nav .nav-i').forEach(b => b.onclick = () => switchView(b.dataset.v));
+const statsEl = $('#stats');
+if (statsEl) {
+  const goCard = el => {
+    const card = el && el.closest ? el.closest('[data-go]') : null;
+    if (card && statsEl.contains(card)) switchView(card.dataset.go);
+  };
+  statsEl.addEventListener('click', e => goCard(e.target));
+  statsEl.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest && e.target.closest('[data-go]');
+    if (card && statsEl.contains(card)) { e.preventDefault(); goCard(card); }
+  });
+}
 $('#refresh-btn').onclick = () => refresh(true);
 window.addEventListener('focus', () => { if (S.now) refresh(false); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.now) refresh(false); });
