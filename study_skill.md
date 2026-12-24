@@ -1,7 +1,7 @@
 ---
 name: whalepet-study
 description: 操作「鲸鱼娘」桌面宠物的学习平台（本机 HTTP + MCP）：学习计划与小阶段、待办与子项、打卡（含打卡专注模式）、错题与疑惑（分类/标签/详情/编辑）、专注计时与专注成果（可选文字+图片，图片可拖入）、课表、目标、学习日志、倒数日、今日提醒汇总。当用户要查今天提醒什么、记待办/错题/疑惑/打卡/日志、开始专注或打卡专注、记录或修改专注成果、查详情、顺延逾期计划、导入导出计划 JSON 时使用；模型默认只做简单提醒和陪伴，不需要根据笔记主动设计计划。
-version: 1.3
+version: 1.4
 applies_to: 鲸鱼娘 v266 及以上
 ---
 
@@ -257,3 +257,112 @@ POST /mcp                    MCP 入口
 15. **打卡专注**：用户想专注完成一个打卡习惯时用 `study_checkin_focus`（或界面打卡条目的「专注」）；想顺带打卡就在专注结束后 `study_focus_decide` 传 `done`，明确只想记时长不打卡就传 `later`。打卡与专注时长都会记下，别另外调 `checkin_mark` 重复打卡（重复也不会多算天）。
 16. **提醒/陪伴输出**：播报 `study_today` 时挑 1–3 件最紧的（逾期待办/到期错题/未打卡），语气轻松，不要念字段、不要一次倒完所有 JSON；没有事项就简短陪伴，不必硬找任务。
 17. **待办详情与子项**：用户问「那条待办有哪些进展/子项」用 `study_todo_detail`；勾子项用 `study_todo_entry_toggle`，加进展用 `study_todo_entry_add`，别把进展硬塞进待办文字里。
+
+## 7. 接口目录（由 study_registry.py 自动生成，勿手改）
+
+### MCP 工具
+
+- `study_review_add`：新增一条学习计划并排到某一天。subject=科目，chapter=章节/主题，date=复习日期 YYYY-MM-DD（必填），at=可选提醒时间 HH:MM 或 YYYY-MM-DDTHH:MM，note=备注，priority=0 普通/1 重要/2 紧急，stages=可选小阶段文字数组（如 ["看例题","默写公式"]，后续可用 stage 工具打勾/删除）。
+- `study_review_update`：修改一条学习计划。id 从 study_review_list 拿；可改 subject/chapter/date/note/priority/done/at（传 at="" 可清空提醒）。
+- `study_review_done`：把一条学习计划标记完成或重新排上。id 从 study_review_list 拿，done=true 完成 / false 取消。
+- `study_review_delete`：删除一条学习计划。id 从 study_review_list 拿。
+- `study_review_stage_add`：给学习计划加一个小阶段/子步骤。id=学习计划 id，text=阶段内容（如“看例题”“默写公式”）。
+- `study_review_stage_toggle`：勾选/取消勾选学习计划的小阶段，完成时记录 doneAt 并写入计划记录。id=计划 id，stage_id=小阶段 id；done 不传则切换状态。
+- `study_review_stage_delete`：删除学习计划里的一个小阶段。id=计划 id，stage_id=小阶段 id。
+- `study_review_plan`：AI 帮用户批量排学习计划：items 每条 {subject, chapter, date, at?, note?, priority?, stages?}，stages 可带小阶段文字数组；按 科目+章节+日期+at 去重（同一天同一章想排两轮，给不同 at 即可）。
+- `study_review_shift`：批量调整学习计划日期：days 必填（整数，可负）。默认把所有未完成计划整体平移 date+days；only_overdue=true 时只顺延逾期未完成的（新日期=今天+days，days=0 即顺延到今天）；可用 ids 限定条目，include_done=true 才包含已完成。
+- `study_todo_add`：新增一条学习待办。text=内容，date=YYYY-MM-DD，at=YYYY-MM-DDTHH:MM。
+- `study_todo_update`：修改一条待办（按 id 或 keyword 找到）。可改 text/date/at，clear_at=true 清提醒时间。
+- `study_todo_done`：完成一条待办（done=false 可把误点完成的待办恢复为未完成）。id、keyword 或 text（关键词）任选其一。
+- `study_todo_delete`：删除一条待办。id 或 keyword 二选一。
+- `study_todo_entry_add`：给待办加一条子项/进展。id 或 keyword 定位待办，text=内容。
+- `study_todo_entry_toggle`：勾选/取消待办的一条子项。id 或 keyword 定位待办，entry_id=子项 id（不填默认最后一条）。
+- `study_todo_entry_delete`：删除待办的一条子项。id 或 keyword 定位待办，entry_id=子项 id（不填默认最后一条）。
+- `study_checkin_add`：新增一个每日打卡习惯。name=名称。
+- `study_checkin_mark`：给打卡任务打今天的卡。id 或 keyword 二选一。
+- `study_checkin_rename`：给打卡任务改名。id 或 keyword 定位，name=新名字。
+- `study_checkin_delete`：删除一个打卡任务（连同历史打卡记录）。
+- `study_mistake_add`：记一条错题或疑惑。kind=mistake（默认，做错的题）/doubt（没弄懂的疑惑）；text=题目/错在哪或疑惑内容，subject=科目，why=错因/正确思路或卡点（可选），category=分类（如 概念/计算/审题/思路/公式/其他），tags=标签字符串数组（如 ["极限","易错"]）。
+- `study_mistake_update`：修改一条错题/疑惑的文本、错因、科目、类型、分类或标签（保留复习进度）。id 必填；kind=mistake/doubt，category 传空串可清分类，tags 传 [] 或新数组覆盖。
+- `study_mistake_review`：把一条错题或疑惑过一遍（按间隔进入下一档或归档）。id 从列表拿。
+- `study_mistake_delete`：删除一条错题或疑惑。
+- `study_focus_start`：开始一轮专注。默认倒计时：minutes=分钟数（默认25）；传 countup=true 改成正计时（从 0 开始，不暂停就一直累计，忽略 minutes）。绑定可选：不传=自由专注，传 plan_id 绑到一条学习计划（可在任务详情进入专注），传 id/keyword/text 绑待办，传 ck_id 绑打卡（界面点打卡的「专注」也走这个）；free=true 强制自由专注。
+- `study_focus_pause`：暂停当前专注（正计时暂停期间不累计时长）。
+- `study_focus_resume`：继续暂停中的专注（正计时从暂停的累计时长接着往上走）。
+- `study_focus_end`：结束当前专注并生成一条专注记录。正计时按实际累计秒数记 sec；关联学习计划时会同时把本轮专注记录写进计划记录。
+- `study_focus_cancel`：放弃/收起当前专注轮次（不记记录）。
+- `study_focus_recall`：给某轮专注写/清空回顾。text=回顾内容，at=轮次时间戳（默认今天最后一轮），base_rev 防覆盖。
+- `study_focus_result_save`：记录/修改/清空某轮专注的成果（可选）：text=文字，images=图片引用数组（/api/study/upload_image 返回的 {file,name,mime}）；text 与 images 都为空即清空。at=轮次时间戳，省略默认当前轮或今天最后一轮。
+- `study_focus_decide`：对刚结束的专注做决定。action=done 完成待办 / again 再来一轮 / later 等下再说。
+- `study_course_add`：加一门课。name=课程名，day=1..7（周一到周日），start=HH:MM；可选 end/place；周次可传 weeks 数组（如 [1,2,3,4,6,7,8]）或 rawWeek 文本（如 '1-8周'、'1-4周,6-8周'、'单周'，不传=每周）。
+- `study_course_update`：改课表条目（按 id 或 keyword 定位课程名）。可改 name/day/start/end/place/weeks/rawWeek。
+- `study_course_delete`：删掉课表里的一门课。id 或 keyword（课程名）二选一。
+- `study_goal_add`：新增一个目标。title（兼容别名 text）=目标名，why=原因，steps=步骤文本数组。
+- `study_goal_update`：更新目标（按 id 或 keyword/title 定位）。可 add_step=加一步，done_step=划掉匹配的一步，status=active/paused/done，why=更新原因。
+- `study_goal_done`：把目标标成完成（done=false 重新开始）。id 或 keyword 定位。
+- `study_goal_delete`：删除一个目标。id 或 keyword 定位。
+- `study_daylog_add`：记/改一条每日学习日志。day=YYYY-MM-DD（默认今天，兼容 date），study_min/play_min=分钟，topics=学了什么数组，note=备注，mode=add 累加（默认）/set 覆盖。
+- `study_due_add`：加一个倒数日。name=事件名，date=YYYY-MM-DD。
+- `study_due_update`：改倒数日（keyword 或 id 定位，可改 name/date）。
+- `study_due_delete`：删一个倒数日（keyword 或 id 定位）。
+- `study_snapshot`：读取完整学习快照：复习计划、待办、打卡、错题与疑惑、专注、课表、目标、倒数日、学习日志与今日/逾期统计。
+- `study_today`：读取今天要提醒的事（给提醒/陪伴用，轻量）：待办到期/逾期、未打卡习惯、今日到期的错题与疑惑、今日/逾期学习计划、最近倒数日、今日课程与当前专注状态；含 summary 计数和 reminders 数组。
+- `study_review_list`：只看学习计划列表（科目/章节/日期/提醒/完成状态/小阶段 stages 与完成数/记录 records/今日到期与逾期数）。
+- `study_todo_list`：看待办列表与今日/逾期统计。
+- `study_todo_detail`：看一条待办详情（含全部子项/进展与是否到期）。id 或 keyword 定位。
+- `study_checkin_list`：查看打卡习惯列表（连续天数/累计/今天是否已打）。
+- `study_checkin_focus`：以某个打卡习惯开始「打卡专注模式」（正计时，绑定该习惯，跳转由界面处理）。id 或 keyword 定位打卡；结束后用 study_focus_end，再 study_focus_decide(action=done) 会顺带打今天的卡。
+- `study_mistake_list`：查看错题与疑惑列表（含 kind=mistake/doubt、分类 category、标签 tags、下次复习日、阶段、到期状态）。可按 kind（mistake=错题，doubt=疑惑）、subject、category、tag、q（关键词）、due=true 筛选。
+- `study_mistake_detail`：看一条错题/疑惑详情（完整内容、错因/卡点、分类、标签、复习进度与日期）。
+- `study_focus_status`：查看当前专注状态：正在走/暂停/结束后待决定、今日与本周专注统计。
+- `study_course_list`：查看课表（按星期/节次，含 weeks/rawWeek 周次；按第 1 周 week1 换算当前周）。
+- `study_goal_list`：查看目标列表（含步骤、完成进度与状态）。
+- `study_daylog_list`：查看每日学习日志（按日期）。
+- `study_export_plan`：导出整份学习计划 JSON（复习计划+待办）。
+- `study_import_plan`：导入一份学习平台导出的计划 JSON（plan 字段是导出文件格式），幂等合入复习计划与待办。
+
+### REST 便捷写入
+
+- `POST /api/study/review/add` → `review_add`
+- `POST /api/study/review/update` → `review_update`
+- `POST /api/study/review/done` → `review_done`
+- `POST /api/study/review/delete` → `review_delete`
+- `POST /api/study/review/stage_add` → `review_stage_add`
+- `POST /api/study/review/stage_toggle` → `review_stage_toggle`
+- `POST /api/study/review/stage_delete` → `review_stage_delete`
+- `POST /api/study/review/plan` → `review_plan_ai`
+- `POST /api/study/review/shift` → `review_shift`
+- `POST /api/study/todo/add` → `todo_add`
+- `POST /api/study/todo/update` → `todo_update`
+- `POST /api/study/todo/done` → `todo_done`
+- `POST /api/study/todo/delete` → `todo_delete`
+- `POST /api/study/todo/entry_add` → `todo_entry_add`
+- `POST /api/study/todo/entry_toggle` → `todo_entry_toggle`
+- `POST /api/study/todo/entry_delete` → `todo_entry_delete`
+- `POST /api/study/checkin/add` → `checkin_add`
+- `POST /api/study/checkin/mark` → `checkin_mark`
+- `POST /api/study/checkin/rename` → `checkin_rename`
+- `POST /api/study/checkin/delete` → `checkin_delete`
+- `POST /api/study/mistake/add` → `mistake_add`
+- `POST /api/study/mistake/update` → `mistake_update`
+- `POST /api/study/mistake/review` → `mistake_review`
+- `POST /api/study/mistake/delete` → `mistake_delete`
+- `POST /api/study/focus/start` → `focus_start`
+- `POST /api/study/focus/pause` → `focus_pause`
+- `POST /api/study/focus/resume` → `focus_resume`
+- `POST /api/study/focus/end` → `focus_end`
+- `POST /api/study/focus/cancel` → `focus_cancel`
+- `POST /api/study/focus/recall` → `focus_recall`
+- `POST /api/study/focus/result_save` → `focus_result_save`
+- `POST /api/study/focus/decide` → `focus_decide`
+- `POST /api/study/course/add` → `course_add`
+- `POST /api/study/course/update` → `course_update`
+- `POST /api/study/course/delete` → `course_delete`
+- `POST /api/study/goal/add` → `goal_add`
+- `POST /api/study/goal/update` → `goal_update`
+- `POST /api/study/goal/done` → `goal_done`
+- `POST /api/study/goal/delete` → `goal_delete`
+- `POST /api/study/daylog/add` → `daylog_add`
+- `POST /api/study/due/add` → `due_add`
+- `POST /api/study/due/update` → `due_update`
+- `POST /api/study/due/delete` → `due_delete`

@@ -10,10 +10,11 @@ def test_study_theme_assets():
     html = (BASE / 'study.html').read_text(encoding='utf-8')
     css = (BASE / 'theme.css').read_text(encoding='utf-8')
     study_css = (BASE / 'study.css').read_text(encoding='utf-8')
-    js = (BASE / 'study.js').read_text(encoding='utf-8')
+    js = '\n'.join((BASE / 'study.js').read_text(encoding='utf-8') for _ in [0]) + '\n' + '\n'.join(
+        p.read_text(encoding='utf-8') for p in sorted((BASE / 'study').rglob('*.js')))
     spec = (BASE / 'whalepet.spec').read_text(encoding='utf-8')
-    assert 'theme.css?v=1' in html and 'study.css?v=12' in html and 'study.js?v=15' in html
-    assert 'theme.css' in spec
+    assert 'theme.css?v=1' in html and 'study.css?v=12' in html and 'study/main.js?v=16' in html
+    assert 'theme.css' in spec and '(str(BASE / "study"), "study")' in spec
     # 色板 / 字体 / 暗色方案
     for token in ('#FBF6EC', '#FFFDF8', '#22335C', '#3B5EA8', '#A8D8F0', '#F2A0AE', '#F6D98B', '#A8E0D0'):
         assert token.lower() in css.lower(), token
@@ -28,7 +29,8 @@ def test_study_theme_assets():
     assert 'class="ico' in html and 'sr-sprite' in html
     # 不再用 Unicode 字符充当图标，所有模板通过 ICON / SVG 渲染
     assert not re.search(r'[▦◫☑◉✎◷▤✦‹›✓×＋◐☀]', html + js)
-    assert "const ICON =" in js and 'emptyHtml' in js
+    assert "export const ICON =" in js or "const ICON =" in js
+    assert 'emptyHtml' in js
     # 页面主题类与各页专属视觉、暗色、响应式、减少动效
     for cls in ('page-review', 'page-calendar', 'page-todo', 'page-checkin',
                 'page-mistake', 'page-focus', 'page-plan', 'page-ai'):

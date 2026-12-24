@@ -37,6 +37,7 @@ a = Analysis(
         (str(BASE / "theme.css"), "."),
         (str(BASE / "study.css"), "."),
         (str(BASE / "study.js"), "."),
+        (str(BASE / "study"), "study"),
         (str(BASE / "study_skill.md"), "."),
         # v169：Vue 消息流构建产物，独立目录随包离线加载
         (str(BASE / "webui"), "webui"),
