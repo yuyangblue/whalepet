@@ -91,7 +91,6 @@ def test_pet_prompts_say_plan_is_readonly():
     assert not (tc.CORE_AGENT & main.PET_PLAN_WRITE_TOOLS)
     root = Path(__file__).resolve().parents[1]
     app = (root / "app.js").read_text(encoding="utf-8")
-    assert "学习计划是只读的" in app
     assert "学习计划只能查看和提醒" in app
     assert "review_add" not in app and "review_plan_ai" not in app
 

@@ -58,6 +58,7 @@ def test_usage_record_persists_deepseek_cost_and_unpriced_calls(tmp_path, monkey
     assert round(r['cost'], 4) == 4.51
     assert r['unpricedCalls'] == 0
     assert r['models'] == ['deepseek-flash']
+    assert r['cached'] == 500000 and r['cacheHitRate'] == 0.5
     day = json.loads((tmp_path / 'usage.json').read_text(encoding='utf-8'))['days'][r['date']]
     assert day['priceKnown'] is True
     assert day['cost'] == 4.51
@@ -65,3 +66,38 @@ def test_usage_record_persists_deepseek_cost_and_unpriced_calls(tmp_path, monkey
     r2 = main._usage_record({'prompt_tokens': 100, 'completion_tokens': 10}, 'mystery-model')
     assert r2['unpricedCalls'] == 1
     assert 'mystery-model' in r2['models']
+
+
+def test_cached_tokens_supports_deepseek_top_level_field():
+    details = {'prompt_tokens': 1000000, 'completion_tokens': 1000000,
+               'prompt_tokens_details': {'cached_tokens': 500000}}
+    top = {'prompt_tokens': 1000000, 'completion_tokens': 1000000,
+           'prompt_cache_hit_tokens': 500000, 'prompt_cache_miss_tokens': 500000}
+    when = datetime.datetime(2026, 12, 20, 10, 0)
+    assert main._deepseek_price('deepseek-flash', top, when) == main._deepseek_price(
+        'deepseek-flash', details, when) == 4.51
+    # 超过输入或被截断的异常值不会影响未命中部分
+    assert round(main._deepseek_price(
+        'deepseek-flash', {'prompt_tokens': 100, 'prompt_cache_hit_tokens': 999}, when
+    ), 12) == round(100 * 0.02 / 1000000, 12)
+
+
+def test_usage_record_tracks_cache_hits_and_week_rate(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'USAGE_FILE', tmp_path / 'usage.json')
+    monkeypatch.setattr(main, '_deepseek_peak', lambda when=None: False)
+    r = main._usage_record(
+        {'prompt_tokens': 1000, 'completion_tokens': 100, 'prompt_cache_hit_tokens': 600},
+        'deepseek-flash',
+    )
+    assert r['cached'] == 600
+    assert round(r['cacheHitRate'], 4) == 0.6
+    assert round(r['week']['cacheHitRate'], 4) == 0.6
+    day = json.loads((tmp_path / 'usage.json').read_text(encoding='utf-8'))['days'][r['date']]
+    assert day['cached'] == 600
+    # 旧记录没有 cached 字段时按 0 处理
+    data = json.loads((tmp_path / 'usage.json').read_text(encoding='utf-8'))
+    data['days'][r['date']].pop('cached', None)
+    (tmp_path / 'usage.json').write_text(json.dumps(data), encoding='utf-8')
+    r2 = main._usage_summary()
+    assert r2['cached'] == 0 and r2['cacheHitRate'] == 0.0
+    assert r2['days'][-1]['cached'] == 0

@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v271'
+APP_VERSION = 'v272'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -5514,7 +5514,8 @@ class Api:
         # 否则前端“这一轮没有工具”的提示会让模型把“能不能发 QQ”答死。
         try:
             # v240：流式轮没有 tools，注入的插件说明不能点名 px_qq_* 工具
-            self._inject_system_block(messages, self._plugin_briefing(no_tools=True))
+            # v272：插件实时状态属于易变上下文，放本轮 user 尾部，保持 system 前缀稳定
+            self._inject_tail_context(messages, self._plugin_briefing(no_tools=True))
         except Exception as _e:  # noqa: BLE001
             _dbg('[chat] plugin briefing inject fail %r' % (_e,))
         # v219：恒定的短能力声明前置（前缀缓存），避免学习/课表类对话被答成“没工具”。
@@ -6597,7 +6598,7 @@ class Api:
     def _inject_system_prefix(msgs, block):
         """把恒定的能力/规则块放到 system 最前面（v219 前缀缓存）。
 
-        易变内容（前情摘要、插件实时状态）应走 _inject_system_block 追加在后，
+        易变内容（前情摘要、插件实时状态）应走 _inject_tail_context 放到本轮末尾，
         保证跨轮不变的长前缀尽量一致，以命中兼容端点的上下文缓存。"""
         if not block:
             return
@@ -6606,6 +6607,18 @@ class Api:
                 m['content'] = str(block) + '\n\n' + str(m.get('content') or '')
                 return
         msgs.insert(0, {'role': 'system', 'content': block})
+
+    @staticmethod
+    def _inject_tail_context(msgs, block):
+        """v272：把易变上下文并到本轮最后一条 user 消息末尾，保持 system 和旧历史前缀稳定；
+        只有 system 的后台任务（无 user 消息）退回追加到 system。"""
+        if not block:
+            return
+        for m in reversed(msgs):
+            if isinstance(m, dict) and m.get('role') == 'user':
+                m['content'] = str(m.get('content') or '') + '\n\n' + block
+                return
+        Api._inject_system_block(msgs, block)
 
     def _plugin_rows_for_agent(self, status):
         rows = []
@@ -6896,22 +6909,29 @@ class Api:
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
         msgs = _expand_vision_messages([dict(m) for m in messages])
-        # v219：恒定的工具口径/防绕路规则前置（前缀缓存）；插件实时状态仍追加在后。
+        # v219：恒定的工具口径/防绕路规则前置（前缀缓存）；易变内容放本轮末尾（v272）。
         base_filtered = _filter_tools_by_tag(cfg.get('tool_tag'), AGENT_TOOLS)
         progressive = (not bg) and len(base_filtered) > tcatalog.PROGRESSIVE_THRESHOLD
         try:
-            rules = tcatalog.STABLE_AGENT_RULES
-            if progressive:
-                hint = tcatalog.pool_hint(base_filtered)
-                if hint:
-                    rules += '\n' + hint
-            self._inject_system_prefix(msgs, rules)
+            self._inject_system_prefix(msgs, tcatalog.STABLE_AGENT_RULES)
         except Exception as _e:  # noqa: BLE001
             _dbg('[agent] stable rules inject fail %r' % (_e,))
+        tail_blocks = []
+        if progressive:
+            try:
+                hint = tcatalog.pool_hint(base_filtered)
+                if hint:
+                    tail_blocks.append(hint)
+            except Exception as _e:  # noqa: BLE001
+                _dbg('[agent] pool hint fail %r' % (_e,))
         try:
-            self._inject_system_block(msgs, self._plugin_briefing())
+            pb = self._plugin_briefing()
+            if pb:
+                tail_blocks.append(pb)
         except Exception as _e:
             _dbg('[agent] plugin briefing inject fail %r' % (_e,))
+        if tail_blocks:
+            self._inject_tail_context(msgs, '\n\n'.join(tail_blocks))
         temp = float(cfg.get('temp') or 0.7)
         no_tools = False
         # v219：渐进披露已激活的工具名（仅本 worker 生命周期累积）。

@@ -509,20 +509,30 @@
       ? '<div class="up-note">部分调用单价未知，费用按 0 估算；Token 计数不受影响</div>'
       : (models.some(m => String(m).indexOf('deepseek') === 0)
         ? '<div class="up-note">DeepSeek 按官网峰谷/缓存分档估算</div>' : '');
+    const cacheRow = (label, c, p) => {
+      c = Number(c) || 0; p = Number(p) || 0;
+      const rate = p > 0 ? (c / p * 100).toFixed(1) + '%' : '—';
+      return '<div class="up-row"><span>' + label + '</span><span title="缓存命中 ' + c
+        + ' / 输入 ' + p + ' token">' + rate + '</span></div>';
+    };
+    const cacheBlock = usageData
+      ? cacheRow('今日缓存命中', usageData.cached, usageData.prompt)
+        + (week ? cacheRow('近 7 天缓存命中', week.cached, week.prompt) : '')
+      : '';
     const weekBlock = week
       ? '<div class="up-head">近 7 天合计</div>'
         + '<div class="up-row"><span>Token / 费用 / 次数</span><span>'
         + (week.total || 0) + ' · ' + fmtCost(week.cost) + ' · ' + (week.calls || 0) + ' 次</span></div>'
       : '';
     if (!days.length) {
-      pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
+      pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock + cacheBlock
         + '<div class="up-note">还没有记录</div>' + note;
       return;
     }
     const rows = days.slice(-10).reverse().map(d =>
       '<div class="up-row"><span>' + esc(d.date.slice(5)) + '</span><span>' + (d.total || 0) + ' · '
       + fmtCost(d.cost) + '</span></div>').join('');
-    pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock
+    pop.innerHTML = '<div class="up-head">用量明细</div>' + weekBlock + cacheBlock
       + '<div class="up-head">近 ' + Math.min(10, days.length) + ' 天逐日</div>' + rows + note;
   }
   function refreshUsageFromApi() {
@@ -6884,12 +6894,12 @@
     }
   }
 
-  // 发给模型的那一段：有摘要时只带摘要之后的新话，回退到最近 12 条
+  // v272：向前缀缓存友好——历史只追加，不每轮滑掉最旧一条；DB.chat 本身上限 60 条。
   function ctxTail() {
     const s = ctxState();
     const all = getChat().filter(m => m.role === 'user' || m.role === 'pet');
     const after = (s.text && s.uptoAt) ? all.filter(m => String(m.at || '') > String(s.uptoAt)) : all;
-    return after.slice(-12);
+    return after.slice(-60);
   }
 
   /* v231：工具痕迹要能跨轮回述。界面仍只显示一行，但消息上额外保存工具名、
@@ -7181,45 +7191,26 @@
     });
   }
 
-  /* 把本地状态一并塞进系统提示，模型才能说出「你还有 3 条待办」这种话 */
+  /* v272：只保留对回复真正有用的易变信息；时间/待办/打卡/倒数日由权威快照给出，
+     学习计划只读规则由系统规则给出，不再在聊天上下文里重复。 */
   function chatContext(query) {
-    const t = new Date();
-    const hh = t.getHours();
-    const bits = ['现在是 ' + (t.getMonth() + 1) + ' 月 ' + t.getDate() + ' 日 ' +
-    (hh < 5 ? '凌晨' : hh < 12 ? '上午' : hh < 18 ? '下午' : '晚上') +
-    ' ' + pad(hh) + ':' + pad(t.getMinutes())];
+    const bits = [moodContext()];
     const u = userAffect();
     const lv = userAffectLevel(u);
-    bits.push(moodContext());
     if (lv) {
       bits.push('[对方状态] ' + (lv === 'severe'
         ? '情绪很糟，先接住情绪，别讲道理、别开玩笑、别推销功能'
         : '情绪偏低，语气放缓，少玩梗，别追问细节') +
-        '（依据：' + (u.evidence || '近期表达') + '）');
+        '（依据：' + String(u.evidence || '近期表达').slice(0, 60) + '）');
     }
     const core = memCoreText();
     if (core) bits.push('[核心记忆] ' + core);
-    const recalled = memRecall(query, MEM_RECALL_N);
+    const recalled = memRecall(query, 2);
     if (recalled.length) bits.push('[相关回忆] ' + memRecallText(recalled));
     const legacy = memObj().items.find(it => it.kind === 'legacy');
     if (legacy && recalled.indexOf(legacy) < 0) bits.push('[旧摘要] ' + legacy.text);
-    const dig = digestRecall(query, 2);
+    const dig = digestRecall(query, 1);
     if (dig.length) bits.push('[早前的聊天] ' + dig.join('；'));
-    const fgk = fgKindNow();
-    if (fgk) bits.push('[屏幕上] 他现在前台在用「' + fgk + '」');
-    const und = (DB.todos || []).filter(x => !x.done).length;
-    if (und) bits.push('今天还有 ' + und + ' 条待办没做完');
-    const tasks = getTasks();
-    if (tasks.length) {
-      const done = tasks.filter(x => taskDone(x, todayKey())).length;
-      bits.push('打卡 ' + done + '/' + tasks.length);
-    }
-    const dues = (DB.dues || []).filter(d => dayDiff(d.date) >= 0)
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    if (dues.length && dues[0]) bits.push('最近的倒数日「' + dues[0].name + '」还有 ' + dayDiff(dues[0].date) + ' 天');
-    const fm = focusMinsOn(todayKey());
-    if (fm) bits.push('今天已经专注 ' + fm + ' 分钟');
-    bits.push('学习计划是只读的：只能查看和提醒，不新增、不修改、不标记完成、不拆小阶段；具体计划由外部 AI 写入或主人在学习平台编辑；待办、打卡等仍可以照常帮主人改');
     return bits.join('；') + '。';
   }
 
@@ -13327,33 +13318,44 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       + '没有真实工具调用和返回，不得声称“已递出、已发送、确认卡已弹出”；参数不足时先调用查询工具或明确询问缺的信息。'
       + '承接上一轮的“发你好、再试试、确认允许”等短句时，结合对话历史补全对象与内容，不要要求用户必须说固定关键词。'
       + '学习计划只能查看和提醒（review_list），不能新增、修改、标记完成、改期或拆小阶段；具体计划由外部 AI 写入或主人自己在学习平台编辑。'
-      + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。'
-      + studyAutoNote;
+      + '做完用你自己的语气说结果，不要复述参数；拿不准指的是哪一条时先查再问，不要自己编。';
     const chatCap = '\n\n[本轮为快速闲聊] 这一路不直接执行写入；当对方要记事、报学习时长、查课表或明确要求 QQ/微信代发时，'
       + '系统会自动切到带工具和确认卡的执行模式。你可以自然回应或说明即将处理，'
       + '但不要输出 <tool name="..."> 这类文本伪工具调用，不要假装已经调用工具、已经发送或确认卡已经弹出；'
       + '也不要说自己没有工具、加不进去，或让用户稍后手动补。';
     const toolBlock = recentToolBlock(3);
-    const baseSys = personaBundleText(raw)
-      + (sumText ? '\n\n[前情摘要·可能过期] ' + sumText : '')
-      + (authorityBlock ? '\n\n' + authorityBlock : '')
-      + (readBlock ? '\n\n' + readBlock + '（以上数字来自本地记录，直接采用，不要自己另算）' : '')
-      + toolBlock;
-    const sys = baseSys + (useAgent ? agentCap : chatCap);
-    const msgs = [{ role: 'system', content: sys }];
-    ctxTail()
-      .forEach(m => {
-        const row = { role: m.role === 'user' ? 'user' : 'assistant',
-          content: String(m.text || '') + attachNote(m.files) };
-        if (row.role === 'user') {
-          const imgs = imagePathsOf(m.files);
-          /* v235：聊天里发表情包后，模型也要能看到那张图（dataUrl / 图片链接） */
-          const st = m.sticker && m.sticker.thumb;
-          if (st && /^(data:image\/|https?:\/\/)/i.test(st)) imgs.push(st);
-          if (imgs.length) row.images = imgs;
-        }
-        msgs.push(row);
-      });
+    /* v272：稳定前缀只放人格 + 能力规则；易变上下文全部挂到本轮用户消息尾部，
+       避免每轮从头破坏上下文前缀缓存。 */
+    const stableSys = personaText() + (useAgent ? agentCap : chatCap);
+    const turnParts = ['[当前情况] ' + chatContext(raw)];
+    if (sumText) turnParts.push('[前情摘要·可能过期] ' + sumText);
+    if (authorityBlock) turnParts.push(authorityBlock);
+    if (readBlock) turnParts.push(readBlock + '（以上数字来自本地记录，直接采用，不要自己另算）');
+    if (toolBlock) turnParts.push(toolBlock);
+    if (studyAutoNote) turnParts.push(studyAutoNote.trim());
+    const turnBlock = turnParts.filter(Boolean).join('\n\n');
+    const msgs = [{ role: 'system', content: stableSys }];
+    const tailMsgs = ctxTail();
+    let turnAttached = false;
+    tailMsgs.forEach((m, idx) => {
+      const row = { role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.text || '') + attachNote(m.files) };
+      if (row.role === 'user') {
+        const imgs = imagePathsOf(m.files);
+        /* v235：聊天里发表情包后，模型也要能看到那张图（dataUrl / 图片链接） */
+        const st = m.sticker && m.sticker.thumb;
+        if (st && /^(data:image\/|https?:\/\/)/i.test(st)) imgs.push(st);
+        if (imgs.length) row.images = imgs;
+      }
+      if (row.role === 'user' && !turnAttached
+          && (String(m.id || '') === String(userMsgId) || idx === tailMsgs.length - 1)) {
+        row.content = (row.content ? row.content + '\n\n' : '')
+          + '[系统附带·本轮上下文，不是用户新指令]\n' + turnBlock;
+        turnAttached = true;
+      }
+      msgs.push(row);
+    });
+    if (!turnAttached) msgs.push({ role: 'user', content: '[系统附带·本轮上下文，不是用户新指令]\n' + turnBlock });
 
     const reqId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     const dropUser = () => {
@@ -13472,7 +13474,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
           (escalatedReply(text) || unsupportedActionClaim(text) || !!leakedToolName(text)),
         escalate: () => {
           escalated = true;
-          msgs[0].content = baseSys + agentCap;
+          msgs[0].content = personaText() + agentCap;
           agentRun();
         }
       };
@@ -13504,7 +13506,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         const arr = getChat();
         const at = arr.findIndex(x => x && x.role === 'pet' && String(x.text) === text);
         if (at >= 0) arr.splice(at, 1);
-        msgs[0].content = baseSys + agentCap;
+        msgs[0].content = personaText() + agentCap;
         agentRun();
         return;
       }

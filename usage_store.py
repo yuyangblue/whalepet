@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from pricing import deepseek_peak, usage_price
+from pricing import deepseek_peak, usage_price, cached_tokens_of
 
 
 class UsageStore:
@@ -49,8 +49,9 @@ class UsageStore:
             pt = int(usage.get('prompt_tokens') or 0)
             ct = int(usage.get('completion_tokens') or 0)
             tt = int(usage.get('total_tokens') or (pt + ct))
+            cached = cached_tokens_of(usage, pt)
         except Exception:
-            pt = ct = tt = 0
+            pt = ct = tt = cached = 0
         if pt <= 0 and ct <= 0 and tt <= 0:
             return self.summary()
         cost, known = (price_fn or self.price)(model, pt, ct, usage)
@@ -63,10 +64,11 @@ class UsageStore:
             for k in [k for k in days if k < cutoff]:
                 days.pop(k, None)
             rec = days.setdefault(today, {'prompt': 0, 'completion': 0, 'total': 0,
-                                          'calls': 0, 'cost': 0.0})
+                                          'cached': 0, 'calls': 0, 'cost': 0.0})
             rec['prompt'] += pt
             rec['completion'] += ct
             rec['total'] += tt
+            rec['cached'] = int(rec.get('cached') or 0) + cached
             rec['calls'] += 1
             rec['cost'] = round(float(rec.get('cost') or 0) + cost, 6)
             rec['priceKnown'] = bool(rec.get('priceKnown') or known)
@@ -87,11 +89,18 @@ class UsageStore:
         days = data['days']
         today_d = datetime.date.today()
         today = today_d.isoformat()
-        rec = days.get(today) or {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0,
-                                  'cost': 0.0, 'priceKnown': False}
+        rec = days.get(today) or {'prompt': 0, 'completion': 0, 'total': 0, 'cached': 0,
+                                  'calls': 0, 'cost': 0.0, 'priceKnown': False}
+
+        def _rate(cached, prompt):
+            try:
+                c, p = int(cached or 0), int(prompt or 0)
+                return round(c / p, 4) if p > 0 else 0.0
+            except Exception:
+                return 0.0
 
         def _empty():
-            return {'prompt': 0, 'completion': 0, 'total': 0, 'calls': 0,
+            return {'prompt': 0, 'completion': 0, 'total': 0, 'cached': 0, 'calls': 0,
                     'cost': 0.0, 'unpricedCalls': 0}
 
         week_start = (today_d - datetime.timedelta(days=6)).isoformat()
@@ -99,20 +108,26 @@ class UsageStore:
         week_known = False
         for k, v in days.items():
             if week_start <= k <= today and isinstance(v, dict):
-                for fld in ('prompt', 'completion', 'total', 'calls', 'unpricedCalls'):
+                for fld in ('prompt', 'completion', 'total', 'cached', 'calls', 'unpricedCalls'):
                     week[fld] += int(v.get(fld) or 0)
                 week['cost'] += float(v.get('cost') or 0)
                 week_known = week_known or bool(v.get('priceKnown'))
         week['cost'] = round(week['cost'], 4)
+        week['cacheHitRate'] = _rate(week.get('cached'), week.get('prompt'))
+        cached_today = int(rec.get('cached') or 0)
         return {'date': today, 'prompt': rec.get('prompt', 0), 'completion': rec.get('completion', 0),
-                'total': rec.get('total', 0), 'calls': rec.get('calls', 0),
+                'total': rec.get('total', 0), 'cached': cached_today,
+                'cacheHitRate': _rate(cached_today, rec.get('prompt', 0)),
+                'calls': rec.get('calls', 0),
                 'cost': round(float(rec.get('cost') or 0), 4), 'priceKnown': bool(rec.get('priceKnown')),
                 'unpricedCalls': int(rec.get('unpricedCalls') or 0),
                 'models': list(rec.get('models') or []),
                 'weekStart': week_start, 'weekEnd': today,
                 'week': week, 'weekPriceKnown': week_known,
                 'days': [{'date': k, 'prompt': v.get('prompt', 0), 'completion': v.get('completion', 0),
-                          'total': v.get('total', 0), 'calls': v.get('calls', 0),
+                          'total': v.get('total', 0), 'cached': int(v.get('cached') or 0),
+                          'cacheHitRate': _rate(v.get('cached'), v.get('prompt')),
+                          'calls': v.get('calls', 0),
                           'cost': round(float(v.get('cost') or 0), 4),
                           'unpricedCalls': int(v.get('unpricedCalls') or 0)}
                          for k, v in sorted(days.items())]}

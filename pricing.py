@@ -56,6 +56,34 @@ def deepseek_peak(when: Optional[datetime.datetime] = None) -> bool:
     return when.weekday() < 5 and ((9 <= when.hour < 12) or (14 <= when.hour < 18))
 
 
+def cached_tokens_of(usage: Dict[str, Any], prompt_tokens: int = 0) -> int:
+    """提取缓存命中输入 token，兼容 OpenAI 风格 details 与 DeepSeek 顶层字段。"""
+    if not isinstance(usage, dict):
+        return 0
+    cached = 0
+    details = usage.get('prompt_tokens_details')
+    if isinstance(details, dict):
+        try:
+            cached = int(details.get('cached_tokens') or 0)
+        except Exception:
+            cached = 0
+    if cached <= 0:
+        for key in ('prompt_cache_hit_tokens', 'cache_hit_tokens', 'cached_tokens'):
+            try:
+                val = int(usage.get(key) or 0)
+            except Exception:
+                val = 0
+            if val > 0:
+                cached = val
+                break
+    try:
+        pt = max(0, int(prompt_tokens or 0))
+    except Exception:
+        pt = 0
+    cached = max(0, cached)
+    return min(cached, pt) if pt else cached
+
+
 def deepseek_price(model: str, usage: Dict[str, Any], when: Optional[datetime.datetime] = None,
                    price_table: Optional[dict] = None, alias_table: Optional[dict] = None,
                    peak_fn: Optional[Callable] = None) -> Optional[float]:
@@ -75,14 +103,7 @@ def deepseek_price(model: str, usage: Dict[str, Any], when: Optional[datetime.da
         ct = int(usage.get('completion_tokens') or 0)
     except Exception:
         pt = ct = 0
-    details = usage.get('prompt_tokens_details')
-    cached = 0
-    if isinstance(details, dict):
-        try:
-            cached = int(details.get('cached_tokens') or 0)
-        except Exception:
-            cached = 0
-    cached = min(max(0, cached), max(0, pt))
+    cached = cached_tokens_of(usage, pt)
     miss = max(0, pt - cached)
     return cached / 1000000.0 * p['hit'] + miss / 1000000.0 * p['miss'] + ct / 1000000.0 * p['out']
 
