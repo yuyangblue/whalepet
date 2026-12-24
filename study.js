@@ -37,7 +37,10 @@
   let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject 按科目
   let SUBJECT = '';     // 错题/疑惑科目筛选
   let MK_KIND = '';     // ''=全部, mistake=错题, doubt=疑惑
+  let MK_CATEGORY = ''; // 分类筛选
+  let MK_TAG = '';      // 标签筛选
   let MK_ADD_KIND = 'mistake';
+  const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', '记忆', '其他'];
   let TODO_SORT = 'time-asc'; // 待办排序：time-asc / time-desc / default
   let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
   let FOCUS_PLAN_ID = '';
@@ -609,12 +612,15 @@
     const cks = S.checkinTasks || [];
     let html = `<div class="card"><h2>新增打卡习惯</h2>
       <div class="row"><input id="ck-name" class="grow" placeholder="如 每天背单词"><button class="btn pri" id="ck-add">添加</button></div></div>`;
-    html += `<div class="card"><h2>每日打卡 <span class="hint">${cks.filter(c => c.done).length}/${cks.length} 今天已打</span></h2>`;
+    html += `<div class="card"><h2>每日打卡 <span class="hint">${cks.filter(c => c.done).length}/${cks.length} 今天已打 · 点「专注」进入打卡专注模式并跳到专注页</span></h2>`;
     html += cks.length ? cks.map(c => `<div class="item${c.done ? ' done' : ''}">
       <button class="chk${c.done ? ' on' : ''}" data-op="ck-mark" data-id="${esc(c.id)}">✓</button>
       <div class="body"><div class="t">${esc(c.name)}</div>
-        <div class="meta"><span class="tag${c.streak ? ' ok' : ''}">连续 ${c.streak} 天</span><span>累计 ${c.total} 天</span><span>始于 ${esc(c.since)}</span></div>
-      </div><div class="ops"><button class="btn sm danger" data-op="ck-del" data-id="${esc(c.id)}">删</button></div></div>`).join('')
+        <div class="meta"><span class="tag${c.streak ? ' ok' : ''}">连续 ${c.streak} 天</span><span>累计 ${c.total} 天</span><span>始于 ${esc(c.since)}</span>
+          ${c.done ? '<span class="tag ok">今天已打</span>' : '<span class="tag">今天待打卡</span>'}</div>
+      </div><div class="ops">
+        <button class="btn sm" data-op="ck-focus" data-id="${esc(c.id)}" title="以这个打卡习惯开始正计时专注（打卡模式），并跳到专注页">专注</button>
+        <button class="btn sm danger" data-op="ck-del" data-id="${esc(c.id)}">删</button></div></div>`).join('')
       : `<div class="empty">还没有打卡习惯，上面加一个</div>`;
     html += `</div>`;
     $('#view').innerHTML = html;
@@ -629,6 +635,21 @@
       const r = await apply('checkin_mark', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
+    $$('[data-op="ck-focus"]').forEach(b => b.onclick = async () => {
+      const c = cks.find(x => x.id === b.dataset.id);
+      const x = await applyQuiet('focus_start', { ck_id: b.dataset.id, countup: true });
+      if (x && x.ok) {
+        setFocusPlan('');
+        toast(x.summary || ('开始打卡专注「' + (c ? c.name : '') + '」'));
+        await refresh();
+        switchView('focus');
+      } else if (x && x.code === 'E_RUNNING') {
+        toast('已有一轮专注在进行');
+        switchView('focus');
+      } else {
+        toast((x && (x.err || x.summary)) || '开始打卡专注失败');
+      }
+    });
     $$('[data-op="ck-del"]').forEach(b => b.onclick = async () => {
       if (!confirm('删掉这个打卡习惯？历史打卡记录也会一起删。')) return;
       const r = await apply('checkin_delete', { id: b.dataset.id });
@@ -636,9 +657,18 @@
     });
   }
 
-  // ---------- 视图 4：错题与疑惑 ----------
+  // ---------- 视图 4：错题与疑惑（标签/分类/详情/编辑） ----------
   function mistakeKind(m) { return m && m.kind === 'doubt' ? 'doubt' : 'mistake'; }
   function mistakeKindLabel(m) { return mistakeKind(m) === 'doubt' ? '疑惑' : '错题'; }
+  function mistakeCategory(m) { return (m && m.category) || '未分类'; }
+  function mistakeTags(m) { return Array.isArray(m && m.tags) ? m.tags : []; }
+  function mkCatOptions(selected) {
+    const list = Array.from(new Set(MK_CATEGORY_DEFAULTS.concat(selected ? [selected] : [])));
+    return list.map(c => `<option value="${esc(c)}"></option>`).join('');
+  }
+  function mkTagsHtml(tags) {
+    return tags.length ? `<div class="mk-tags">${tags.map(t => `<span class="mk-tag">#${esc(t)}</span>`).join('')}</div>` : '';
+  }
   function renderMistake() {
     const all = S.mistakes || [];
     const active = all.filter(m => !m.archived);
@@ -646,29 +676,50 @@
     const nDou = active.filter(m => mistakeKind(m) === 'doubt').length;
     const nArch = all.filter(m => m.archived).length;
     const subjects = Array.from(new Set(all.map(m => m.subject))).sort();
-    const list = all.filter(m => (!MK_KIND || mistakeKind(m) === MK_KIND) && (!SUBJECT || m.subject === SUBJECT));
+    const categories = Array.from(new Set(all.map(m => mistakeCategory(m)))).sort((a, b) => {
+      if (a === '未分类') return 1; if (b === '未分类') return -1; return a.localeCompare(b, 'zh');
+    });
+    const allTags = Array.from(new Set(all.reduce((acc, m) => acc.concat(mistakeTags(m)), []))).sort((a, b) => a.localeCompare(b, 'zh'));
+    const list = all.filter(m => (!MK_KIND || mistakeKind(m) === MK_KIND)
+      && (!SUBJECT || m.subject === SUBJECT)
+      && (!MK_CATEGORY || mistakeCategory(m) === MK_CATEGORY)
+      && (!MK_TAG || mistakeTags(m).indexOf(MK_TAG) >= 0));
     const addDoubt = MK_ADD_KIND === 'doubt';
+    const filtering = !!(MK_KIND || SUBJECT || MK_CATEGORY || MK_TAG);
     let html = `<div class="card"><h2>记一条错题或疑惑</h2>
       <div class="row"><span class="chips" style="margin:0"><span class="chip${!addDoubt ? ' on' : ''}" data-add-kind="mistake">错题</span><span class="chip${addDoubt ? ' on' : ''}" data-add-kind="doubt">疑惑</span></span>
         <input id="mk-subject" style="width:120px" placeholder="科目"><input id="mk-text" class="grow" placeholder="${addDoubt ? '哪里没弄懂/卡在哪' : '题目/错在哪'}"><button class="btn pri" id="mk-add">记下</button></div>
-      <div class="row" style="margin-top:8px"><input id="mk-why" class="grow" placeholder="${addDoubt ? '我的疑问/想查什么（可选）' : '原因 / 正确思路（可选）'}"></div>
-      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}</div></div>`;
-    html += `<div class="card"><h2>错题与疑惑 <span class="hint">${nMis} 道错题 · ${nDou} 条疑惑在复习 · ${nArch} 道已记住</span></h2>
+      <div class="row" style="margin-top:8px">
+        <input id="mk-why" class="grow" placeholder="${addDoubt ? '我的疑问/想查什么（可选）' : '原因 / 正确思路（可选）'}">
+        <input id="mk-category" list="mk-cat-list" style="width:130px" placeholder="分类（可选）">
+        <datalist id="mk-cat-list">${mkCatOptions('')}</datalist>
+        <input id="mk-tags" style="width:230px" placeholder="标签，逗号分隔（如 极限,易错）">
+      </div>
+      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}填了分类/标签后可按它们筛选，点条目可看详情、编辑。</div></div>`;
+    html += `<div class="card"><h2>错题与疑惑 <span class="hint">${nMis} 道错题 · ${nDou} 条疑惑在复习 · ${nArch} 道已记住${filtering ? ' · 当前筛出 ' + list.length + ' 条' : ''}</span></h2>
       <div class="chips"><span class="chip${!MK_KIND ? ' on' : ''}" data-kind="">全部</span><span class="chip${MK_KIND === 'mistake' ? ' on' : ''}" data-kind="mistake">错题 ${nMis}</span><span class="chip${MK_KIND === 'doubt' ? ' on' : ''}" data-kind="doubt">疑惑 ${nDou}</span></div>
-      <div class="chips" style="margin-top:0"><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部科目</span>${subjects.map(s =>
-        `<span class="chip${SUBJECT === s ? ' on' : ''}" data-sub="${esc(s)}">${esc(s)}</span>`).join('')}</div>`;
+      <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">科目</span><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部</span>${subjects.map(s =>
+        `<span class="chip${SUBJECT === s ? ' on' : ''}" data-sub="${esc(s)}">${esc(s)}</span>`).join('')}</div>
+      <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">分类</span><span class="chip${!MK_CATEGORY ? ' on' : ''}" data-cat="">全部</span>${categories.map(c =>
+        `<span class="chip${MK_CATEGORY === c ? ' on' : ''}" data-cat="${esc(c)}">${esc(c)}</span>`).join('')}</div>
+      <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">标签</span><span class="chip${!MK_TAG ? ' on' : ''}" data-tag="">全部</span>${allTags.length ? allTags.map(t =>
+        `<span class="chip${MK_TAG === t ? ' on' : ''}" data-tag="${esc(t)}">#${esc(t)}</span>`).join('') : '<span class="muted">还没有标签</span>'}</div>`;
     html += list.length ? list.map(m => {
-      const kind = mistakeKind(m), label = mistakeKindLabel(m);
+      const kind = mistakeKind(m), label = mistakeKindLabel(m), tags = mistakeTags(m);
       return `<div class="item${m.archived ? ' done' : ''}">
-        <div class="body"><div class="t">${esc(m.text)}</div>
-          ${m.why ? `<div class="muted" style="margin-top:3px">${esc(m.why)}</div>` : ''}
+        <div class="body mk-body" data-op="mk-open" data-id="${esc(m.id)}" role="button" tabindex="0" title="点开看详情">
+          <div class="t">${esc(m.text)}</div>
+          ${m.why ? `<div class="muted mk-why">${esc(m.why)}</div>` : ''}
           <div class="meta"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span><span class="tag">${esc(m.subject)}</span>
+            <span class="tag cat">${esc(mistakeCategory(m))}</span>
             ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
             <span>第 ${m.stage} 档 · 过了 ${m.hits} 次</span></div>
+          ${mkTagsHtml(tags)}
         </div><div class="ops">
           ${m.archived ? '' : `<button class="btn sm" data-op="mk-review" data-id="${esc(m.id)}">过一遍</button>`}
+          <button class="btn sm" data-op="mk-detail" data-id="${esc(m.id)}">详情</button>
           <button class="btn sm danger" data-op="mk-del" data-id="${esc(m.id)}">删</button></div></div>`;
-    }).join('') : `<div class="empty">${all.length ? '这个筛选下还没有记录' : '还没有错题或疑惑'}</div>`;
+    }).join('') : `<div class="empty">${all.length ? (filtering ? '这个筛选下还没有记录' : '还没有错题或疑惑') : '还没有错题或疑惑'}</div>`;
     html += `</div>`;
     $('#view').innerHTML = html;
     $$('.chip[data-add-kind]').forEach(c => c.onclick = () => {
@@ -680,17 +731,30 @@
     });
     $('#mk-add').onclick = async () => {
       const subject = $('#mk-subject').value.trim(), text = $('#mk-text').value.trim(), why = $('#mk-why').value.trim();
+      const category = $('#mk-category').value.trim(), tags = $('#mk-tags').value.trim();
       if (!text) { toast(MK_ADD_KIND === 'doubt' ? '先写清哪里没弄懂' : '先写清是哪道题'); return; }
-      const r = await apply('mistake_add', { subject, text, why, item_kind: MK_ADD_KIND });
+      const r = await apply('mistake_add', { subject, text, why, category, tags, item_kind: MK_ADD_KIND });
       if (r.ok) {
-        $('#mk-text').value = ''; $('#mk-why').value = '';
+        $('#mk-text').value = ''; $('#mk-why').value = ''; $('#mk-category').value = ''; $('#mk-tags').value = '';
         MK_KIND = '';
         if (SUBJECT && SUBJECT !== (subject || '未分类')) SUBJECT = '';
+        if (MK_CATEGORY && MK_CATEGORY !== ((category || '').trim() || '未分类')) MK_CATEGORY = '';
+        if (MK_TAG && tags.toUpperCase().indexOf(MK_TAG.toUpperCase()) < 0 && tags.indexOf(MK_TAG) < 0) MK_TAG = '';
         toast(r.summary); await refresh();
       } else if (r) toast(r.err || r.summary || '没记上');
     };
     $$('.chip[data-kind]').forEach(c => c.onclick = () => { MK_KIND = c.dataset.kind; renderMistake(); });
     $$('.chip[data-sub]').forEach(c => c.onclick = () => { SUBJECT = c.dataset.sub; renderMistake(); });
+    $$('.chip[data-cat]').forEach(c => c.onclick = () => { MK_CATEGORY = c.dataset.cat; renderMistake(); });
+    $$('.chip[data-tag]').forEach(c => c.onclick = () => { MK_TAG = c.dataset.tag; renderMistake(); });
+    $$('[data-op="mk-open"], [data-op="mk-detail"]').forEach(el => {
+      const open = e => {
+        if (e) { e.stopPropagation(); if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); }
+        openMistakeDetail(el.dataset.id);
+      };
+      el.onclick = open;
+      if (el.dataset.op === 'mk-open') el.onkeydown = open;
+    });
     $$('[data-op="mk-review"]').forEach(b => b.onclick = async () => {
       const r = await apply('mistake_review', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
@@ -702,6 +766,64 @@
       const r = await apply('mistake_delete', { id: b.dataset.id });
       if (r.ok) { toast(r.summary); await refresh(); }
     });
+  }
+  function openMistakeDetail(id) {
+    const m = (S.mistakes || []).find(x => x.id === id);
+    if (!m) { toast('这条记录找不到了'); return; }
+    const kind = mistakeKind(m), label = mistakeKindLabel(m), tags = mistakeTags(m);
+    const status = m.archived ? '<span class="tag ok">已记住</span>'
+      : `<span class="tag${m.due ? ' warn' : ''}">${m.due ? '今天该过' : (m.next ? esc(m.next) + ' 再过' : '待排')}</span>`;
+    modal(`<h3>${label}详情</h3>
+      <div class="mk-detail-hero"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span>
+        <span class="tag">${esc(m.subject || '未分类')}</span><span class="tag cat">${esc(mistakeCategory(m))}</span>${status}</div>
+      <div class="field"><label>${kind === 'doubt' ? '疑惑内容' : '题目 / 错处'}</label><div class="mk-detail-block">${esc(m.text || '')}</div></div>
+      <div class="field"><label>${kind === 'doubt' ? '疑问 / 卡点' : '错因 / 正确思路'}</label><div class="mk-detail-block${m.why ? '' : ' muted'}">${m.why ? esc(m.why) : '还没写'}</div></div>
+      <div class="field"><label>标签</label><div class="mk-detail-tags">${tags.length ? tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('') : '<span class="muted">暂无标签</span>'}</div></div>
+      <div class="field"><label>复习进度</label><div class="mk-detail-progress"><span>第 ${Number(m.stage) || 0} 档</span><span>过了 ${Number(m.hits) || 0} 次</span>${m.next ? `<span>下次 ${esc(m.next)}</span>` : ''}${m.at ? `<span>记于 ${esc(String(m.at).slice(0, 10))}</span>` : ''}${m.lastAt ? `<span>上次 ${esc(String(m.lastAt).replace('T', ' ').slice(0, 16))}</span>` : ''}</div></div>
+      <div class="foot mk-detail-foot">
+        ${m.archived ? '' : '<button class="btn" id="mkd-review">过一遍</button>'}
+        <button class="btn" id="mkd-edit">编辑</button>
+        <button class="btn danger" id="mkd-del">删除</button>
+        <button class="btn" id="mkd-close">关闭</button></div>`);
+    $('#mkd-close').onclick = closeModal;
+    $('#mkd-edit').onclick = () => openMistakeEdit(id);
+    $('#mkd-del').onclick = async () => {
+      if (!confirm('删掉这条' + label + '？')) return;
+      const r = await apply('mistake_delete', { id });
+      if (r.ok) { closeModal(); toast(r.summary); await refresh(); }
+    };
+    if ($('#mkd-review')) $('#mkd-review').onclick = async () => {
+      const r = await apply('mistake_review', { id });
+      if (r.ok) { toast(r.summary); await refresh(); openMistakeDetail(id); }
+    };
+  }
+  function openMistakeEdit(id) {
+    const m = (S.mistakes || []).find(x => x.id === id);
+    if (!m) { toast('这条记录找不到了'); return; }
+    const kind = mistakeKind(m), label = mistakeKindLabel(m), tags = mistakeTags(m);
+    modal(`<h3>编辑${label}</h3>
+      <div class="f2"><div class="field"><label>类型</label><select id="mke-kind">
+          <option value="mistake"${kind === 'mistake' ? ' selected' : ''}>错题</option>
+          <option value="doubt"${kind === 'doubt' ? ' selected' : ''}>疑惑</option></select></div>
+        <div class="field"><label>科目</label><input id="mke-subject" value="${esc(m.subject || '')}" placeholder="未分类"></div></div>
+      <div class="f2"><div class="field"><label>分类</label><input id="mke-cat" list="mke-cat-list" value="${esc(m.category || '')}" placeholder="未分类"><datalist id="mke-cat-list">${mkCatOptions(m.category || '')}</datalist></div>
+        <div class="field"><label>标签（逗号分隔）</label><input id="mke-tags" value="${esc(tags.join(', '))}" placeholder="如 极限, 易错"></div></div>
+      <div class="field"><label>${kind === 'doubt' ? '疑惑内容' : '题目 / 错处'}</label><textarea id="mke-text" placeholder="写清内容">${esc(m.text || '')}</textarea></div>
+      <div class="field"><label>${kind === 'doubt' ? '疑问 / 想查什么（可选）' : '错因 / 正确思路（可选）'}</label><textarea id="mke-why" placeholder="可选">${esc(m.why || '')}</textarea></div>
+      <div class="foot"><button class="btn" id="m_cancel">取消</button><button class="btn pri" id="m_ok">保存修改</button></div>`);
+    $('#m_cancel').onclick = closeModal;
+    $('#m_ok').onclick = async () => {
+      const text = $('#mke-text').value.trim();
+      if (!text) { toast('内容不能空着'); return; }
+      const r = await apply('mistake_update', {
+        id, text, why: $('#mke-why').value.trim(),
+        subject: $('#mke-subject').value.trim() || '未分类',
+        item_kind: $('#mke-kind').value, category: $('#mke-cat').value.trim(),
+        tags: $('#mke-tags').value.trim()
+      });
+      if (r.ok) { toast(r.summary || '已保存'); await refresh(); openMistakeDetail(id); }
+      else if (r) toast(r.err || r.summary || '保存失败');
+    };
   }
 
   // ---------- 视图 5：专注与统计（任务关联 + 计时 + 结束反馈） ----------
@@ -1002,7 +1124,10 @@
     let html = '';
     if (live) {
       const livePlan = live.planId ? byDateFlat(live.planId) : null;
-      const liveTodo = live.id ? (S.todos || []).find(t => t.id === live.id) : null;
+      const liveTodo = live.kind !== 'ck' && live.id ? (S.todos || []).find(t => t.id === live.id) : null;
+      const liveCheckin = live.kind === 'ck'
+        ? (S.checkinTasks || []).find(c => c.id === (live.todoId || live.id)) : null;
+      const isCk = live.kind === 'ck';
       const up = fxIsCountup(live);
       const paused = !!(live.paused || live.status === 'paused');
       const shown = up ? fxElapsedSec(live) : fxRemain(live);
@@ -1010,20 +1135,21 @@
       const pct = !up && total ? Math.max(0, Math.min(100, (1 - shown / total) * 100)) : 0;
       fxDraft = resultDraft('live:' + live.at, live.result);
       if (!FX_ENDING && FX_AUTO_AT && FX_AUTO_AT !== live.at) FX_AUTO_AT = 0;
-      html += `<div class="card fx-card fx-running"><h2>专注中 <span class="hint">${paused ? '已暂停，点「继续」接着计时' : (up ? '正计时中，不暂停会一直累计' : '正在计时')}${live.kind === 'plan' ? ' · 学习计划' : ''}</span></h2>
+      html += `<div class="card fx-card fx-running"><h2>专注中 <span class="hint">${paused ? '已暂停，点「继续」接着计时' : (up ? '正计时中，不暂停会一直累计' : '正在计时')}${live.kind === 'plan' ? ' · 学习计划' : (isCk ? ' · 打卡专注' : '')}</span></h2>
         <div class="fx-layout">
           <div class="fx-clock">
             <div class="fx-count" id="fc-countdown">${fmtMMSS(shown)}</div>
             ${up ? '' : `<div class="bar fx-bar"><i id="fc-progress" style="width:${pct.toFixed(1)}%"></i></div>`}
-            <div class="meta"><span class="tag">${esc(live.todo || '自由专注')}</span>${up ? `<span>正计时${paused ? '已暂停' : '中'}</span>` : `<span>本轮 ${esc(String(live.minutes || Math.round(total / 60)))} 分钟</span>`}${paused ? '<span class="tag warn">已暂停</span>' : ''}</div>
+            <div class="meta"><span class="tag">${esc(live.todo || '自由专注')}</span>${up ? `<span>正计时${paused ? '已暂停' : '中'}</span>` : `<span>本轮 ${esc(String(live.minutes || Math.round(total / 60)))} 分钟</span>`}${paused ? '<span class="tag warn">已暂停</span>' : ''}${isCk ? '<span class="tag warn">打卡模式</span>' : ''}</div>
             <div class="row" style="margin-top:12px">
               <button class="btn" id="fx-pause">${paused ? '继续' : '暂停'}</button>
-              <button class="btn pri" id="fx-stop">结束专注</button>
+              <button class="btn pri" id="fx-stop">${isCk ? '结束并打卡' : '结束专注'}</button>
+              ${isCk ? '<button class="btn" id="fx-stop-lite" title="只记录专注时长，不给打卡习惯打今天的卡">只结束不打卡</button>' : ''}
             </div>
-            <div class="muted" style="margin-top:8px">正计时不暂停就一直往上加，可随时暂停或结束；结束会按实际专注时长记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。</div>
+            <div class="muted" style="margin-top:8px">${isCk ? '本轮是「打卡专注」：点「结束并打卡」会按实际时长记进专注统计，并顺手打上今天的卡；「只结束不打卡」只记时长。' : `正计时不暂停就一直往上加，可随时暂停或结束；结束会按实际专注时长记进专注统计${live.kind === 'plan' ? '和任务记录' : ''}里。`}</div>
           </div>
           <div class="fx-task${livePlan ? '' : ' fx-task-lite'}">
-            <div class="fx-plan-kicker">${livePlan ? '正在学的计划' : (liveTodo ? '本轮待办' : '本轮专注')}</div>
+            <div class="fx-plan-kicker">${livePlan ? '正在学的计划' : (isCk ? '本轮打卡' : (liveTodo ? '本轮待办' : '本轮专注'))}</div>
             ${livePlan ? `<div class="fx-task-title">${esc(planLabel(livePlan))}</div>
               ${planMetaLine(livePlan, today)}
               <div class="fx-plan-content">
@@ -1033,6 +1159,10 @@
               <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(livePlan)}</span></div>
               ${planStageList(livePlan, 'fx-stage', false)}
               <div class="muted" style="margin-top:8px">打勾会立刻记录完成时间，并写进任务记录。</div>`
+              : liveCheckin ? `<div class="fx-task-title">${esc(liveCheckin.name)}</div>
+                <div class="meta"><span class="tag${liveCheckin.done ? ' ok' : ''}">${liveCheckin.done ? '今天已打卡' : '今天待打卡'}</span><span class="tag">连续 ${Number(liveCheckin.streak) || 0} 天</span><span>累计 ${Number(liveCheckin.total) || 0} 天</span></div>
+                <div class="muted" style="margin-top:10px">这是「打卡专注」：结束后点「结束并打卡」，会把这轮专注时长记下来，并顺手打上今天的卡；也可以先去打卡页。</div>
+                <div class="row" style="margin-top:10px"><button class="btn sm" id="fx-go-checkin">去打卡页</button></div>`
               : liveTodo ? `<div class="fx-task-title">${esc(liveTodo.text || live.todo || '')}</div>
                 <div class="meta">${todoDateTime(liveTodo).day ? `<span class="tag">${esc(todoDateTime(liveTodo).day)}</span>` : ''}${todoDateTime(liveTodo).hm ? `<span>${esc(todoDateTime(liveTodo).hm)}</span>` : ''}<span class="tag ok">待办专注中</span></div>
                 <div class="muted" style="margin-top:10px">本轮从待办开始，结束后回待办列表勾完成即可；下方可以顺手记下成果。</div>`
@@ -1086,11 +1216,13 @@
     html += `<div class="card"><h2>今天的专注轮次 <span class="hint">${rounds.length} 轮 · 按实际专注时长记录</span></h2>`;
     html += rounds.length ? rounds.map(r => {
       const rp = r.planId ? byDateFlat(r.planId) : null;
+      const isCk = r.kind === 'ck';
       const hasRes = hasFocusResult(r.result);
       return `<div class="item"><div class="body">
-        <div class="t">${esc(r.todo || '自由专注')}${rp ? ' <span class="tag">学习计划</span>' : ''}</div>
+        <div class="t">${esc(r.todo || '自由专注')}${rp ? ' <span class="tag">学习计划</span>' : ''}${isCk ? ' <span class="tag warn">打卡</span>' : ''}</div>
         <div class="meta"><span class="tag">${fmtDur(r.sec, r.min)}</span>
           ${rp ? `<button class="btn sm" data-op="fx-open-plan" data-id="${esc(rp.id)}">看任务</button>` : ''}
+          ${isCk ? '<button class="btn sm" data-op="fx-open-checkin">去打卡页</button>' : ''}
           <button class="btn sm" data-op="fx-result-edit" data-at="${esc(String(r.at))}">${hasRes ? '改成果' : '记成果'}</button></div>
         ${focusRoundResultHtml(r)}
         </div></div>`;
@@ -1108,7 +1240,9 @@
           : await apply('focus_pause', { at: live.at });
         if (x && x.ok) { toast(paused ? '继续专注，正计时接着走' : '已暂停，点「继续」接着计时'); await refresh(); }
       };
-      $('#fx-stop').onclick = () => stopFocus(live);
+      $('#fx-stop').onclick = () => stopFocus(live, live.kind === 'ck');
+      if ($('#fx-stop-lite')) $('#fx-stop-lite').onclick = () => stopFocus(live, false);
+      if ($('#fx-go-checkin')) $('#fx-go-checkin').onclick = () => switchView('checkin');
       if (fxDraft) bindResultEditor('fxres', fxDraft, async d => {
         const ok = await saveResultDraft('fxres', live.at, d, {});
         if (ok) await refresh();
@@ -1143,6 +1277,7 @@
       if (x && x.ok) { toast(x.summary || '已记录'); await refresh(); }
     });
     $$('[data-op="fx-open-plan"]').forEach(b => b.onclick = () => openPlanDetail(b.dataset.id));
+    $$('[data-op="fx-open-checkin"]').forEach(b => b.onclick = () => switchView('checkin'));
     $$('[data-op="fx-result-edit"]').forEach(b => b.onclick = () => openFocusResultEditor(b.dataset.at));
     $$('#view .fx-round-result img.fx-thumb').forEach(img => img.onclick = () =>
       previewResultImage(img.dataset.previewSrc || img.getAttribute('src')));
@@ -1154,10 +1289,12 @@
       }
     }
   }
-  async function stopFocus(live) {
+  async function stopFocus(live, markCheckin) {
     if (FX_ENDING || !live) return;
     FX_ENDING = true;
-    const btn = $('#fx-stop'); if (btn) btn.disabled = true;
+    const btn = $('#fx-stop'), lite = $('#fx-stop-lite');
+    if (btn) btn.disabled = true;
+    if (lite) lite.disabled = true;
     try {
       const draft = RESULT_DRAFTS['live:' + live.at];
       if (draft && draft.dirty) {
@@ -1166,15 +1303,28 @@
       }
       const r = await applyQuiet('focus_end', { at: live.at });
       if (r && r.ok) {
-        if (r.rec) await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
+        let extra = '';
+        if (r.rec) {
+          if (markCheckin) {
+            const dec = await applyQuiet('focus_decide', { action: 'done', at: r.rec.at });
+            if (dec && dec.ok) extra = '，' + (dec.summary || '打卡已打上');
+            else extra = '，打卡没打上' + (dec && dec.err ? '：' + dec.err : '');
+          } else {
+            await applyQuiet('focus_decide', { action: 'later', at: r.rec.at });
+          }
+        }
         const sec = Number((r.rec && r.rec.sec) != null ? r.rec.sec : (r.seconds || 0)) || 0;
-        toast('专注已记录' + (sec > 0 ? '（' + fmtDur(sec, Math.floor(sec / 60)) + '）' : ''));
+        toast('专注已记录' + (sec > 0 ? '（' + fmtDur(sec, Math.floor(sec / 60)) + '）' : '') + extra);
         await refresh();
       } else if (r && (r.code === 'E_NO_ROUND' || r.code === 'E_NO_END' || r.code === 'E_STALE')) {
         await refresh();
       } else if (r) toast(r.err || '结束专注失败');
     } catch (e) { toast('结束专注失败，请稍后再试'); }
-    finally { FX_ENDING = false; if (btn) btn.disabled = false; }
+    finally {
+      FX_ENDING = false;
+      if (btn) btn.disabled = false;
+      if (lite) lite.disabled = false;
+    }
   }
   function updateFocusCountdown() {
     if (VIEW !== 'focus' || FX_ENDING) return;
@@ -1335,29 +1485,39 @@
   // ---------- 视图 7：AI 与外部接入 ----------
   function renderAI() {
     const base = S.apiBase || ('http://127.0.0.1:' + (S.port || 18761));
-    let html = `<div class="card"><h2>让 AI 帮你管学习计划</h2>
-      <p class="muted">学习平台和桌宠共用同一份数据。除了在桌宠里直接让模型排期，也可以让别的 AI（Cursor、Claude、GPT、豆包等）通过本机接口改计划。</p>
+    let html = `<div class="card"><h2>接口与 AI 接入</h2>
+      <p class="muted">学习平台和桌宠共用同一份数据。桌宠的模型可以只做简单提醒和陪伴（读「今日提醒」即可），不用根据笔记生成整份计划；所有功能也都能通过本机 REST / MCP 接口读写。</p>
       <div class="field" style="margin-top:12px"><label>MCP 地址（支持 MCP 的客户端直接挂这个）</label><div class="code">${esc(base)}/mcp</div></div>
       <div class="field"><label>本机 token（请求头 X-Study-Token，重置后旧的立即失效）</label><div class="code">${esc(TOKEN)}</div></div>
       <div class="row" style="margin-top:8px"><button class="btn" id="ai-export">导出计划 JSON</button><button class="btn" id="ai-import">粘贴导入计划</button><button class="btn" id="ai-skill">查看 AI 接入说明</button></div></div>`;
-    html += `<div class="card"><h2>接口速查</h2><div class="code">GET  ${esc(base)}/api/study/state     读取全部学习数据
+    html += `<div class="card"><h2>接口速查 <span class="hint">完整清单：GET /api/study/capabilities（REST + MCP 工具）</span></h2><div class="code">GET  ${esc(base)}/api/study/today     今日提醒汇总（待办/打卡/错题/计划/倒数日/课程/专注）
+GET  ${esc(base)}/api/study/state     读取全部学习数据
 GET  ${esc(base)}/api/study/review    只读学习计划（含小阶段 stages / 记录 records）
-POST ${esc(base)}/api/study/review/stage_add     给小阶段（id/text）
-POST ${esc(base)}/api/study/review/stage_toggle  打勾/取消小阶段（id/stage_id/done）
-POST ${esc(base)}/api/study/review/stage_delete  删小阶段（id/stage_id）
+POST ${esc(base)}/api/study/review/add|update|done|delete        学习计划增改/完成/删
+POST ${esc(base)}/api/study/review/plan|shift               让 AI 排计划 / 顺延逾期
+POST ${esc(base)}/api/study/review/stage_add|stage_toggle|stage_delete 小阶段
 GET  ${esc(base)}/api/study/todos     只读待办（含今天/逾期）
-GET  ${esc(base)}/api/study/checkins  只读打卡
-GET  ${esc(base)}/api/study/mistakes  只读错题与疑惑（?kind=mistake|doubt 筛选）
-GET  ${esc(base)}/api/study/courses   只读课表（含 weeks/rawWeek 周次；state 含 week1/currentWeek/term）
-GET  ${esc(base)}/api/study/goals     只读目标
-POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等）
+GET  ${esc(base)}/api/study/todo/detail?id=  待办详情（全部子项）
+POST ${esc(base)}/api/study/todo/add|update|done|delete          待办增改/完成/删
+POST ${esc(base)}/api/study/todo/entry_add|entry_toggle|entry_delete 待办子项
+GET  ${esc(base)}/api/study/checkins  只读打卡（?id= 看单个详情）
+POST ${esc(base)}/api/study/checkin/add|mark|rename|delete       打卡习惯
+POST ${esc(base)}/api/study/checkin/focus   用打卡习惯开始专注模式（正计时）
+GET  ${esc(base)}/api/study/mistakes  错题与疑惑（?kind=mistake|doubt&category=&tag=&q=&due=1）
+GET  ${esc(base)}/api/study/mistake/detail?id=  或 /api/study/mistakes/&lt;id&gt; 看详情
+POST ${esc(base)}/api/study/mistake/add|update|review|delete     错题/疑惑（可带 category/tags）
+GET  ${esc(base)}/api/study/focus     专注状态、今日轮次与成果
+POST ${esc(base)}/api/study/focus/start|pause|resume|end|cancel|result_save|decide
+GET  ${esc(base)}/api/study/courses|goals|dues|daylog             其他模块只读
+POST ${esc(base)}/api/study/apply     统一写入（带 op_id 幂等；也可直接走上面便捷路径）
 GET  ${esc(base)}/api/study/export    导出学习计划与待办
 POST ${esc(base)}/api/study/import    一键导入计划 JSON
-POST ${esc(base)}/mcp                 MCP（tools/list、tools/call）</div>
+POST ${esc(base)}/mcp                 MCP（tools/list、tools/call；含 study_today 等）
+GET  ${esc(base)}/api/study/capabilities  查看所有 REST 路径和 MCP 工具说明</div>
       <p class="muted" style="margin-top:10px">只监听 127.0.0.1，不联网；token 在桌宠「更多设置 → 学习平台接口」里可重置。</p></div>`;
     $('#view').innerHTML = html;
     $('#ai-skill').onclick = async () => {
-      const r = await fetch('/study_skill.md?v=9');
+      const r = await fetch('/study_skill.md?v=10');
       const txt = r.ok ? await r.text() : '（读取失败，请确认 study_skill.md 在程序目录里）';
       modal(`<h3>AI 接入说明（可直接复制给外部 AI）</h3>
         <div class="code" style="max-height:340px">${esc(txt)}</div>

@@ -592,7 +592,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v265'
+APP_VERSION = 'v266'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -899,17 +899,23 @@ AGENT_TOOLS += [
             'text': {'type': 'string', 'description': '哪道题/错在哪，或没弄懂的知识点/卡在哪'},
             'why': {'type': 'string', 'description': '错因（可选）或疑惑/想查什么（可选）'},
             'kind': {'type': 'string', 'enum': ['mistake', 'doubt'],
-                     'description': 'mistake=错题（默认），doubt=疑惑'}},
+                     'description': 'mistake=错题（默认），doubt=疑惑'},
+            'category': {'type': 'string', 'description': '分类（可选），如 概念/计算/审题/思路/公式/其他'},
+            'tags': {'type': 'array', 'items': {'type': 'string'},
+                     'description': '标签（可选，最多 8 个），如 ["极限","易错"]'}},
             'required': ['text']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_list',
         'description': ('看错题与疑惑本：一共几条、错题/疑惑各多少、今天该过几条、记住几条。'
-                        '用户问「错题本里有什么」「今天该复习什么」时用；due=true 只看今天该过的。'),
+                        '用户问「错题本里有什么」「今天该复习什么」时用；可按分类/标签筛，due=true 只看今天该过的。'),
         'parameters': {'type': 'object', 'properties': {
             'due': {'type': 'boolean', 'description': '只要今天该过的'},
             'subject': {'type': 'string', 'description': '按科目筛，可空'},
             'kind': {'type': 'string', 'enum': ['mistake', 'doubt'],
-                     'description': 'mistake=只看错题，doubt=只看疑惑，空=全部'}}}}},
+                     'description': 'mistake=只看错题，doubt=只看疑惑，空=全部'},
+            'category': {'type': 'string', 'description': '按分类筛，如 计算'},
+            'tag': {'type': 'string', 'description': '按标签筛，如 极限'},
+            'q': {'type': 'string', 'description': '按关键词搜内容/错因'}}}}},
     {'type': 'function', 'function': {
         'name': 'mistake_review',
         'description': ('用户过完一道错题或疑惑就调这个，推进到下一档间隔；翻满五遍自动归到「记住了」。'
@@ -1059,7 +1065,8 @@ AGENT_TOOLS += [
     {'type': 'function', 'function': {
         'name': 'review_plan_ai',
         'description': ('一次帮用户批量排多条复习计划，按科目+章节+日期自动去重。'
-                        '用户说「帮我把这周复习排一下/按艾宾浩斯给我排/这几章每天复习一点」时用；'
+                        '只有在用户明确说「帮我把这周复习排一下/按艾宾浩斯给我排/这几章每天复习一点」时才用；'
+                        '不要主动根据笔记/资料设计整份计划（日常只做简单提醒和陪伴）。'
                         '先结合 review_list 看已有安排，别排重复。写入会先弹确认卡。'),
         'parameters': {'type': 'object', 'properties': {
             'items': {'type': 'array', 'items': {'type': 'object', 'properties': {

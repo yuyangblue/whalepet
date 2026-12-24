@@ -123,6 +123,20 @@ textarea{resize:vertical;min-height:66px}
 .item .ops{display:flex;gap:5px;flex:none;align-self:center;flex-wrap:wrap;justify-content:flex-end}
 .plan-body{cursor:pointer;border-radius:7px;padding:1px 2px;transition:background .15s}
 .plan-body:hover{background:var(--blue2)}
+.mk-body{cursor:pointer;border-radius:8px;padding:2px 4px 3px;margin:-2px -4px -3px;transition:background .15s}
+.mk-body:hover{background:var(--blue2)}
+.mk-body:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.mk-why{margin-top:3px}
+.mk-filter-lb{font-size:11px;min-width:26px}
+.tag.cat{background:var(--line2);color:var(--tx2)}
+.mk-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.mk-tag{font-size:11px;line-height:1.35;padding:1px 7px;border-radius:5px;border:1px solid var(--line);color:var(--tx2);background:var(--panel)}
+.mk-detail-hero{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.mk-detail-block{white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.7;padding:10px 12px;border:1px solid var(--line2);border-radius:9px;background:var(--panel2)}
+.mk-detail-tags{display:flex;flex-wrap:wrap;gap:6px}
+.mk-detail-progress{display:flex;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--tx2)}
+.mk-detail-progress span{padding:3px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--line2)}
+.mk-detail-foot{flex-wrap:wrap}
 .note-one{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chk{width:19px;height:19px;flex:none;border:2px solid var(--line);border-radius:6px;background:var(--panel);margin-top:1px;display:grid;place-items:center;color:transparent;font-size:12px;transition:.15s}
 .chk:hover{border-color:var(--ok)}
@@ -296,6 +310,8 @@ textarea{resize:vertical;min-height:66px}
 .co-weekbar{align-items:center;margin-bottom:10px;flex-wrap:wrap}
 .pd-rec{flex-wrap:wrap}
 .pd-rec-result{flex-basis:100%;min-width:0;margin-top:2px}
+.fx-clock .row{flex-wrap:wrap;gap:8px}
+.fx-clock .row .btn{white-space:nowrap}
 .fx-result{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line2);text-align:left;border-radius:10px;transition:background .15s,outline-color .15s}
 .fx-result.fx-drag{outline:2px dashed var(--blue);outline-offset:4px;background:var(--blue2)}
 .fx-result.fx-busy{opacity:.72}

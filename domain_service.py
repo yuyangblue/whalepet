@@ -35,7 +35,7 @@ PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply'
             'todo_delete', 'todo_entry_add', 'todo_entry_toggle', 'todo_entry_delete',
             'due_add', 'due_update', 'due_delete',
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
-            'mistake_add', 'mistake_delete', 'mistake_review',
+            'mistake_add', 'mistake_update', 'mistake_delete', 'mistake_review',
             'checkin_add', 'checkin_mark', 'checkin_delete', 'checkin_rename',
             'schedule_add', 'schedule_update', 'schedule_delete',
             'goal_add', 'goal_update', 'goal_done', 'goal_delete',
@@ -220,6 +220,30 @@ def mistake_kind(v):
 
 def mistake_kind_label(v):
     return MISTAKE_KIND_LABELS.get(mistake_kind(v), '错题')
+
+
+def mistake_category(v):
+    """分类标签（单选，可空）：如 概念 / 计算 / 审题 / 思路 / 公式 / 其他，也允许自定义。"""
+    s = str(v or '').strip().lstrip('#').strip()
+    return s[:12]
+
+
+def mistake_tags(v):
+    """标签（多选，最多 8 个、每个 ≤12 字）；接受数组或逗号/#/空格分隔的字符串。"""
+    if isinstance(v, str):
+        raw = re.split(r'[\s,，;；#]+', v)
+    elif isinstance(v, (list, tuple, set)):
+        raw = list(v)
+    else:
+        raw = []
+    out = []
+    for x in raw:
+        s = str(x or '').strip().lstrip('#').strip()[:12]
+        if s and s not in out:
+            out.append(s)
+        if len(out) >= 8:
+            break
+    return out
 
 
 def mistake_due(items, day):
@@ -1600,9 +1624,23 @@ class DomainService:
         is_free = (free_raw is True or str(free_raw).strip().lower() in ('1', 'true', 'yes', 'on')) \
             if free_raw is not None else False
         plan_id = str(op.get('plan_id') or op.get('planId') or op.get('review_id') or '').strip()
-        if op.get('ck_id'):
-            ck = next((c for c in self._list('checkin_tasks')
-                       if str(c.get('id') or '') == str(op.get('ck_id'))), None)
+        ck_id = str(op.get('ck_id') or op.get('checkin_id') or '').strip()
+        ck_kw = str(op.get('ck_keyword') or op.get('checkin_keyword') or '').strip()
+        if ck_id or ck_kw:
+            cks = [c for c in self._list('checkin_tasks') if isinstance(c, dict)]
+            ck = None
+            if ck_id:
+                ck = next((c for c in cks if str(c.get('id') or '') == ck_id), None)
+            elif ck_kw:
+                exact = [c for c in cks if str(c.get('name') or '') == ck_kw]
+                part = [c for c in cks if ck_kw in str(c.get('name') or '')]
+                if len(exact) == 1:
+                    ck = exact[0]
+                elif len(exact) > 1 or len(part) > 1:
+                    return {'ok': False, 'code': 'E_CONFLICT',
+                            'err': '有好几个打卡都像「%s」，先说是哪一个' % ck_kw[:20]}
+                elif len(part) == 1:
+                    ck = part[0]
             if ck is None:
                 return {'ok': False, 'code': 'E_NOTFOUND', 'err': '这个打卡已经不在了'}
             bind_id, bind_text, bind_kind = str(ck.get('id')), str(ck.get('name') or ''), 'ck'
@@ -1636,7 +1674,7 @@ class DomainService:
                  'todoId': bind_id, 'kind': bind_kind, 'planId': bind_plan,
                  'status': 'running', 'endsAt': 0, 'left': 0, 'decision': ''}
             rev = self._save_live(r, 'focus_start', op.get('op_id'))
-            summary = ('开始专注「%s」（正计时）' % bind_text) if bind_text \
+            summary = (('开始打卡专注「%s」（正计时）' if bind_kind == 'ck' else '开始专注「%s」（正计时）') % bind_text) if bind_text \
                 else '开始自由专注（正计时）'
             return {'ok': True, 'id': bind_id, 'text': bind_text, 'minutes': 0,
                     'countup': True, 'mode': 'countup', 'elapsedMs': 0,
@@ -1651,8 +1689,8 @@ class DomainService:
              'status': 'running', 'endsAt': now_ms + mins * 60000,
              'left': mins * 60, 'decision': ''}
         rev = self._save_live(r, 'focus_start', op.get('op_id'))
-        summary = ('开始专注「%s」（%d 分钟）' % (bind_text, mins)) if bind_text \
-            else ('开始自由专注（%d 分钟）' % mins)
+        summary = ((('开始打卡专注「%s」（%d 分钟）' if bind_kind == 'ck' else '开始专注「%s」（%d 分钟）') % (bind_text, mins))
+                   if bind_text else ('开始自由专注（%d 分钟）' % mins))
         return {'ok': True, 'id': bind_id, 'text': bind_text, 'minutes': mins,
                 'at': now_ms, 'planId': bind_plan, 'kind': bind_kind,
                 'summary': summary, 'sync': self._live_sync(r, rev, 'focus_start')}
@@ -1798,6 +1836,33 @@ class DomainService:
         return {'ok': True, 'summary': '这一轮放下了',
                 'sync': self._live_sync({}, rev, 'focus_cancel')}
 
+    def _mark_checkin_for_focus(self, cid, op_id):
+        """打卡专注结束选「完成」时顺带打今天的卡；已打过不重复写。返回 (syncs, msg)。"""
+        items = self._list('checkin_tasks')
+        t = next((x for x in items if str(x.get('id') or '') == str(cid)), None)
+        if t is None:
+            return [], ''
+        tk = today_key()
+        days = t.get('days') if isinstance(t.get('days'), dict) else {}
+        if days.get(tk):
+            return [], '打卡「%s」今天已经打过了' % str(t.get('name') or '')
+        days[tk] = True
+        t['days'] = days
+        rev1 = self._save_domain('checkin_tasks', items, 'focus_checkin_done', op_id)
+        merged = {}
+        for x in items:
+            for k, v in (x.get('days') or {}).items():
+                if v:
+                    merged[k] = True
+        saved = self.store.replace_domain('checkins', merged, source='learn_apply',
+                                          action='focus_checkin_done',
+                                          note=str(op_id or '')[:40], bump=True)
+        rev2 = self._saved_rev(saved, '打卡汇总')
+        return [{'domain': 'checkin_tasks', 'items': items, 'rev': rev1,
+                 'touched': [t.get('id')], 'kind': 'focus_checkin_done'},
+                {'domain': 'checkins', 'items': merged, 'rev': rev2,
+                 'kind': 'focus_checkin_done'}], '打卡「%s」也打上了' % str(t.get('name') or '')
+
     def _op_focus_decide(self, op):
         action = str(op.get('action') or '')
         if action not in ('done', 'again', 'later'):
@@ -1837,9 +1902,17 @@ class DomainService:
                     trev = self._save_todos(items, 'focus_done', oid)
                     syncs.append({'domain': 'todos', 'items': items, 'rev': trev,
                                   'touched': [tid], 'kind': 'todo_done'})
+            elif tid and live.get('kind') == 'ck':
+                ck_syncs, ck_msg = self._mark_checkin_for_focus(tid, oid)
+                syncs.extend(ck_syncs)
             rev = self._save_live({}, 'focus_decide', oid)
             syncs.append(self._live_sync({}, rev, 'focus_decide'))
-            summary = ('好，把「%s」划掉了' % live.get('todo')) if live.get('todo') else '这轮完成了'
+            if live.get('kind') == 'ck':
+                summary = ('专注结束，' + ck_msg) if ck_msg else '这轮专注完成了'
+            elif live.get('todo'):
+                summary = '好，把「%s」划掉了' % live.get('todo')
+            else:
+                summary = '这轮完成了'
             return {'ok': True, 'action': action, 'summary': summary, 'sync': syncs}
         if action == 'again':
             now_ms = int(time.time() * 1000)
@@ -2417,24 +2490,74 @@ class DomainService:
     def _op_mistake_add(self, op):
         text = str(op.get('text') or '').strip()
         if not text:
-            msg = '得先说清是哪道题'
+            msg = '得先说清是哪道题或疑惑是什么'
             return {'ok': False, 'err': msg, 'summary': msg}
         subject = str(op.get('subject') or '').strip()[:12] or '未分类'
-        # apply 顶层的 kind 是操作名，条目类型用 item_kind（兼容 category/type 别名）
-        kind = mistake_kind(op.get('item_kind') or op.get('category') or op.get('type'))
+        # apply 顶层的 kind 是操作名，条目类型用 item_kind（兼容 type / 旧 category 别名）
+        raw_kind = op.get('item_kind') if op.get('item_kind') is not None else op.get('type')
+        raw_cat = op.get('mistake_category') if op.get('mistake_category') is not None else op.get('category')
+        if raw_kind in (None, '') and str(raw_cat or '').strip().lower() in (
+                'mistake', 'doubt', 'question', '错题', '疑惑', '疑问', '不会'):
+            kind = mistake_kind(raw_cat)
+            category = ''
+        else:
+            kind = mistake_kind(raw_kind)
+            category = mistake_category(raw_cat)
         label = mistake_kind_label(kind)
+        tags = mistake_tags(op.get('tags') if op.get('tags') is not None else op.get('tag'))
         tk = today_key()
         m = {'id': new_id('mk'), 'subject': subject, 'kind': kind, 'text': text[:200],
-             'why': str(op.get('why') or '').strip()[:120], 'stage': 0, 'hits': 0,
+             'why': str(op.get('why') or '').strip()[:120],
+             'category': category, 'tags': tags, 'stage': 0, 'hits': 0,
              'at': datetime.now().isoformat(timespec='milliseconds'),
              'next': mistake_next(0, tk)}
         items = self._list('mistakes')
         items.append(m)
         rev = self._save_domain('mistakes', items, 'mistake_add', op.get('op_id'))
-        summary = '记进%s本了（%s），%s 再来过一遍' % (label, subject, m['next'][5:])
+        catHint = (' · ' + category) if category else ''
+        summary = '记进%s本了（%s%s），%s 再来过一遍' % (label, subject, catHint, m['next'][5:])
         return {'ok': True, 'summary': summary,
-                'data': {'id': m['id'], 'kind': kind, 'kindLabel': label, 'next': m['next']},
+                'data': {'id': m['id'], 'kind': kind, 'kindLabel': label,
+                         'category': category, 'tags': tags, 'next': m['next']},
                 'sync': {'domain': 'mistakes', 'items': items, 'rev': rev, 'kind': 'mistake_add'}}
+
+    def _op_mistake_update(self, op):
+        mid = str(op.get('id') or '')
+        items = self._list('mistakes')
+        m = next((x for x in items if str(x.get('id') or '') == mid), None)
+        if m is None:
+            msg = '没找到这条记录'
+            return {'ok': False, 'code': 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        if 'text' in op:
+            text = str(op.get('text') or '').strip()
+            if not text:
+                msg = '内容不能空着'
+                return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
+            m['text'] = text[:200]
+        if 'why' in op:
+            m['why'] = str(op.get('why') or '').strip()[:120]
+        if 'subject' in op:
+            m['subject'] = str(op.get('subject') or '').strip()[:12] or '未分类'
+        raw_kind = op.get('item_kind') if op.get('item_kind') is not None else op.get('type')
+        if raw_kind is not None:
+            m['kind'] = mistake_kind(raw_kind)
+        if 'category' in op or 'mistake_category' in op:
+            raw_cat = op.get('mistake_category') if 'mistake_category' in op else op.get('category')
+            m['category'] = mistake_category(raw_cat)
+        if 'tags' in op or 'tag' in op:
+            m['tags'] = mistake_tags(op.get('tags') if 'tags' in op else op.get('tag'))
+        m['updatedAt'] = datetime.now().isoformat(timespec='milliseconds')
+        m['kind'] = mistake_kind(m.get('kind'))
+        rev = self._save_domain('mistakes', items, 'mistake_update', op.get('op_id'))
+        label = mistake_kind_label(m['kind'])
+        return {'ok': True, 'summary': '已更新这条%s' % label,
+                'data': {'id': m.get('id'), 'kind': m['kind'], 'kindLabel': label,
+                         'subject': m.get('subject') or '未分类',
+                         'category': mistake_category(m.get('category')),
+                         'tags': mistake_tags(m.get('tags')),
+                         'text': m.get('text') or '', 'why': m.get('why') or ''},
+                'sync': {'domain': 'mistakes', 'items': items, 'rev': rev,
+                         'kind': 'mistake_update'}}
 
     def _op_mistake_delete(self, op):
         mid = str(op.get('id') or '')

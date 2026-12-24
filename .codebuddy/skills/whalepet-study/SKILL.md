@@ -1,8 +1,8 @@
 ---
 name: whalepet-study
-description: 操作「鲸鱼娘」桌面宠物的学习平台（本机 HTTP + MCP）：学习计划与小阶段、待办、打卡、错题与疑惑、专注计时与专注成果（可选文字+图片）、课表、目标、学习日志、倒数日。当用户要查今天该复习什么、拆任务排计划、勾小阶段、记错题/疑惑/打卡/日志、待办直接开始专注、记录或修改专注成果、顺延逾期计划、导入导出计划 JSON 时使用。
-version: 1.2
-applies_to: 鲸鱼娘 v265 及以上
+description: 操作「鲸鱼娘」桌面宠物的学习平台（本机 HTTP + MCP）：学习计划与小阶段、待办与子项、打卡（含打卡专注模式）、错题与疑惑（分类/标签/详情/编辑）、专注计时与专注成果（可选文字+图片，图片可拖入）、课表、目标、学习日志、倒数日、今日提醒汇总。当用户要查今天提醒什么、记待办/错题/疑惑/打卡/日志、开始专注或打卡专注、记录或修改专注成果、查详情、顺延逾期计划、导入导出计划 JSON 时使用；模型默认只做简单提醒和陪伴，不需要根据笔记主动设计计划。
+version: 1.3
+applies_to: 鲸鱼娘 v266 及以上
 ---
 
 # 鲸鱼娘 · 学习平台（可移植版）
@@ -59,6 +59,7 @@ applies_to: 鲸鱼娘 v265 及以上
 
   ```bash
   curl -s http://127.0.0.1:18761/api/study/state -H "X-Study-Token: <token>"
+  curl -s http://127.0.0.1:18761/api/study/today -H "X-Study-Token: <token>"
   ```
 
 - **方式 C：完全没有本机访问权限**（网页版 AI、远程模型）
@@ -84,6 +85,8 @@ applies_to: 鲸鱼娘 v265 及以上
 
 ## 1. 能力边界（先读这段，少踩坑）
 
+- **模型默认只做提醒与陪伴**：先调 `study_today`（或 `GET /api/study/today`）拿今天的待办、未打卡、到期错题/疑惑、计划、倒数日、课程与专注状态，简单播报/提醒即可；**不需要根据用户笔记主动设计整份计划**。只有用户明确说「帮我排计划/拆阶段」时才走学习计划接口，按第 6 节规则排。
+- **接口齐全**：所有功能都有 REST 便捷路径和 MCP 工具；`GET /api/study/capabilities` 返回全部 REST 路径与 MCP 工具说明；写操作也可统一走 `POST /api/study/apply`（带 `op_id`）。
 - 一条**学习计划**（review）= 一个任务 = 某科目某章节的某一天。它下面可以挂**小阶段**（stages），逐项勾选，平台显示 `stageDone/stageTotal`。
 - 小阶段**没有自己的日期**。跨天的阶段（今天学、明天复习）必须各占一条计划。
 - 一条计划只有一个 `date`，`at` 只是提醒时间。
@@ -92,6 +95,10 @@ applies_to: 鲸鱼娘 v265 及以上
 ## 2. MCP（推荐）
 
 地址 `{apiBase}/mcp`，请求头带 `X-Study-Token`。JSON-RPC 2.0，支持 `initialize` / `tools/list` / `tools/call`。
+
+**今日提醒（轻量，推荐桌宠模型先用这个）**
+
+- `study_today`：无参数，返回 `date` / `hm` / `summary` 计数与 `reminders` 提醒列表，以及 `todos`（今天到期+逾期）、`reviews`（今天到期/逾期计划）、`checkins.pending`、`mistakes`（今天到期错题/疑惑，含 kind/category/tags）、`dues`（7 天内）、`courses`、`focus`。只提醒时读它即可，不必拉完整快照。
 
 **学习计划**
 
@@ -109,13 +116,15 @@ applies_to: 鲸鱼娘 v265 及以上
 
 每条计划会带 `stages=[{id,text,done,doneAt}]` 与 `records=[{at,type,text,...}]`（`stage_add` / `stage_done` / `stage_undo` / `stage_del` / `focus`），关联专注的时长也在 `records` 里。
 
-**待办**：`study_todo_list` / `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`。
+**待办**：`study_todo_list` / `study_todo_detail`（`id` 或 `keyword`，含全部子项与今天/逾期）/ `study_todo_add` / `study_todo_update` / `study_todo_done` / `study_todo_delete`；子项：`study_todo_entry_add`（`id`/`keyword` + `text`）/ `study_todo_entry_toggle`（+ `entry_id`，不传默认最后一条）/ `study_todo_entry_delete`（+ `entry_id`）。
 只写日期用 `date:"YYYY-MM-DD"`；有具体时间用 `at:"YYYY-MM-DDTHH:MM"`（`date` 留空），列表 `when` 返回完整时间。时间改错用 `study_todo_update`，别删了重加；改回只写日期用 `date:"YYYY-MM-DD", clear_at:true`；误点完成用 `study_todo_done` 传 `done:false`。界面排序：只写日期的排当天最前，有具体时间按时排，都没写的排最后。
 
-**打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete`
+**打卡**：`study_checkin_list` / `study_checkin_add` / `study_checkin_mark` / `study_checkin_rename` / `study_checkin_delete` / `study_checkin_focus`
+`study_checkin_focus`（`id` 或 `keyword`）开始「打卡专注模式」：正计时、绑定这个打卡习惯；结束后 `study_focus_end` 再 `study_focus_decide(action="done")` 会同时给今天打卡（已经打过不重复加天）；`action="later"` 则只记专注时长不打卡。界面上每个打卡习惯有「专注」按钮，点了自动开始并跳到专注页；专注页可点「去打卡页」跳回。
 
-**错题与疑惑**：`study_mistake_list` / `study_mistake_add`（`subject` / `text` / `why` / `kind`）/ `study_mistake_review` / `study_mistake_delete`
-`kind` 区分两类：`mistake`（做错的题，默认）或 `doubt`（没弄懂的疑惑）。两类共用同一本，按 1/3/7/15/30 天间隔复习；`study_mistake_list` 可按 `kind`、`subject`、`due:true` 筛选，返回每条 `kind` / `kindLabel`（错题/疑惑）和 `counts`（各类数量）；老数据没有 `kind` 一律按错题（`mistake`）处理。
+**错题与疑惑**：`study_mistake_list` / `study_mistake_detail`（`id`）/ `study_mistake_add`（`subject` / `text` / `why` / `kind` / `category` / `tags`）/ `study_mistake_update`（`id` + 要改的字段，保留复习进度）/ `study_mistake_review` / `study_mistake_delete`
+`kind` 区分两类：`mistake`（做错的题，默认）或 `doubt`（没弄懂的疑惑）。两类共用同一本，按 1/3/7/15/30 天间隔复习；`category` 是分类（单选，如 概念/计算/审题/思路/公式/记忆/其他，可自定义，空=未分类），`tags` 是标签数组（最多 8 个、每个 ≤12 字，如 `["极限","易错"]`）。
+`study_mistake_list` 可按 `kind`、`subject`、`category`、`tag`、`q`（关键词）、`due:true` 筛选，返回每条 `kind`/`kindLabel`/`category`/`tags` 和 `counts`（各类数量）；`study_mistake_detail` 返回完整字段与进度（`stage/hits/at/lastAt/updatedAt`）。老数据没有 `kind` 一律按错题、没有分类按「未分类」、没有标签按 `[]`。界面点条目可看详情/编辑/过一遍/删；支持按类型、科目、分类、标签筛选。
 
 **专注**：`study_focus_status` / `start` / `pause` / `resume` / `end` / `cancel` / `recall` / `result_save` / `decide`
 `start` 传 `plan_id` 绑学习计划（或 `id`/`keyword`/`text` 绑待办、`ck_id` 绑打卡、`free:true` 自由专注）；`countup:true` 正计时（忽略 `minutes`）。`end` 按实际经过秒数记 `sec`（暂停不计），关联计划时同步写进该计划 `records`。收尾用 `study_focus_decide`（`done`/`again`/`later`）。
@@ -134,11 +143,15 @@ applies_to: 鲸鱼娘 v265 及以上
 ## 3. REST
 
 ```
+GET  {apiBase}/api/study/capabilities 全部 REST 路径 + MCP 工具说明（接口清单）
+GET  {apiBase}/api/study/today        今日提醒汇总（?compact=1 只要 summary+reminders；/api/study/reminders 同）
 GET  {apiBase}/api/study/state        全部数据
 GET  {apiBase}/api/study/review       只读计划（含 stages、records、今日到期/逾期）
 GET  {apiBase}/api/study/todos        只读待办
-GET  {apiBase}/api/study/checkins     只读打卡
-GET  {apiBase}/api/study/mistakes     只读错题与疑惑（支持 ?kind=mistake|doubt&subject=...&due=1）
+GET  {apiBase}/api/study/todo/detail?id=  待办详情（全部子项/进展、今天/逾期）
+GET  {apiBase}/api/study/checkins     只读打卡（?id= 看单个详情；/api/study/checkin/detail?id= 同）
+GET  {apiBase}/api/study/mistakes     错题与疑惑（?kind=mistake|doubt&subject=&category=&tag=&q=&due=1）
+GET  {apiBase}/api/study/mistake/detail?id=  错题/疑惑详情；/api/study/mistakes/<id> 同
 GET  {apiBase}/api/study/courses      只读课表
 GET  {apiBase}/api/study/goals        只读目标
 GET  {apiBase}/api/study/dues         只读倒数日
@@ -147,13 +160,27 @@ GET  {apiBase}/api/study/focus        只读专注状态（含 focusRounds[].res
 POST {apiBase}/api/study/apply        统一写入 {"kind":...,"op_id":..., ...参数}
 POST {apiBase}/api/study/upload_image 上传专注成果图片 {"name":"图名","data":"data:image/jpeg;base64,..."}（≤6MB，支持 jpg/png/webp/gif）
 GET  {apiBase}/api/study/media/focus/<文件名>?token=...   读取已上传的成果图片
-POST {apiBase}/api/study/review/stage_add      {"id":"计划id","text":"看例题","op_id":"可选"}
-POST {apiBase}/api/study/review/stage_toggle   {"id":"计划id","stage_id":"阶段id","done":true}
-POST {apiBase}/api/study/review/stage_delete   {"id":"计划id","stage_id":"阶段id"}
-GET  {apiBase}/api/study/export       导出计划 JSON
-POST {apiBase}/api/study/import       导入 {"plan": {...}}
-POST {apiBase}/mcp                    MCP 入口
 ```
+
+**各模块 REST 便捷写入**（路径即操作，`op_id` 可省略；请求体是 JSON 参数对象，会返回和 `apply` 一样的 `{ok,summary,data,sync}`，完整清单见 `capabilities`）：
+
+```
+POST /api/study/review/add|update|done|delete|plan|shift
+POST /api/study/review/stage_add|stage_toggle|stage_delete
+POST /api/study/todo/add|update|done|delete
+POST /api/study/todo/entry_add|entry_toggle|entry_delete
+POST /api/study/checkin/add|mark|rename|delete|focus
+POST /api/study/mistake/add|update|review|delete
+POST /api/study/focus/start|pause|resume|end|cancel|recall|result_save|decide
+POST /api/study/course/add|update|delete
+POST /api/study/goal/add|update|done|delete
+POST /api/study/daylog/add
+POST /api/study/due/add|update|delete
+GET  /api/study/export       导出计划 JSON
+POST /api/study/import       导入 {"plan": {...}}
+POST /mcp                    MCP 入口
+```
+便捷路径里 `mistake/add|update` 可以直接用 `"kind":"mistake"|"doubt"`（路由会自动转 `item_kind`）；`/api/study/apply` 顶层 `kind` 是操作名，所以写 `"item_kind"`。`checkin/focus` 传 `{"id":"打卡id"}` 或 `{"keyword":"习惯名"}` 即可开始正计时打卡专注。
 
 失败统一返回 `{"ok":false,"code":"E_...","err":"中文说明","summary":"..."}`：
 
@@ -167,10 +194,10 @@ POST {apiBase}/mcp                    MCP 入口
 - `review_stage_add` / `review_stage_toggle` / `review_stage_delete`（字段同上）
 - `review_plan_ai`：`items`（批量去重）
 - `review_shift`：`days` / `only_overdue` / `ids` / `include_done`
-- `todo_add`：`text` + `date` 或 `at`；`todo_update`：`id`/`keyword` + 字段（`at:""` 或 `clear_at:true` 清时间，`date:""` 清日期）；`todo_done`：`id`/`keyword` + `done`；`todo_delete`
-- `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id`/`keyword` + `name`；`checkin_delete`：`id`
-- `mistake_add`：`subject`/`text`/`why` + `item_kind`（`mistake` 或 `doubt`，默认 `mistake`；REST `/api/study/apply` 里不能用 `kind`，因为顶层 `kind` 是操作名）；MCP `study_mistake_add` 用 `kind`，由 MCP 转成 `item_kind`；`mistake_review` / `mistake_delete`：`id`
-- `focus_start`：`minutes` 或 `countup:true`；绑定 `plan_id`（或 `planId`/`review_id`）/ `id`·`keyword`·`text`（待办）/ `ck_id`（打卡）/ `free:true`
+- `todo_add`：`text` + `date` 或 `at`；`todo_update`：`id`/`keyword` + 字段（`at:""` 或 `clear_at:true` 清时间，`date:""` 清日期）；`todo_done`：`id`/`keyword` + `done`；`todo_delete`；`todo_entry_add`：`id`/`keyword` + `text`；`todo_entry_toggle` / `todo_entry_delete`：`id`/`keyword` + `entry_id`（可省略=最后一条）
+- `checkin_add`：`name`；`checkin_mark`：`id`；`checkin_rename`：`id`/`keyword` + `name`；`checkin_delete`：`id`；打卡专注用 `focus_start` 传 `ck_id`（或 `checkin_id`/`ck_keyword`）+ `countup:true`，或直接 `POST /api/study/checkin/focus`；`focus_decide(done)` 会顺带打卡
+- `mistake_add`：`subject`/`text`/`why`/`category`/`tags` + `item_kind`（`mistake` 或 `doubt`，默认 `mistake`；REST `/api/study/apply` 里不能用 `kind`，因为顶层 `kind` 是操作名；`/api/study/mistake/add` 与 MCP 可直接用 `kind`）；`mistake_update`：`id` + 可选 `item_kind`/`subject`/`category`/`tags`/`text`/`why`（不动复习进度；`category:""` 清分类，`tags:[]` 清标签）；`mistake_review` / `mistake_delete`：`id`
+- `focus_start`：`minutes` 或 `countup:true`；绑定 `plan_id`（或 `planId`/`review_id`）/ `id`·`keyword`·`text`（待办）/ `ck_id`·`checkin_id`·`ck_keyword`（打卡）/ `free:true`
 - `focus_pause` / `focus_resume` / `focus_end` / `focus_cancel` / `focus_recall` / `focus_decide`（`done`/`again`/`later`）
 - `focus_result_save`：`at`（可选，默认当前轮/今天最后一次）+ `text`（可选）+ `images`（可选，`/api/study/upload_image` 返回的 `{file,name,mime}` 数组，最多 6 张）；文字与图片都空即清空，不删专注记录；界面里待办条目的「专注」会直接 `focus_start` 绑这条待办
 - `course_add`：`name`/`day`(1-7)/`start`/`end`/`place` + `rawWeek` 文本或 `weeks` 数组（不传=每周）；`course_update` / `course_delete`：`id` 或 `keyword`
@@ -206,7 +233,9 @@ POST {apiBase}/mcp                    MCP 入口
 
 字段名必须是 `reviewPlans` 与 `todos`；写错会明确报错，不会假装修导成功。
 
-## 6. 工作规范（帮用户排计划时按这个来）
+## 6. 工作规范（提醒/陪伴优先；排计划时才按下面来）
+
+**默认定位**：桌宠模型只做简单的提醒、播报和陪伴。每天/用户问「今天有什么」时调 `study_today` 或 `GET /api/study/today`，口语化地说今天要做的待办、没打的卡、到期错题/疑惑、计划、临近倒数日和课程即可；**不要主动根据用户笔记生成整份计划、不要替用户把笔记拆成一堆任务**。用户确实明确要求「帮我排计划/拆阶段」时再按下面规则，并通过接口写入（写完回读核对）。所有页面功能都已有接口（见 `capabilities`），界面本身会处理计划/详情/标签/打卡专注等复杂操作。
 
 1. **先草稿，后写入。** 任何写操作前把草稿给用户看：一个任务一行，带具体日期和星期，任务下缩进列出小阶段。用户确认后再调接口。
 2. **一个任务拆 3–6 个小阶段，每段写成「阅读 §X.X 标题 → 会：…」。** 前半给定位（读哪个小节），后半给可验收的能力。
@@ -223,5 +252,8 @@ POST {apiBase}/mcp                    MCP 入口
 10. **讲述结果**要口语化：哪天做什么、分几步，别念 JSON 或工具返回原文。
 11. **专注场景**：用户说"开始专注/正计时做某任务"，计划绑 `plan_id`、待办绑 `id`/`keyword`；`focus_start` 传 `countup:true`。结束直接 `focus_end`，不让用户写反馈；要重来用 `focus_decide` 的 `again`，别再 `focus_start`。
 12. **专注成果**：成果完全可选（文字、图片或留空都行），不要强制用户填；界面可点选图片或直接拖入成果区域；用户说“记一下成果/这几张图放专注里/成果写错了/清掉成果”时用 `study_focus_result_save`（图片先上传拿 `file`）；结束前已填未保存的草稿界面会自动保存，结束后也可用 `focus_result_save` 改或清空。
-13. **错题与疑惑**：用户说做错的题/错题记 `kind=mistake`；说没弄懂、疑问、卡住的知识点记 `kind=doubt`，都可用 `study_mistake_add`（别把疑惑记成错题，也不要另开一套待办）；查某类用 `study_mistake_list` 的 `kind` 筛选，回复时说清是「错题」还是「疑惑」。
+13. **错题与疑惑**：用户说做错的题/错题记 `kind=mistake`；说没弄懂、疑问、卡住的知识点记 `kind=doubt`，都可用 `study_mistake_add`（别把疑惑记成错题，也不要另开一套待办）；有明确分类/标签时一起传 `category` 和 `tags`（没提就留空，不要硬编）。查某类/某分类/某标签用 `study_mistake_list` 的 `kind`/`category`/`tag`/`q` 筛选；用户要看某条详情用 `study_mistake_detail`（或界面点进去），改文字/类型/分类/标签用 `study_mistake_update`，回复时说清是「错题」还是「疑惑」。
 14. **课表问题**：先用 `week1` 和当天日期算出当前周，再按 `weeks.includes(当前周)` 判断，不要假设每周都上；`week1` 未设置时说明情况，别臆测周次。
+15. **打卡专注**：用户想专注完成一个打卡习惯时用 `study_checkin_focus`（或界面打卡条目的「专注」）；想顺带打卡就在专注结束后 `study_focus_decide` 传 `done`，明确只想记时长不打卡就传 `later`。打卡与专注时长都会记下，别另外调 `checkin_mark` 重复打卡（重复也不会多算天）。
+16. **提醒/陪伴输出**：播报 `study_today` 时挑 1–3 件最紧的（逾期待办/到期错题/未打卡），语气轻松，不要念字段、不要一次倒完所有 JSON；没有事项就简短陪伴，不必硬找任务。
+17. **待办详情与子项**：用户问「那条待办有哪些进展/子项」用 `study_todo_detail`；勾子项用 `study_todo_entry_toggle`，加进展用 `study_todo_entry_add`，别把进展硬塞进待办文字里。
