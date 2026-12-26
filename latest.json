@@ -1,8 +1,8 @@
 {
-  "version": "v282",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/v282/whalepet-v282.zip",
-  "sha256": "1fb7a51302e72ae582f599fce309fdcdf99c1c6f91e8e88cdc203cbbae928b0c",
-  "size": 27260648,
-  "notes": "v282：展示名统一为糯米；新增记忆整理透明化（立即整理、变更可见、撤销、频率/关闭）；画像整理参考目标与本周学习总结；QQ 实时消息本地留档、历史回退与表情包保存增强。",
+  "version": "v286",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/v286/whalepet-v286.zip",
+  "sha256": "328ec8fed809cbf52db6c784bd2552f30bad70abf3d5944e0c4a1e2ddfe58081",
+  "size": 27262008,
+  "notes": "v286：人格内核不可变、表达层自主成长（300字性格小传）；画像为空时可自然了解但不机械追问；错题/疑惑支持 Markdown、标签分类与更大标题；自动整理默认开启并修复 TLS 兼容；包含 v283-v286 累积更新。",
   "released": "2026-12-26"
 }
