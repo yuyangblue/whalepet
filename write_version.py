@@ -8,20 +8,17 @@
 import argparse
 import json
 import pathlib
-import re
 import time
 import zipfile
+
+import versioning
 
 PET = pathlib.Path(__file__).resolve().parent
 DIST = PET / "dist" / "鲸鱼娘"
 
 
 def app_version() -> str:
-    txt = (PET / "main.py").read_text(encoding="utf-8")
-    m = re.search(r"""^APP_VERSION\s*=\s*(["'])([^"']+)\1""", txt, re.M)
-    if not m:
-        raise SystemExit("main.py 里找不到 APP_VERSION")
-    return m.group(2)
+    return versioning.read_app_version(PET)
 
 
 def main():

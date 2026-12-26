@@ -1167,15 +1167,19 @@
     return text ? '[相关回忆] ' + text : '';
   }
 
-  /* v221 P1：主动闲聊统一节奏状态机。
+  /* v275：主动闲聊统一节奏状态机——从“限制少说”改为“更自由、更像陪伴”。
      只决定“现在走哪个出口”，不生成文案、不碰 DOM/DB。事务、用户直接应答和
      危机干预在任何退避状态之前豁免；普通提醒走 notify/silent，不制造回复压力。 */
   var RHYTHM = {
-    PROTECT_MS: 30 * 60 * 1000,
-    BASE_MS: { active: 45 * 60 * 1000, normal: 120 * 60 * 1000, quiet: Infinity },
-    MAX_UNANSWERED: 3,
-    CIRCUIT_PER_DAY_KIND: 30,
-    ACTIVE_WINDOWS: [[8 * 60, 12 * 60], [14 * 60, 18 * 60], [19 * 60, 22 * 60 + 30]]
+    // 聊完 5 分钟后就可以自然再开口，不再一压半小时
+    PROTECT_MS: 5 * 60 * 1000,
+    BASE_MS: { active: 15 * 60 * 1000, normal: 30 * 60 * 1000, quiet: Infinity },
+    // 没回复只会慢慢放慢节奏，不再永久暂停到用户先开口
+    MAX_UNANSWERED: 6,
+    MAX_BACKOFF_MS: 90 * 60 * 1000,
+    CIRCUIT_PER_DAY_KIND: 60,
+    // 白天到睡前连续陪伴，不再把午间/傍晚切开
+    ACTIVE_WINDOWS: [[8 * 60, 23 * 60]]
   };
 
   function rhythmState(s) {
@@ -1251,10 +1255,12 @@
     if (e.topicKey) s.lastTopicKey = String(e.topicKey);
     if (counts) {
       s.unanswered += 1;
-      if (s.unanswered >= RHYTHM.MAX_UNANSWERED) s.pausedUntilUserReply = true;
+      s.pausedUntilUserReply = false;
       var freq = c.frequency === 'active' ? 'active' : 'normal';
       var base = RHYTHM.BASE_MS[freq];
-      var delay = base * Math.pow(2, s.unanswered);
+      // 线性温和退避（最多放慢到 90 分钟），而不是指数级越等越久
+      var steps = Math.min(Math.max(0, s.unanswered - 1), 4);
+      var delay = Math.min(RHYTHM.MAX_BACKOFF_MS, base * (1 + steps * 0.5));
       s.nextAllowedAt = rhythmDeferToWindow(now + delay);
     }
     var dayKey = rhythmDayKey(now);
@@ -1296,7 +1302,7 @@
     if (c.fullscreen === true || c.game === true || c.video === true) return deny('fullscreen-or-immersive');
     if (c.dnd === true) return deny('dnd');
     if (!rhythmInActiveWindow(now)) return deny('outside-active-hours');
-    if (s.pausedUntilUserReply) return deny('paused-until-user-reply');
+    // 兼容旧数据里的 pausedUntilUserReply，但不再用它把陪伴永久关掉
     if (s.lastUserReplyAt && now - s.lastUserReplyAt < RHYTHM.PROTECT_MS) {
       return deny('dialog-protection');
     }
@@ -1310,8 +1316,8 @@
     return allow('bubble', 'ready');
   }
 
-  /* v234：主动陪聊挑话题。有真实、没说过、还没过期的学习安排（快到点的待办/快上课/过期没勾/
-     打卡/到期错题/目标下一步/剩余待办）就先提醒学习；都说过或没有才轮到随口搭话。
+  /* v275：主动陪聊挑话题——更偏陪伴：快到点的待办/快上课/临期倒数日先提醒，
+     其余时候只要安静了一会儿就优先随口陪聊，其次才是普通学习提醒。
      同一 topic 当天说过就不再重复；学习提醒在提示里会拆成两条消息，闲聊只说一两句。 */
   function proactivePick(facts, opts) {
     facts = facts || {};
@@ -1362,7 +1368,7 @@
     }
     var opens = facts.openTodos || [];
     if (h >= 9 && opens.length) {
-      add(5, 'todos:' + tk + ':' + opens.length,
+      add(6, 'todos:' + tk + ':' + opens.length,
         '还有 ' + opens.length + ' 条待办没勾' + (joinNames(opens, 2) ? '：' + joinNames(opens, 2) : ''),
         '挑一条提一下就行，别把清单全念出来');
     }
@@ -1370,30 +1376,31 @@
     if (h >= 12 && (pend.length || Number(facts.ckTotal) > 0)) {
       var done = Number(facts.ckDone) || 0, tot = Number(facts.ckTotal) || (done + pend.length);
       if (pend.length) {
-        add(6, 'ck:' + tk + ':' + done + '/' + tot,
+        add(7, 'ck:' + tk + ':' + done + '/' + tot,
           '打卡还差 ' + pend.length + ' 个' + (joinNames(pend, 2) ? '：' + joinNames(pend, 2) : '')
             + '（已完成 ' + done + '/' + tot + '）', '今天打卡还没收尾');
       }
     }
     var mk = Number(facts.mistakes) || 0;
     if (h >= 10 && mk > 0) {
-      add(7, 'mk:' + tk + ':' + mk, '错题本今天有 ' + mk + ' 道到期该复习', '错题复习提醒');
+      add(8, 'mk:' + tk + ':' + mk, '错题本今天有 ' + mk + ' 道到期该复习', '错题复习提醒');
     }
     var g = facts.goal;
     if (h >= 10 && g && g.title && g.step) {
-      add(8, 'goal:' + (g.id || g.title) + ':' + String(g.step).slice(0, 24),
+      add(9, 'goal:' + (g.id || g.title) + ':' + String(g.step).slice(0, 24),
         '目标「' + String(g.title).slice(0, 20) + '」下一步还没做：' + String(g.step).slice(0, 30),
         '只要推一下下一步的小动作');
+    }
+    // 陪伴优先：只要安静够久，就把随口搭话放进候选，排在临期安排之后、常规学习提醒之前。
+    var idleNeed = Number(opts.idleCasualMin);
+    if (!isFinite(idleNeed) || idleNeed <= 0) idleNeed = 20;
+    if (Number(facts.idleMin) >= idleNeed) {
+      var ck2 = 'casual:' + tk + ':' + slot;
+      if (!has(ck2)) cands.push({ kind: 'casual', prio: 5, topic: ck2, fact: '', hint: '' });
     }
     if (cands.length) {
       cands.sort(function (a, b) { return a.prio - b.prio; });
       return cands[0];
-    }
-    var idleNeed = Number(opts.idleCasualMin);
-    if (!isFinite(idleNeed) || idleNeed <= 0) idleNeed = 90;
-    if (Number(facts.idleMin) >= idleNeed) {
-      var ck2 = 'casual:' + tk + ':' + slot;
-      if (!has(ck2)) return { kind: 'casual', prio: 99, topic: ck2, fact: '', hint: '' };
     }
     return null;
   }

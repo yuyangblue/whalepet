@@ -35,10 +35,30 @@ python build_release.py --out <输出目录>
 
 源码直接运行：`python main.py`（调试环境变量见 eval 探针）。
 
+## 测试
+
+```powershell
+# 开发与测试依赖（已在运行依赖基础上加入 pytest）
+python -m pip install -r requirements-dev.txt
+
+# Python：项目根执行；pytest.ini 已限定 tests 并排除第三方 Crypto 自测
+python -m pytest
+
+# JavaScript
+node --test "tests/js/**/*.test.js"
+
+# TypeScript
+cd frontend
+npm ci
+npm run typecheck
+cd ..
+```
+
 ## 更新机制
 
 - 版本清单：仓库根 [`latest.json`](latest.json)（`version` / `url` / `sha256` / `size` / `notes`），客户端经 raw.githubusercontent.com 与 jsDelivr 双路读取
 - 更新包：挂在本仓库 [Releases](https://github.com/yuyangblue/whalepet/releases)，下载后校验 SHA-256，再由「等旧进程退出 → robocopy 覆盖 → 重启」脚本完成自更新
+- 发布步骤：见 [`RELEASE.md`](RELEASE.md)
 - 历史版本 v124–v126 已自旧仓 `whalepet-releases` 迁移归档至此
 
 ## 目录速览

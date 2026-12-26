@@ -18,10 +18,37 @@ BASE = Path(os.path.abspath(SPECPATH))
 
 block_cipher = None
 
+
+def _runtime_dlls():
+    """收集 conda 版 Python 放在 Library\\bin 的运行时 DLL。
+
+    v280 修复：构建机上用的是 conda 环境（D:\anaconda\envs\...）的 Python 3.13，
+    未激活环境时 PyInstaller 扫不到 Library\\bin，ffi.dll / libbz2.dll /
+    libexpat.dll / liblzma.dll 没进包，启动 import ctypes 就报
+    「DLL load failed while importing _ctypes: 找不到指定的模块」。
+    官方 python.org 发行版这些 DLL 一般会被自动收集，这里找不到就跳过。
+    """
+    roots = [
+        Path(sys.base_prefix) / "Library" / "bin",
+        Path(sys.prefix) / "Library" / "bin",
+        Path(sys.base_prefix) / "DLLs",
+        Path(sys.base_prefix),
+    ]
+    out = []
+    for name in ("ffi.dll", "libbz2.dll", "libexpat.dll", "liblzma.dll",
+                 "libffi-8.dll", "libffi-7.dll"):
+        for root in roots:
+            p = root / name
+            if p.exists():
+                out.append((str(p), "."))
+                break
+    return out
+
+
 a = Analysis(
     [str(BASE / "main.py")],
     pathex=[str(BASE)],
-    binaries=[],
+    binaries=_runtime_dlls(),
     datas=[
         # 整个前端 + 模型 + 第三方库，保持目录结构
         (str(BASE / "assets"), "assets"),
@@ -63,6 +90,8 @@ a = Analysis(
         "study_platform",
         "whu_bridge",
         "jwgl_import",
+        "diagnostics",
+        "export_all",
         "pypdf",
         "plugins",
         "whu_import",

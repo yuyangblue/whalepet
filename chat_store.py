@@ -238,11 +238,13 @@ class ChatStore:
         if not key:
             return {'ok': False, 'err': '搜索词空着', 'code': E_BAD_ARG}
         limit = max(1, min(int(limit or 40), 200))
+        pattern = key.replace('!', '!!').replace('%', '!%').replace('_', '!_')
         with self._lock:
             db = self._conn()
             cur = db.execute(
-                "SELECT * FROM msgs WHERE hidden=0 AND text LIKE ? ORDER BY at_ms DESC, seq DESC LIMIT ?",
-                ('%' + key.replace('%', r'\%').replace('_', r'\_') + '%', limit))
+                "SELECT * FROM msgs WHERE hidden=0 AND text LIKE ? ESCAPE '!' "
+                "ORDER BY at_ms DESC, seq DESC LIMIT ?",
+                ('%' + pattern + '%', limit))
             rows = [self._row(x) for x in cur.fetchall()]
         return {'ok': True, 'rows': list(reversed(rows)), 'n': len(rows)}
 

@@ -128,10 +128,12 @@ def test_checkin_plugin_runs_once_per_day_and_notifies(tmp_path, monkeypatch):
     assert calls == []
     assert captured == []
 
-    # 手动工具：claim=false 只刷新
+    # 手动工具：claim=false 只刷新；缓存缺少 CodeArts 时 last 也会先只读刷新
     last = host.call_tool("px_ai_checkin_last", {})
     assert last["ok"], last
     assert "Trae CN" in last["summary"], last
+    assert calls == ["refresh"]
+    calls.clear()
     manual = host.call_tool("px_ai_checkin_run", {"claim": False})
     assert manual["ok"] and "待签到" in manual["summary"]
     assert calls == ["refresh"]
@@ -168,6 +170,8 @@ def test_qoder_daily_cycle_waits_before_10_then_marks_today(monkeypatch):
                 return now_dt
 
         monkeypatch.setattr(providers, "datetime", FixedDT)
+        # _cycle_day 用的是 datetime.fromtimestamp(time.time())，不会被 FixedDT.now 固定，这里显式跟随注入时间，避免依赖运行当天日期。
+        monkeypatch.setattr(p, "_cycle_day", lambda now_ts=None: now_dt.strftime("%Y-%m-%d"))
         return p
 
     # 12/21 08:45：接口还是 12/20 周期且已领，不能误报「今日已签到」，应等 10:00 新一轮。

@@ -4769,6 +4769,20 @@ body.chatonly #chatStickerBtn,#chatBox #chatStickerBtn{
   border-color:rgba(59,94,168,.38);background:#fff;box-shadow:0 2px 8px rgba(59,94,168,.12);
 }
 #chatStickerBtn:disabled{opacity:.5;cursor:default}
+/* v278：聊天栏新增思考模式开关；权限设置和附件按钮只在放大聊天窗显示 */
+#chatThink{
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  height:34px;min-width:46px;padding:0 9px;box-sizing:border-box;
+  border:1px solid var(--c-line-solid,#E4D8C7);border-radius:999px;
+  background:#fff;color:var(--c-ink-2,#5D5347);font-family:inherit;font-size:11px;font-weight:600;
+  line-height:1;white-space:nowrap;cursor:pointer;
+  transition:border-color .15s,background .15s,box-shadow .15s,color .15s;
+}
+#chatThink:hover{border-color:rgba(59,94,168,.38);background:#fff;box-shadow:0 2px 8px rgba(59,94,168,.12)}
+#chatThink.on{background:linear-gradient(135deg,#6e8ad4,#4666b0);border-color:transparent;color:#fff;box-shadow:0 2px 6px rgba(59,94,168,.22)}
+#chatThink.on::before{content:"";width:5px;height:5px;border-radius:50%;background:#fff;display:inline-block;margin-right:4px}
+body:not(.chatonly) #chatInputRow .perm-quick,
+body:not(.chatonly) #chatInputRow #chatAttach{display:none !important}
 .sticker-quick{position:static;flex:0 0 auto;display:inline-flex;align-items:center}
 .sticker-pop{
   position:absolute;left:10px;bottom:calc(100% + 10px);z-index:46;
@@ -4857,13 +4871,38 @@ body.chatonly #chatStickerBtn,#chatBox #chatStickerBtn{
 }
 /* v235：「看图」工具/空间图片在聊天里直接显示，不只给个链接 */
 .msg-image{
-  display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:280px;margin:3px 0 2px;
+  display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:min(360px,86vw);margin:3px 0 2px;
 }
 .msg-image img{
-  display:block;max-width:280px;max-height:240px;width:auto;height:auto;object-fit:contain;
+  display:block;max-width:min(360px,86vw);max-height:300px;width:auto;height:auto;object-fit:contain;
   border-radius:12px;background:rgba(255,255,255,.86);
-  box-shadow:0 2px 12px rgba(64,54,42,.14);
+  box-shadow:0 2px 12px rgba(64,54,42,.14);cursor:zoom-in;
 }
+.msg-sticker img{cursor:zoom-in}
+/* 聊天图片大图查看器 */
+.img-lb{position:fixed;inset:0;z-index:99999;background:rgba(24,28,38,.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;font-family:inherit}
+.img-lb[hidden]{display:none!important}
+body.img-lb-open{overflow:hidden}
+.img-lb-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:5px 8px;border-radius:999px;background:rgba(255,255,255,.96);box-shadow:0 6px 24px rgba(0,0,0,.28);z-index:3;max-width:97vw;flex-wrap:nowrap;justify-content:center}
+.img-lb-bar button{border:0;background:transparent;color:#2c3446;font-size:12px;font-weight:600;padding:4px 7px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.img-lb-bar button:hover{background:rgba(74,108,240,.12);color:#2f56d4}
+.img-lb-bar .img-lb-pct{min-width:54px;font-variant-numeric:tabular-nums}
+.img-lb-bar .img-lb-accent{background:#4a6cf0;color:#fff}
+.img-lb-bar .img-lb-accent:hover{background:#3556d4;color:#fff}
+.img-lb-bar .img-lb-close{font-size:18px;padding:2px 9px;color:#8a5260}
+.img-lb-sep{width:1px;height:16px;background:rgba(0,0,0,.12)}
+.img-lb-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none}
+.img-lb-img{max-width:calc(100vw - 120px);max-height:calc(100vh - 120px);object-fit:contain;border-radius:8px;box-shadow:0 12px 48px rgba(0,0,0,.45);user-select:none;-webkit-user-drag:none;transform-origin:center center}
+.img-lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:2;width:40px;height:56px;border:0;border-radius:12px;background:rgba(255,255,255,.88);color:#2c3446;font-size:28px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.img-lb-nav:hover{background:#fff;color:#2f56d4}
+.img-lb-nav.prev{left:14px}
+.img-lb-nav.next{right:14px}
+.img-lb-foot{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:3;display:flex;flex-direction:column;align-items:center;gap:3px;color:rgba(255,255,255,.88);font-size:12px;pointer-events:none;max-width:92vw;text-align:center}
+.img-lb-cap{font-weight:600;text-shadow:0 1px 4px rgba(0,0,0,.5);max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.img-lb-cap:empty{display:none}
+.img-lb-count{font-variant-numeric:tabular-nums;color:#ffd98a;font-weight:700}
+.img-lb-count:empty{display:none}
+.img-lb-tip{font-size:11px;color:rgba(255,255,255,.62)}
 .msg-image span{font-size:11px;line-height:1.45;color:#6B7891}
 .msg.approve .msg-sticker,.msg.sys .msg-sticker{display:none}
 
@@ -5159,7 +5198,10 @@ html[data-theme="dark"] #chatSend{
 html[data-theme="dark"] #chatAttach,
 html[data-theme="dark"] #chatStickerBtn{
   background:#1B2536 !important;border-color:#354660 !important;color:#C8D6EC !important;
-}
+  }
+html[data-theme="dark"] #chatThink{background:#1B2536 !important;border-color:#354660 !important;color:#C8D6EC !important}
+html[data-theme="dark"] #chatThink:hover{border-color:#4C6895 !important;background:#263A58 !important;color:#EDF4FF !important}
+html[data-theme="dark"] #chatThink.on{background:linear-gradient(135deg,#6e8ad4,#4666b0) !important;border-color:transparent !important;color:#fff !important}
 html[data-theme="dark"] #chatAttach:hover,
 html[data-theme="dark"] #chatStickerBtn:hover,
 html[data-theme="dark"] #chatStickerBtn.open{background:#263A58 !important;border-color:#4C6895 !important;color:#EDF4FF !important}

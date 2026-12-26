@@ -1193,6 +1193,20 @@
         notify('该做这件事了', t.text);
       }
     });
+    // 打卡习惯每日提醒：到点且今天还没打卡时提醒一次（按 任务+提醒时间 记台账，改了时间允许重响）
+    const nd = new Date();
+    const nowMin = nd.getHours() * 60 + nd.getMinutes();
+    getTasks().forEach(c => {
+      const hm = String(c.remindAt || '');
+      if (!/^\d{2}:\d{2}$/.test(hm)) return;
+      const targetMin = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+      if (nowMin < targetMin || nowMin - targetMin > 120) return;
+      if (taskDone(c, todayKey())) return;
+      if (!sayOnce('ck:' + c.id + ':' + hm)) return;
+      showBubble('⏰ 该打卡啦：' + c.name);
+      petReact('alert');
+      notify('打卡提醒 ' + hm, c.name + (c.detail ? '：' + String(c.detail).slice(0, 40) : ''));
+    });
   }
 
   // 供 Python 侧回调（系统通知弹不出时兜底）
@@ -1633,11 +1647,11 @@
       idleAction();
     }, 16000);
 
-    // 偶尔自言自语
+    // 偶尔自言自语（v281 #11：这类不走模型的气泡提醒间隔拉长，75s → 180s，不再频繁打扰）
     setInterval(() => {
       if (document.hidden || isFocusing()) return;
       if (Math.random() < 0.3) showBubble(TALKS[(Math.random() * TALKS.length) | 0], 3000);
-    }, 75000);
+    }, 180000);
 
     startFpsGovernor();
   }
@@ -4482,6 +4496,23 @@
       return false;
     }).catch(e => { showBubble('导出没成功：' + e, 3200); return false; });
   }
+  /* P0-5：生成脱敏诊断包——版本/日志尾部/数据库表计数/插件状态，不含聊天正文与密钥。 */
+  function exportDiagnostics() {
+    const a = api();
+    if (!a || typeof a.export_diagnostics !== 'function') {
+      showBubble('这个版本不支持诊断包', 2400); return Promise.resolve(false);
+    }
+    showBubble('正在整理诊断包…', 2000);
+    return Promise.resolve(a.export_diagnostics(true)).then(r => {
+      if (r && r.ok) {
+        showBubble('诊断包生成好了，已脱敏', 3200);
+        if (typeof a.export_all_reveal === 'function') a.export_all_reveal(r.path);
+        return true;
+      }
+      showBubble('诊断包没生成：' + ((r && r.err) || '稍后再试'), 3200);
+      return false;
+    }).catch(e => { showBubble('诊断包没生成：' + e, 3200); return false; });
+  }
   /* v146：备份升到 v2——带上聊天原文的清单（条数、首尾时间、样本 id），
      恢复前先把「将导入什么」摊开给人看，导完再核对条数。 */
   function backupStats(o) {
@@ -4607,6 +4638,8 @@
     if (exp) exp.addEventListener('click', exportWeekly);
     const all = $('wkExportAll');
     if (all) all.addEventListener('click', () => { exportAllData(); });
+    const diag = $('wkDiagnostics');
+    if (diag) diag.addEventListener('click', () => { exportDiagnostics(); });
     if (bak) bak.addEventListener('click', backupData);
     const res = $('wkRestore'), file = $('wkRestoreFile'), msg = $('wkMsg');
     if (res && file) {
@@ -4752,11 +4785,6 @@
     const cfg = companionCfg();
     let presence = 'atDesk';
     try { presence = (currentPresence() || {}).state || 'unknown'; } catch (e) {}
-    let immersive = false;
-    try {
-      const kind = fgKindNow();
-      immersive = !!(PURE.isFun ? PURE.isFun(kind) : (kind === '打游戏' || kind === '看视频听歌'));
-    } catch (e) {}
     let mutedUntil = 0;
     try { mutedUntil = Number(careDay().mutedUntil) || 0; } catch (e) {}
     return Object.assign({
@@ -4765,8 +4793,9 @@
       focusing: isFocusing(),
       presence,
       fullscreen: false,
-      game: immersive,
-      video: immersive,
+      // v275：打游戏/看片时也可以自然陪着说句话，不再因为前台应用一刀切闭嘴
+      game: false,
+      video: false,
       dnd: inQuietHours(),
       mutedUntil
     }, x);
@@ -4814,7 +4843,7 @@
     if ($('uiDark')) $('uiDark').checked = DB.uiTheme === 'dark';
     if ($('jwglCardToggle')) $('jwglCardToggle').checked = chatCfg().jwglCard !== false;
     if ($('compHint')) {
-      const m = { quiet: '安静：不主动搭话，专注时也不打扰', normal: '普通：按原来的节奏陪你', active: '主动：免打扰时段外更爱说话' };
+      const m = { quiet: '安静：不主动搭话，专注时也不打扰', normal: '普通：自然陪着，会不时主动搭话、关心你', active: '主动：更自由地找你说话，陪伴感更强' };
       $('compHint').textContent = m[c.mode] + ' · 免打扰 ' + c.qStart + '–' + c.qEnd;
     }
   }
@@ -6359,7 +6388,7 @@
   /* 面板四件套：只改传来的字段，其余保持；空串表示「清掉这条」。
      v192：本地先改（面板不用等往返），落库交给 Python 的 persona_set——
      两个窗口都只走这一条写路径，桌宠那边不会再把独立窗的改动盖回去。 */
-  function personaApply(a, quiet) {
+  function personaApply(a, quiet, opts) {
     const p = personaCfg();
     const changed = [];
     if (a && a.nick !== undefined && a.nick !== null) {
@@ -6381,18 +6410,26 @@
     }
     saveDB();
     fillPerso();
-    if (changed.length && !quiet) personaPersist(p, changed);
+    if (changed.length && !quiet) personaPersist(p, changed, opts);
     return changed;
   }
 
   /* 把整份四件套交给 Python 落库（幂等：值没变时不产生改动）。
      失败才回退界面，并且只在没有更新的一次编辑之后才回退。 */
-  function personaPersist(cfg, changed) {
+  function personaPersist(cfg, changed, opts) {
+    opts = opts || {};
     const sent = JSON.stringify({ nick: cfg.nick, tone: cfg.tone, cling: Number(cfg.cling), extra: cfg.extra });
     const op = { op_id: 'perso:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
                  kind: 'persona_set', nick: cfg.nick, tone: cfg.tone,
                  cling: Number(cfg.cling), extra: cfg.extra };
+    // v280：定期整理带来的性格微调会把原因写进 why 留痕；silent 时失败只记日志不弹泡
+    const why = String(opts.why || '').trim().slice(0, 80);
+    if (why) op.why = why;
     const bad = msg => {
+      if (opts.silent) {
+        try { const a0 = api(); if (a0 && a0.log) a0.log('[persona] save fail: ' + msg); } catch (e) { /* ignore */ }
+        return;
+      }
       if (JSON.stringify(personaCfg()) !== sent) return;   // 期间又改过，以最新一次为准
       showBubble('性格没存上：' + msg, 3200);
     };
@@ -6881,39 +6918,62 @@
     const last = getChat().filter(m => m.role === 'user').slice(-1)[0];
     return (last && Date.parse(String(last.at || ''))) || 0;
   }
-  // 「推荐说点什么」不再常驻：没聊过、或隔了 3 小时以上才摆出来
-  let chipsOn = true;
+  // v278：快捷圈圈（查今天/安排今晚/复盘本周）已从聊天界面移除，不再常驻占位置
+  let chipsOn = false;
   function chipsRefresh() {
-    const idleH = (Date.now() - lastTalkAt()) / 3600000;
-    chipsOn = (getChat().length === 0 || idleH >= CHIP_IDLE_H);
+    chipsOn = false;
     const v = chatVue();
-    if (v && v.setChips) v.setChips(chipsOn);
+    if (v && v.setChips) v.setChips(false);
     else {
       const el = $('chatChips');
-      if (el) el.hidden = !chipsOn;
+      if (el) el.hidden = true;
     }
   }
 
-  // v273：聊天上下文按「对话消息」计数，不再被 act/工具卡片挤占窗口；
+  // v273/v276：聊天上下文按「对话消息」计数，不再被 act/工具卡片挤占窗口；
   // 同时从 chatOld 补回被 60 条 UI 窗口挤出去的近期聊天；只追加、不每轮滑动，仍对前缀缓存友好。
   const CTX_TAIL_MAX_MSGS = 80;
   const CTX_TAIL_MAX_CHARS = 12000;
+  const CTX_TAIL_HARD_MSGS = 160;
+  const CTX_TAIL_HARD_CHARS = 24000;
   function ctxTail() {
     const s = ctxState();
     const old = Array.isArray(DB.chatOld) ? DB.chatOld : [];
     const all = old.concat(getChat())
       .filter(m => m && (m.role === 'user' || m.role === 'pet'));
     const after = (s.text && s.uptoAt) ? all.filter(m => String(m.at || '') > String(s.uptoAt)) : all;
-    const out = [];
-    let chars = 0;
-    for (let i = after.length - 1; i >= 0 && out.length < CTX_TAIL_MAX_MSGS; i--) {
-      const m = after[i];
-      const len = String(m.text || '').length;
-      if (out.length && chars + len > CTX_TAIL_MAX_CHARS) break;
-      out.push(m);
-      chars += len;
+    if (!after.length) return [];
+    // 摘要推进后旧的窗口起点作废；否则固定起点，后续新消息只追加，不再每轮滑掉最旧一条
+    // （滑动窗口会让每次请求的第一条历史都变，DeepSeek 前缀缓存直接 0 命中）。
+    if (s.tailFromAt && s.uptoAt && String(s.tailFromAt) <= String(s.uptoAt)) s.tailFromAt = '';
+    let start = -1;
+    if (s.tailFromAt) {
+      start = after.findIndex(m => String(m.at || '') >= String(s.tailFromAt));
+      if (start < 0) s.tailFromAt = '';
     }
-    return out.reverse();
+    if (start < 0) {
+      let count = 0, chars = 0, i = after.length - 1;
+      for (; i >= 0; i--) {
+        const len = String(after[i].text || '').length;
+        if (count > 0 && (count >= CTX_TAIL_MAX_MSGS || chars + len > CTX_TAIL_MAX_CHARS)) break;
+        count++; chars += len;
+      }
+      start = i + 1;
+      if (start > 0 && after[start]) {
+        s.tailFromAt = String(after[start].at || '');
+        try { saveDB(); } catch (e) { /* ignore */ }
+      }
+    }
+    let out = after.slice(Math.max(0, start));
+    // 硬保护：压缩长期失败或关闭时，固定起点可能让上下文无限长；只有真的超硬上限才重新收口。
+    let totalChars = out.reduce((n, m) => n + String(m.text || '').length, 0);
+    while (out.length > CTX_TAIL_HARD_MSGS
+        || (out.length > 1 && totalChars > CTX_TAIL_HARD_CHARS)) {
+      const dropped = out.shift();
+      totalChars -= String(dropped.text || '').length;
+      if (out[0]) s.tailFromAt = String(out[0].at || '');
+    }
+    return out;
   }
 
   /* v231：工具痕迹要能跨轮回述。界面仍只显示一行，但消息上额外保存工具名、
@@ -7013,11 +7073,14 @@
     if (!ctxCfg().comp && !force) return Promise.resolve(false);
     const a = api();
     if (!a || typeof a.chat !== 'function') return Promise.resolve(false);
-    const arr = getChat().filter(m => m.role === 'user' || m.role === 'pet');
+    // v276：从 chatOld + chat 的完整对话里取未入摘要的部分，避免 UI 只留 60 条后
+    // 中间一段旧聊天既不在摘要里、又悄悄离开上下文。
+    const arr = (Array.isArray(DB.chatOld) ? DB.chatOld : []).concat(getChat())
+      .filter(m => m && (m.role === 'user' || m.role === 'pet'));
     const keep = 12, s = ctxState();
     // 只压还没进过摘要的那一段；原文一条都不删，摘要只影响「发给模型的上下文」
-    const cand = arr.slice(0, Math.max(0, arr.length - keep))
-      .filter(m => !s.uptoAt || String(m.at || '') > String(s.uptoAt));
+    const cand = arr.filter(m => !s.uptoAt || String(m.at || '') > String(s.uptoAt))
+      .slice(0, Math.max(0, arr.filter(m => !s.uptoAt || String(m.at || '') > String(s.uptoAt)).length - keep));
     if (cand.length < 8) return Promise.resolve(false);
     ctxBusy = true; stRefresh();
     const body = ((s.text ? '已有摘要：' + s.text + '\n\n' : '')
@@ -7026,7 +7089,9 @@
       { role: 'system', content: '把下面这段聊天压成前情摘要。只留对方说过的稳定事实、正在忙的事、约定好的事和情绪基调；不超过 400 字；不要编，原文没有的别写。“明天/后天”等相对日期要换算成绝对日期；对方已明确说完成、结束、取消或考完的事项，必须标注为已结束，不要再写成未来待办。' },
       { role: 'user', content: body }
     ];
-    const cfg = Object.assign({}, chatCfg(), { max_tokens: 600, temp: 0.3 });
+    // v276：deepseek-flash 等推理模型在 low max_tokens 时可能把预算耗在 reasoning 上返回空正文；
+    // 后端还会在空内容时自动翻倍重试一次，这里给足空间。
+    const cfg = Object.assign({}, chatCfg(), { max_tokens: 1600, temp: 0.3 });
     return Promise.resolve(a.chat(ask, cfg)).then(r => {
       if (!r || !r.ok || !r.text) return false;
       const text = String(r.text).replace(/\s+/g, ' ').trim().slice(0, 800);
@@ -7049,7 +7114,9 @@
     const c = ctxCfg();
     if (patch && patch.think !== undefined) c.think = patch.think ? 1 : 0;
     if (patch && patch.comp !== undefined) c.comp = patch.comp ? 1 : 0;
-    saveDB(); stRefresh(); return { think: c.think, comp: c.comp };
+    saveDB(); stRefresh();
+    try { window.dispatchEvent(new CustomEvent('ctxcfgchange', { detail: { think: c.think, comp: c.comp } })); } catch (e) {}
+    return { think: c.think, comp: c.comp };
   };
   window.__ctxCompress = function () { return maybeCompress(true); };
   window.__toolTrace = function () {
@@ -7067,7 +7134,7 @@
     return { sum: !!s.text, sumLen: (s.text || '').length, msgs: used.length, count: s.count || 0 };
   };
   window.__chipsState = function () {
-    return { hidden: !chipsOn, idleH: (Date.now() - lastTalkAt()) / 3600000 };
+    return { hidden: true, idleH: (Date.now() - lastTalkAt()) / 3600000 };
   };
   /* v184：探针要核对「附件怎么进模型上下文」，单独把这段说明暴露出来 */
   window.__attachNote = attachNote;
@@ -8035,11 +8102,11 @@
   }
 
   /* ================= 情感关心（v112，从 v103 合回） =================
-     资格只看用户状态：负向 + 4 小时没聊天 + 人在电脑前 + 不在专注/安静时段。
-     每天最多 2 次，同一级别一天只提一次。 */
-  const CARE_DAY_CAP = 2;
-  const CARE_MIN_GAP = 90 * 60000;
-  const CARE_IDLE_MS = 4 * 3600000;
+     资格只看用户状态：负向 + 2 小时没聊天 + 人在电脑前 + 不在专注/安静时段。
+     v275：比原来更主动一点，每天最多 4 次、间隔 45 分钟，同一级别一天只提一次。 */
+  const CARE_DAY_CAP = 4;
+  const CARE_MIN_GAP = 45 * 60000;
+  const CARE_IDLE_MS = 2 * 3600000;
   let presenceMock = null;
   let presenceLive = { ok: false, state: 'unknown', idleSec: 0, at: 0 };
 
@@ -8157,7 +8224,8 @@
         notifyTitle: '鲸鱼娘',
         maxMsgs: 1,
         greetKind: kind,
-        run_id: 'greet:' + kind + ':' + day
+        run_id: 'greet:' + kind + ':' + day,
+        tools: []
       });
       if (ret && typeof ret.then === 'function') {
         ret.then(onDispatch).catch(() => { rollback(); });
@@ -8249,10 +8317,10 @@
     if (c.doneLevels[level] === todayKey()) return reject('done-today');
     if (c.count >= CARE_DAY_CAP) return reject('daily-cap');
     if (c.lastAt && Date.now() - c.lastAt < CARE_MIN_GAP) return reject('gap');
-    if (careIdleHours() < 4) return reject('recent');
+    if (careIdleHours() < CARE_IDLE_MS / 3600000) return reject('recent');
     if (isFocusing()) return reject('focus');
-    const d = new Date(), h = d.getHours(), m = d.getMinutes();
-    if (h < 8 || h > 22 || (h === 22 && m >= 30)) return reject('quiet-hours');
+    const d = new Date(), h = d.getHours();
+    if (h < 8 || h >= 23) return reject('quiet-hours');
     if (currentPresence().state !== 'atDesk') return reject('away');
     const rhythm = rhythmGate({ kind: 'care', topicKey: 'care:' + level });
     if (!rhythm.allow) return reject('rhythm-' + rhythm.reason);
@@ -8917,13 +8985,13 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       if (!title) return { ok: false, summary: '这条规则叫什么？' };
       const kind = String(a.kind || 'daily');
       const t = String(a.time || '').trim();
-      if ((kind === 'daily' || kind === 'weekly' || kind === 'once') && !/^\d{1,2}:\d{2}$/.test(t)) {
+      if ((kind === 'daily' || kind === 'weekly' || kind === 'once') && !schedHmOk(t)) {
         return { ok: false, summary: '几点？给个 HH:MM' };
       }
       if (kind === 'weekly' && !(Array.isArray(a.days) && a.days.length)) {
         return { ok: false, summary: '每周几？1 是周一' };
       }
-      if (kind === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.date || ''))) {
+      if (kind === 'once' && !validTodoDate(String(a.date || ''))) {
         return { ok: false, summary: '哪一天？YYYY-MM-DD' };
       }
       const rule = schedNorm({ title: title, kind: kind, time: t, date: a.date, days: a.days,
@@ -8961,7 +9029,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       const r = hits[0], changed = [];
       const title = String(a.title || '').trim();
       if (title && title !== r.title) { r.title = title.slice(0, 30); changed.push('名字'); }
-      if (/^\d{1,2}:\d{2}$/.test(String(a.time || '').trim())) {
+      if (schedHmOk(a.time)) {
         const p = String(a.time).trim().split(':');
         r.time = pad(+p[0]) + ':' + p[1]; changed.push('时间 ' + r.time);
       }
@@ -10252,6 +10320,13 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const name = String(p.domain);
     const items = p.items;
     DB.domainRev = DB.domainRev || {};
+    // v278：专注域推送带版本号，迟到的旧包不能把界面的新状态盖回去
+    // （例如暂停包已生效后，更早的 running 包才到，会把计时器又拉起来）。
+    const inRev = Number(p.rev) || 0;
+    const seenRev = Number(DB.domainRev[name]) || 0;
+    if ((name === 'focus_live' || name === 'focus') && inRev > 0 && seenRev > 0 && inRev < seenRev) {
+      return { ok: true, stale: true };
+    }
     // v185：业务层写入后把权威值推回，落到对应 DB 键并更新「已提交」标记，
     // 下一次 saveDB 不会把这份权威值再提交一遍。
     const SET = {
@@ -10392,6 +10467,10 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     return wd >= 1 && wd <= 5 && ((h >= 9 && h < 12) || (h >= 14 && h < 18));
   }
 
+  function schedHmOk(t) {
+    return /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(String(t || '').trim());
+  }
+
   function schedNorm(r) {
     const x = Object.assign({}, r);
     x.id = x.id || ('sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
@@ -10399,7 +10478,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     x.kind = ['daily', 'weekly', 'once', 'interval'].indexOf(x.kind) >= 0 ? x.kind : 'daily';
     x.action = x.action === 'local' ? 'local' : 'say';
     const t = String(x.time || '').trim();
-    x.time = /^\d{1,2}:\d{2}$/.test(t) ? (t.length === 4 ? '0' + t : t) : '';
+    x.time = schedHmOk(t) ? (t.length === 4 ? '0' + t : t) : '';
     x.days = (Array.isArray(x.days) ? x.days : []).map(n => Number(n)).filter(n => n >= 1 && n <= 7);
     x.every = Math.max(1, Math.round(Number(x.every) || 60));
     x.window = Array.isArray(x.window) && x.window.length === 2 ? x.window : ['00:00', '23:59'];
@@ -10409,7 +10488,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     x.offPeakOnly = !!x.offPeakOnly;   // v247：自动巡检/空间总结跳过模型高峰时段
     if (x.kind === 'once') {
       const d = String(x.date || '').trim();
-      x.at = /^\d{4}-\d{2}-\d{2}$/.test(d) && x.time ? d + 'T' + x.time + ':00' : String(x.at || '');
+      x.at = validTodoDate(d) && x.time ? d + 'T' + x.time + ':00' : String(x.at || '');
     }
     if (x.enabled === undefined) x.enabled = true;
     return x;
@@ -10458,25 +10537,28 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   }
 
   const SCHED_OPS = { rest: checkRest, course: checkCourse, todo: checkReminders,
-                      goalwork: goalDailyWork, idea: ideaSuggest, updcheck: updateCheckQuiet,
+                      mindtidy: mindTidy, idea: ideaSuggest, updcheck: updateCheckQuiet,
                       qqtri: qqTriage, qqzone: qqZonePatrol, proactive: proactiveCompanion,
                       studyask: function () { studyAskNow(); } };
-                      const SCHED_OP_LABEL = { rest: '久坐 / 熬夜检查', course: '上课前提醒',
-                      todo: '待办到点', goalwork: '夜间功课', idea: '一条建议',
+  const SCHED_OP_LABEL = { rest: '久坐 / 熬夜检查', course: '上课前提醒',
+                      todo: '待办到点', mindtidy: '记忆整理', idea: '一条建议',
                       updcheck: '查新版', qqtri: 'QQ 消息值守', qqzone: 'QQ 空间巡检',
                       proactive: '主动陪聊', studyask: '晚间学习复盘' };
 
-  /* ---- 主动性（v121，v234 加强）：它自己找活干，但只在合适的时候开口 ----
-     v234：普通档一天最多 4 次、活跃档 6 次、间隔 60 分钟；静音档完全不主动。
-     每次先看真实安排：快到点的待办/快上课/过期没勾/打卡/错题/目标下一步，有就讲学习提醒（拆两条），
-     都说过才轮到随口搭话（只说一两句）；专注、免打扰、打游戏/看片一律不发。 */
-  const PRO_GAP = 60 * 60000;
-  const PRO_DAY_CAP = 4;
+  /* ---- 主动性（v121，v275 更自由、更重陪伴）：它自己找活干，也自己来找主人说话 ----
+     v275：普通档一天最多 12 次、主动档 20 次、间隔 15 分钟；安静档仍然不主动。
+     快到点的待办/快上课/临期倒数日优先提醒；其余时候安静一会儿就优先随口陪聊，
+     再轮到普通学习提醒；专注、免打扰仍然尊重。 */
+  const PRO_GAP = 15 * 60000;
+  const PRO_DAY_CAP = 12;
 
   function proDayCap(mode) {
-    if (mode === 'active') return 6;
+    if (mode === 'active') return 20;
     if (mode === 'quiet') return 0;
     return PRO_DAY_CAP;
+  }
+  function proCasualIdleMin(mode) {
+    return mode === 'active' ? 10 : 20;
   }
   function proDay() {
     DB.pro = DB.pro || {};
@@ -10491,15 +10573,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     if (mode === 'quiet') return { ok: false, reason: 'quiet-mode' };
     const d = new Date();
     const h = typeof hOverride === 'number' ? Math.floor(hOverride) : d.getHours();
-    const m = typeof hOverride === 'number' ? Math.round((hOverride - Math.floor(hOverride)) * 60) : d.getMinutes();
-    if (h < 8 || h > 22 || (h === 22 && m >= 30)) return { ok: false, reason: 'quiet-hours' };
+    if (h < 8 || h >= 23) return { ok: false, reason: 'quiet-hours' };
     if (typeof hOverride !== 'number' && inQuietHours()) return { ok: false, reason: 'dnd' };
     if (currentPresence().state !== 'atDesk') return { ok: false, reason: 'away' };
-    // 正在打游戏 / 看片时别插嘴：这种时刻主动说话只会被烦
-    const kind = fgKindNow();
-    if (PURE.isFun ? PURE.isFun(kind) : (kind === '打游戏' || kind === '看视频听歌')) {
-      return { ok: false, reason: 'busy-fun' };
-    }
     const p = proDay();
     if (p.count >= proDayCap(mode)) return { ok: false, reason: 'daily-cap' };
     if (p.lastAt && Date.now() - p.lastAt < PRO_GAP) return { ok: false, reason: 'gap' };
@@ -10549,7 +10625,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const last = lastTalkAt();
     const idleMin = last ? Math.max(0, Math.round((Date.now() - last) / 60000)) : 180;
     return {
-      today: tk, h: hh, mm: mm, slot: Math.floor(nowMin / 180), idleMin: idleMin,
+      today: tk, h: hh, mm: mm, slot: Math.floor(nowMin / 60), idleMin: idleMin,
       openTodos: openTodos.map(t => ({ id: t.id || '', text: String(t.text || '').slice(0, 30) })),
       soonTodo: soon ? { id: soon.t.id || '', text: String(soon.t.text || '').slice(0, 30),
                          hm: String(soon.t.at || '').slice(11, 16) } : null,
@@ -10566,7 +10642,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     };
   }
 
-  function proactivePrompt(plan, f) {
+  function proactivePrompt(plan, f, mode) {
     const hhmm = pad(f.h) + ':' + pad(f.mm);
     if (plan.kind === 'study') {
       return '[主动提醒] 现在 ' + hhmm + '，没人问你，是你自己看到了安排，想提醒主人。只讲这一件真实的事：'
@@ -10582,10 +10658,14 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     if (f.ckTotal) bits.push('打卡 ' + f.ckDone + '/' + f.ckTotal);
     bits.push('今天专注 ' + f.focusMin + ' 分钟');
     bits.push('距上次聊天 ' + Math.round((f.idleMin || 0) / 60 * 10) / 10 + ' 小时');
+    const warm = mode === 'active'
+      ? '可以更亲昵、更主动地表达想陪着主人，像忍不住想来找主人说句话。'
+      : '语气自然亲近，像一直陪在旁边的人，不刻意找话题也没关系。';
     return '[主动陪聊] 现在 ' + hhmm + '，没人问你，是你自己想找主人说句话。你这边看到的情况：'
       + bits.join('，') + '。'
-      + '\n这次是随口闲聊，不是任务提醒：只发一条消息、一两句话（不超过 45 字），自然一点，'
-      + '可以轻轻提一句近况或问一句在忙什么；别汇报数字、别罗列待办、别说教，也别编不知道的事。';
+      + '\n这次是随口闲聊，更偏向陪伴而不是任务提醒：只发一条消息、一两句话（不超过 50 字），'
+      + warm + '可以说说你此刻的小心情、刚想到的小事，或轻轻关心一下主人；不用每次都用问句，'
+      + '别汇报数字、别罗列待办、别说教，也别编不知道的事。';
   }
 
   /* v234：主动陪聊总入口。返回 1 表示已经发起一条后台消息，0 表示这次不该说。 */
@@ -10597,7 +10677,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const f = proactiveFacts(hOverride);
     const mode = companionCfg().mode;
     const plan = PURE.proactivePick ? PURE.proactivePick(f, {
-      said: proDay().said, idleCasualMin: mode === 'active' ? 45 : 90
+      said: proDay().said, idleCasualMin: proCasualIdleMin(mode)
     }) : null;
     if (!plan) return 0;
     // 选定具体话题后再过一次节奏门：同话题锁、未回复退避都算上
@@ -10609,7 +10689,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       + (plan.kind === 'casual'
         ? '\n随口闲聊时若气氛合适，可以调 chat_sticker 主动发一张表情包（最多一张，别连发；库空或搜不到就跳过，仍把话说完）。'
         : '\n这次是学习/安排提醒，不要顺手发表情包打断重点。')
-      + '\n\n' + proactivePrompt(plan, f);
+      + '\n\n' + proactivePrompt(plan, f, mode);
     const p = proDay();
     const before = { count: p.count, lastAt: p.lastAt || 0, said: p.said.slice() };
     const rhythmBefore = JSON.stringify(DB.rhythm || {});
@@ -10629,7 +10709,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         title: plan.kind === 'study' ? '学习提醒' : '主动陪聊',
         maxMsgs: plan.kind === 'study' ? 2 : 1,
         proactive: plan.kind,
-        proactiveKind: plan.kind
+        proactiveKind: plan.kind,
+        tools: plan.kind === 'casual' ? ['chat_sticker'] : [],
+        discover: true
       });
       rhythmMarkSent({ kind: 'suggest', topicKey: plan.topic });
       if (ret && typeof ret.then === 'function') {
@@ -10650,32 +10732,306 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     return proactiveCompanion(hOverride);
   }
 
-  /* 夜间功课：给自己记的目标补一步「今天能做的」，安静地做，早上能看到 */
-  function goalDailyWork() {
-    const list = goalList().filter(g => g.status === 'active' && g.lastWork !== todayKey());
-    if (!list.length) return 0;
-    const a = api();
-    if (!a || typeof a.agent_bg !== 'function' || chatBusy) return 0;
-    const g = list[0];                       // 一次只跑一个：后台同时只允许一个任务
-    const steps = (g.steps || []).map(s => '· ' + s.text + (s.done ? '（已完成）' : '')).join('\n');
-    const h = new Date().getHours();
-    const quiet = h < 7 || h >= 22;
-    const memSection = memoryPromptSection('目标推进 ' + g.title + ' ' + (g.why || '') + ' ' + steps, { fallback: true });
-    const sys = personaText()
-      + memSection
-      + '\n\n[能力] 你有工具权限：goal_update 能给目标加一步（add_step）、划掉一步（done_step）。'
-      + '\n\n[安静功课] 现在没人跟你说话，这是你自己找活干的时间。目标：' + g.title
-      + (g.why ? '（' + g.why + '）' : '')
-      + (steps ? '\n现有步骤：\n' + steps : '\n（还没有步骤）')
-      + '\n想清楚下一步最具体、今天就能动手的一步是什么。现有步骤没覆盖它，就用 goal_update 加一步，最多加一条。'
-      + '\n最后用一句话跟主人交代你补了什么，40 字以内，别写报告、别客套。';
-    g.lastWork = todayKey();
-    saveDB(); goalSave();
+  /* v280：定期记忆/性格整理（#7）——不用任何工具，只把最近聊天、学习记录和现有记忆/性格
+     交给模型，让它像整理手账一样输出一份 JSON 补丁；本地再安全地合并进记忆/画像/性格。 */
+  const MIND_TIDY_PROMPT = [
+    '你是桌宠「鲸鱼娘」。现在是夜里没人打扰的时候，你在整理自己的手账：把最近聊天和学习记录里真正值得长期记住的东西，整理进你的长期记忆、画像和性格设定。',
+    '这件事不用任何工具，也不能查新数据——下面给你的材料就是全部依据；没有把握的宁可不写，绝不编造。',
+    '只做这几类事，其余一律不动：',
+    '1) add：聊天或学习记录里明确说过、反复出现、以后还有用的稳定事实、偏好、正在做的事、约定。不要记寒暄、一次性情绪、你自己说的话。',
+    '2) update：现有记忆里说法过时/不准确/能更完整的条目，给 from（现有原句或能唯一命中的片段）和 to（改好的完整一句，不超过40字）。',
+    '3) delete：现有记忆里明显错记、和主人明确说法矛盾、或已经过期的条目，给 text（现有原句或能唯一命中的片段）和 reason。',
+    '4) core：用户画像。数组只写「新增的短词」（0–4 个），不要重复已有的；summary 只有在现有概述明显不准或太空时才给新的一两句（≤80字），否则留空串。不要改姓名/城市/学校/专业。',
+    '5) persona：性格。只在明显不合适时才改：tone 只能是 warm(黏人)/calm(平和)/cool(干脆)，不改就不给；cling 只能是 0(从不)/1(偶尔)/2(常常)，不改就不给；extra 只在现在为空或明显过时时给一句≤80字的新设定，不改就不给；只要改了就必须在 why 里写一句简短原因。',
+    '每类最多 3 条；没有就返回空数组或空对象。',
+    '输出严格 JSON，不要 markdown 代码块，不要解释或任何多余文字，格式：',
+    '{"add":[{"text":"","kind":"fact|preference|episode|promise","tags":[],"importance":3}],"update":[{"from":"","to":""}],"delete":[{"text":"","reason":""}],"core":{"summary":"","traits":[],"interests":[],"goals":[],"habits":[],"current":[],"preferences":[],"taboos":[]},"persona":{"tone":"","cling":null,"extra":"","why":""}}'
+  ].join('\n');
+  let mindTidyBusy = false;
+  let mindTidyTimer = 0;
+
+  function mindTidyState() {
+    if (!DB.mindTidy || typeof DB.mindTidy !== 'object') DB.mindTidy = {};
+    return DB.mindTidy;
+  }
+
+  /* 最近的聊天记录：按天分组，最多 120 条，每条截断，省 token 又不丢上下文 */
+  function mindChatDigest() {
     try {
-      a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
-                 { id: g.id, title: '给「' + g.title + '」做功课', quiet: quiet, goal: true });
-    } catch (e) { return 0; }
+      const all = typeof chatAll === 'function' ? chatAll() : getChat();
+      const rows = all.filter(m => m && (m.role === 'user' || m.role === 'pet') && String(m.text || '').trim()).slice(-120);
+      if (!rows.length) return '';
+      const groups = {}, order = [];
+      rows.forEach(m => {
+        const t = atMs(m);
+        const d = t ? ymd(new Date(t)) : (String(m.at || '').slice(0, 10) || '较早');
+        const tx = stripToolXml(stripEmoteTag(String(m.text || ''))).replace(/\s+/g, ' ').trim().slice(0, 150);
+        if (!tx) return;
+        if (!groups[d]) { groups[d] = []; order.push(d); }
+        groups[d].push((m.role === 'user' ? '主人：' : '我：') + tx);
+      });
+      return order.map(d => '【' + d + '】\n' + groups[d].join('\n')).join('\n\n');
+    } catch (e) { return ''; }
+  }
+
+  /* 学习记录摘要：待办、专注、打卡、倒数日、课程、复习计划、冲刺与错题 */
+  function mindStudyDigest(snap) {
+    snap = snap && typeof snap === 'object' ? snap : {};
+    const lines = [];
+    const now = snap.now || {};
+    if (now.date) lines.push('今天：' + now.date + (now.hm ? ' ' + now.hm : ''));
+    const todos = Array.isArray(snap.todos) ? snap.todos : [];
+    const open = todos.filter(t => t && !t.done);
+    const done = todos.filter(t => t && t.done);
+    if (open.length) {
+      lines.push('未完成待办（' + open.length + ' 条）：');
+      open.slice(0, 12).forEach(t => {
+        const when = t.at ? ' @ ' + String(t.at).slice(5, 16) : (t.date ? '（' + t.date + '）' : '');
+        const ent = Number(t.entryTotal) ? '（子步骤 ' + (Number(t.entryDone) || 0) + '/' + t.entryTotal + '）' : '';
+        lines.push('· ' + String(t.text || '').slice(0, 50) + when + ent);
+      });
+    }
+    if (done.length) lines.push('已完成待办（' + done.length + ' 条）：' + done.slice(-10).map(t => String(t.text || '').slice(0, 30)).join('；'));
+    const todayIds = Array.isArray(snap.today) ? snap.today : [];
+    const overdueIds = Array.isArray(snap.overdue) ? snap.overdue : [];
+    if (todayIds.length) lines.push('今天到期/要做：' + todayIds.length + ' 条' + (overdueIds.length ? '，其中逾期 ' + overdueIds.length + ' 条' : ''));
+    const fx = snap.focusToday || {};
+    if (fx.mins || fx.rounds) {
+      lines.push('今天专注：' + (Number(fx.mins) || 0) + ' 分钟 / ' + (Number(fx.rounds) || 0) + ' 轮'
+        + (fx.week ? '（本周共 ' + fx.week + ' 分钟）' : ''));
+    }
+    const rounds = Array.isArray(snap.focusRounds) ? snap.focusRounds : [];
+    if (rounds.length) {
+      lines.push('今天的专注轮次：');
+      rounds.slice(0, 8).forEach(r => {
+        lines.push('· ' + String((r && r.todo) || '自由专注').slice(0, 36) + ' ' + (Number(r && r.min) || 0) + ' 分钟'
+          + (r && r.recall ? '，回头想：' + String(r.recall).slice(0, 50) : ''));
+      });
+    }
+    const wk = Array.isArray(snap.weekRounds) ? snap.weekRounds : [];
+    if (wk.length) {
+      const byDay = {};
+      wk.forEach(r => { const d = String((r && r.d) || ''); if (d) byDay[d] = (byDay[d] || 0) + (Number(r.min) || 0); });
+      const ds = Object.keys(byDay).sort();
+      if (ds.length) lines.push('本周每天专注分钟：' + ds.map(d => d.slice(5) + ' ' + byDay[d]).join('，'));
+    }
+    const cks = Array.isArray(snap.cks) ? snap.cks : [];
+    if (cks.length) {
+      lines.push('今天打卡：' + cks.filter(c => c && c.done).length + '/' + cks.length + '（'
+        + cks.map(c => String((c && c.name) || '') + (c && c.done ? '✓' : '×')).join('、') + '）');
+    }
+    const dues = Array.isArray(snap.dues) ? snap.dues : [];
+    if (dues.length) {
+      lines.push('倒数日：' + dues.slice(0, 8).map(d => {
+        const diff = d.diff == null ? '' : (d.diff >= 0 ? '（还有 ' + d.diff + ' 天）' : '（已过 ' + (-d.diff) + ' 天）');
+        return String(d.name || '') + ' ' + String(d.date || '') + diff;
+      }).join('；'));
+    }
+    if (snap.next && snap.next.name) lines.push('下节课：' + snap.next.name + (snap.next.meta ? '（' + snap.next.meta + '）' : ''));
+    const cs = Array.isArray(snap.coursesToday) ? snap.coursesToday : [];
+    if (cs.length) lines.push('今天的课：' + cs.map(c => String(c.name || '') + ' ' + String(c.start || '')).join('；'));
+    const sp = Array.isArray(snap.sprints) ? snap.sprints : [];
+    if (sp.length) {
+      lines.push('学习冲刺：' + sp.slice(0, 3).map(s => {
+        const a0 = s || {};
+        return String(a0.title || '') + (a0.totalDays != null ? ' 第 ' + (Number(a0.dayIndex) || 0) + '/' + a0.totalDays + ' 天' : '')
+          + (a0.remainingDays != null ? '，还剩 ' + a0.remainingDays + ' 天' : '') + (a0.todayDone ? '，今天已打卡' : '，今天还没打卡');
+      }).join('；'));
+    }
+    const rp = snap.reviewPlans && typeof snap.reviewPlans === 'object' ? snap.reviewPlans : null;
+    if (rp && Array.isArray(rp.items) && rp.items.length) {
+      lines.push('复习计划：共 ' + rp.items.length + ' 个（今日该复习 ' + (Number(rp.dueCount) || 0)
+        + '，逾期 ' + (Number(rp.overdueCount) || 0) + '，已完成 ' + (Number(rp.doneCount) || 0) + '）');
+      rp.items.filter(x => x && !x.done).slice(0, 6).forEach(x => {
+        lines.push('· ' + [x.subject, x.chapter].filter(Boolean).join(' ').slice(0, 50)
+          + (x.date ? '（' + x.date + '）' : '')
+          + (x.stageTotal ? ' 阶段 ' + (Number(x.stageDone) || 0) + '/' + x.stageTotal : ''));
+      });
+    }
+    const mk = Array.isArray(DB.mistakes) ? DB.mistakes.length : 0;
+    if (mk) {
+      let due = 0;
+      try { due = PURE.mistakeDue ? PURE.mistakeDue(DB.mistakes || [], todayKey()).length : 0; } catch (e) { due = 0; }
+      lines.push('错题本：共 ' + mk + ' 题' + (due ? '，今日该复习 ' + due + ' 题' : ''));
+    }
+    return lines.join('\n');
+  }
+
+  function mindTidyMaterial(day, snap) {
+    const parts = [];
+    const items = memActiveItems();
+    parts.push('[长期记忆] 现有记忆条目（序号. 类型｜内容）：');
+    if (items.length) items.slice(-60).forEach((it, i) => parts.push((i + 1) + '. ' + (it.kind || 'fact') + '｜' + it.text));
+    else parts.push('（还没有条目）');
+    parts.push('\n[现有画像] ' + (memCoreText() || '（空）'));
+    const p = personaCfg();
+    parts.push('[现有性格] 语气=' + p.tone + '（warm=黏人/calm=平和/cool=干脆），撒娇=' + p.cling
+      + '（0 从不/1 偶尔/2 常常），补充设定=' + (p.extra || '（空）'));
+    const chat = mindChatDigest();
+    parts.push('\n[最近聊天记录]\n' + (chat || '（最近没怎么聊）'));
+    const study = mindStudyDigest(snap);
+    parts.push('\n[学习记录]（' + (day || todayKey()) + '）\n' + (study || '（暂时没有学习记录）'));
+    return parts.join('\n');
+  }
+
+  function mindTidyFail(reason) {
+    mindTidyBusy = false;
+    try { if (mindTidyTimer) { clearTimeout(mindTidyTimer); mindTidyTimer = 0; } } catch (e) {}
+    const st = mindTidyState();
+    st.day = st.day || todayKey();
+    st.status = 'error';
+    st.err = String(reason || 'failed').slice(0, 80);
+    st.at = Date.now();
+    saveDB();
+    try { const a0 = api(); if (a0 && a0.log) a0.log('[mindTidy] fail: ' + st.err); } catch (e) { /* ignore */ }
+  }
+
+  function mindTidySend(day, sys, tries) {
+    const a = api();
+    if (!a || typeof a.agent_bg !== 'function') { mindTidyFail('no-bridge'); return; }
+    let ret;
+    try {
+      // 明确 tools: []：整理这件事不走任何工具，材料都在 system 里
+      ret = a.agent_bg([{ role: 'system', content: sys }], chatCfg(), {
+        title: '整理记忆', quiet: true, mindTidy: true, tools: [],
+        run_id: 'mindtidy:' + day + ':' + tries
+      });
+    } catch (e) { mindTidyFail((e && e.message) || 'start-error'); return; }
+    const onRes = v => {
+      if (v && v.ok === false) {
+        if (v.code === 'E_RUNNING') { mindTidyBusy = false; return; }   // 同任务已在跑，等它的回调
+        mindTidyFail((v && (v.err || v.code)) || 'start-failed');
+        return;
+      }
+      if (v && v.dedup) {
+        if (v.status === 'done' && v.text) mindTidyApply(String(v.text), { mindTidy: true, dedup: true });
+        else mindTidyFail('dedup-' + String(v.status || 'empty'));
+      }
+    };
+    if (ret && typeof ret.then === 'function') ret.then(onRes, e => mindTidyFail((e && e.message) || e));
+    else onRes(ret);
+  }
+
+  function mindTidy(force) {
+    if (mindTidyBusy || CHAT_ONLY || chatBusy) return 0;
+    if (!chatReady()) return 0;
+    const a = api();
+    if (!a || typeof a.agent_bg !== 'function') return 0;
+    const day = todayKey();
+    const st = mindTidyState();
+    if (!force && st.day === day && (st.status === 'running' || st.status === 'done')) return 0;
+    const tries = (st.day === day ? (Number(st.tries) || 0) : 0) + 1;
+    mindTidyBusy = true;
+    DB.mindTidy = { day: day, at: Date.now(), status: 'running', err: '', tries: tries };
+    saveDB();
+    try { if (mindTidyTimer) clearTimeout(mindTidyTimer); } catch (e) {}
+    mindTidyTimer = setTimeout(function () {
+      mindTidyTimer = 0;
+      const s = mindTidyState();
+      if (s.day === day && s.status === 'running') mindTidyFail('timeout');
+    }, 8 * 60000);
+    const snapP = typeof a.learn_snapshot === 'function'
+      ? Promise.resolve(a.learn_snapshot()).catch(() => null)
+      : Promise.resolve(null);
+    Promise.resolve(snapP).then(function (snap) {
+      if (!snap || snap.ok === false) { try { snap = learnSnapshot(); } catch (e) { snap = null; } }
+      let sys = '';
+      try { sys = MIND_TIDY_PROMPT + '\n\n' + mindTidyMaterial(day, snap); }
+      catch (e) { mindTidyFail((e && e.message) || 'build-error'); return; }
+      mindTidySend(day, sys, tries);
+    }).catch(function (e) { mindTidyFail((e && e.message) || 'prepare-error'); });
     return 1;
+  }
+
+  /* 把模型输出的 JSON 补丁安全地落进记忆 / 画像 / 性格；返回统计，不弹窗 */
+  function mindTidyApply(text, meta) {
+    mindTidyBusy = false;
+    try { if (mindTidyTimer) { clearTimeout(mindTidyTimer); mindTidyTimer = 0; } } catch (e) {}
+    const st0 = mindTidyState();
+    const payload = memParseJSON(text);
+    if (!payload || typeof payload !== 'object') {
+      DB.mindTidy = { day: st0.day || todayKey(), at: Date.now(), status: 'error', err: 'bad-json', tries: st0.tries || 0 };
+      saveDB();
+      try { const a0 = api(); if (a0 && a0.log) a0.log('[mindTidy] bad-json: ' + String(text || '').slice(0, 140)); } catch (e) { /* ignore */ }
+      return { ok: false, reason: 'bad-json' };
+    }
+    const out = { ok: true, added: 0, merged: 0, updated: 0, deleted: 0, skipped: 0, core: 0, persona: 0 };
+    memSyncSeq++;
+    const adds = Array.isArray(payload.add) ? payload.add : (Array.isArray(payload.items) ? payload.items : []);
+    adds.slice(0, 5).forEach(x => {
+      const v = memItemValid(x, '', true);
+      if (!v) { out.skipped++; return; }
+      const dup = memFindSimilar(v.text);
+      if (dup) {
+        dup.aliases = Array.from(new Set((dup.aliases || []).concat(v.aliases))).slice(0, 5);
+        dup.tags = Array.from(new Set((dup.tags || []).concat(v.tags))).slice(0, 4);
+        dup.weight = Math.max(Number(dup.weight) || 3, Number(v.weight) || 3);
+        dup.confidence = Math.max(Number(dup.confidence) || 0.6, v.confidence);
+        out.merged++;
+        return;
+      }
+      const it = memAddItem(v.text, 'tidy');
+      if (!it) { out.skipped++; return; }
+      it.kind = MEM_KINDS.indexOf(v.kind) >= 0 ? v.kind : 'fact';
+      it.tags = v.tags || [];
+      it.aliases = v.aliases || [];
+      it.confidence = v.confidence;
+      it.weight = Math.max(1, Math.min(5, Number(v.weight) || 3));
+      it.expiresAt = v.expiresAt || null;
+      const line = memKey(it.text);
+      if (memLines(DB.memFile).indexOf(line) < 0) {
+        DB.memFile = memNormText(DB.memFile).replace(/\s+$/, '') + '\n- ' + line + '\n';
+      }
+      out.added++;
+    });
+    const ups = Array.isArray(payload.update) ? payload.update : [];
+    ups.slice(0, 5).forEach(x => {
+      const from = memKey(x && x.from).slice(0, 80), to = memKey(x && x.to).slice(0, 80);
+      if (from.length < 2 || to.length < 2 || from === to) { out.skipped++; return; }
+      const r = memUpdateItem(from, to);
+      if (r && r.ok) out.updated++; else out.skipped++;
+    });
+    const dels = Array.isArray(payload.delete) ? payload.delete : [];
+    dels.slice(0, 5).forEach(x => {
+      const kw = memKey(x && x.text).slice(0, 80);
+      if (kw.length < 2) { out.skipped++; return; }
+      const hit = memFindItem(kw, '');
+      // 只删能唯一命中的；非原句的模糊片段至少要 4 个字，免得误删
+      if (!hit.item || (memKey(hit.item.text) !== kw && kw.length < 4)) { out.skipped++; return; }
+      if (memDeleteItem(hit.item)) out.deleted++; else out.skipped++;
+    });
+    if (payload.core && typeof payload.core === 'object') {
+      const c = payload.core, safe = {};
+      if (typeof c.summary === 'string') safe.summary = c.summary;
+      ['traits', 'interests', 'goals', 'habits', 'current', 'preferences', 'taboos'].forEach(k => {
+        if (Array.isArray(c[k])) safe[k] = c[k];
+      });
+      out.core = memCoreApply({ core: safe }, '', true);
+    }
+    const per = payload.persona && typeof payload.persona === 'object' ? payload.persona : null;
+    if (per) {
+      const patch = {};
+      if (typeof per.tone === 'string' && PERSONA_TONE[per.tone]) patch.tone = per.tone;
+      if (per.cling !== undefined && per.cling !== null && per.cling !== ''
+          && (Number(per.cling) === 0 || Number(per.cling) === 1 || Number(per.cling) === 2)) patch.cling = Number(per.cling);
+      const ex = memTrim(per.extra, 120);
+      if (ex.length >= 2) patch.extra = ex;
+      if (Object.keys(patch).length) {
+        const why = memTrim(per.why, 60) || '定期整理';
+        const changed = personaApply(patch, false, { why: '整理记忆：' + why, silent: true });
+        if (changed && changed.length) out.persona = changed.length;
+      }
+    }
+    memWriteFile();
+    saveDB();
+    renderMemo();
+    try { renderMind(); } catch (e) { /* ignore */ }
+    memMark(true, '', { added: out.added, merged: out.merged, skipped: out.skipped, core: out.core });
+    DB.mindTidy = { day: st0.day || todayKey(), at: Date.now(), status: 'done', err: '',
+                    tries: st0.tries || 0, added: out.added, merged: out.merged,
+                    updated: out.updated, deleted: out.deleted, core: out.core, persona: out.persona };
+    saveDB();
+    return out;
   }
 
   /* ---- v149：补跑队列 ----
@@ -10928,10 +11284,17 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       if (res && res.ok === false) cb(false, String(res.err || '后端没接住这次任务'));
       else cb(true, '');
     };
+    // v279：定时任务只带常用小集合；提示词点到 QQ 空间等工具时再补上。
+    // discover=true：遇到白名单外的工具，模型可自己调 tool_describe 取回参数说明。
+    const toolSet = ['review_list', 'todo_list', 'day_brief', 'checkin_list', 'focus_start', 'notify_user'];
+    if (/qq_qzone_friends/.test(task)) toolSet.push('px_qq_qzone_friends');
+    if (/qq_qzone\b/.test(task)) toolSet.push('px_qq_qzone');
+    if (/\bimage_see\b/.test(task)) toolSet.push('image_see');
     try {
       const p = bg(msgs, chatCfg(), { id: r.id, title: r.title,
                                       quiet: opt.quiet === true ? true : !!r.quiet,
-                                      run_id: opt.runId || '', retry: !!opt.retry });
+                                      run_id: opt.runId || '', retry: !!opt.retry,
+                                      tools: toolSet, discover: true });
       if (p && typeof p.then === 'function') {
         p.then(finish, e => finish({ ok: false, err: String((e && e.message) || e) }));
       } else {
@@ -11038,7 +11401,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   }
 
   /* 老的三条写死提醒搬进规则表：只种一次，用户删了就不再回来。
-     v121 又加了「夜间功课」和「一天一条建议」，用版本号补种，不重复。 */
+     v121 又加了「一天一条建议」，用版本号补种，不重复。
+     v280：删除「夜间功课」（#8），新增每天凌晨的「记忆整理」（#7）。 */
   /* 每天静默查一次新版：只比版本号，不下载包；有新版就冒个泡，点不点由人决定 */
   function updateCheckQuiet() {
     const a = api();
@@ -11063,13 +11427,28 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const list = schedList();
     // v247：给旧数据里的空间巡检/好友动态补上「避开模型高峰」标记（不改已有时间和开关）
     let patched = 0;
+    // v280：夜间功课工具已删除，把旧存档里这条规则一起清掉（用户自己建的其它规则不动）
+    for (let i = list.length - 1; i >= 0; i--) {
+      const r = list[i];
+      if (r && (r.op === 'goalwork' || String(r.title || '') === '夜间功课')) {
+        list.splice(i, 1);
+        patched++;
+      }
+    }
     list.forEach(r => {
       if (r && !r.offPeakOnly && (r.op === 'qqzone' || r.op === 'idea' || /空间巡检|好友动态|一条建议/.test(String(r.title || '')))) {
         r.offPeakOnly = true;
         patched++;
       }
+      // v275：仍保持旧默认值的「主动陪聊」迁移成更自由的 15 分钟/08:00–22:45；用户改过的不动
+      if (r && r.op === 'proactive' && Number(r.every) === 30 &&
+          Array.isArray(r.window) && r.window[0] === '08:00' && r.window[1] === '22:30') {
+        r.every = 15;
+        r.window = ['08:00', '22:45'];
+        patched++;
+      }
     });
-    if ((DB.schedSeedV || 0) >= 7) {
+    if ((DB.schedSeedV || 0) >= 8) {
       if (patched) saveDB();
       return patched;
     }
@@ -11077,7 +11456,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       { title: '久坐与熬夜', kind: 'interval', every: 1, action: 'local', op: 'rest' },
       { title: '上课前提醒', kind: 'interval', every: 1, action: 'local', op: 'course' },
       { title: '待办到点', kind: 'interval', every: 1, action: 'local', op: 'todo' },
-      { title: '夜间功课', kind: 'daily', time: '02:00', catchUp: true, action: 'local', op: 'goalwork' },
+      // v280：每天凌晨静默整理一次记忆和性格（不用任何工具，只喂聊天/学习记录）
+      { title: '记忆整理', kind: 'daily', time: '03:30', catchUp: true, action: 'local', op: 'mindtidy', quiet: true },
       { title: '每日一条建议', kind: 'daily', time: '10:00', catchUp: true, action: 'local', op: 'idea', offPeakOnly: true },
       { title: '每天查新版', kind: 'daily', time: '11:30', catchUp: true, action: 'local', op: 'updcheck' },
       // v131：QQ 值守（信箱空着就不发请求）+ 空间巡检（插件没开就不惊动模型）
@@ -11085,8 +11465,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         action: 'local', op: 'qqtri', quiet: true },
       { title: 'QQ 空间巡检', kind: 'interval', every: 180, window: ['09:00', '23:00'],
         action: 'local', op: 'qqzone', quiet: true, offPeakOnly: true },
-      // v234：每 30 分钟看一眼真实安排，合适就主动陪聊/提醒学习（频控、专注、免打扰全在 proactiveProbe 里把关）
-      { title: '主动陪聊', kind: 'interval', every: 30, window: ['08:00', '22:30'],
+      // v275：每 15 分钟看一眼，合适就主动陪聊/提醒学习（更自由、更重陪伴，专注/免打扰仍由 proactiveProbe 把关）
+      { title: '主动陪聊', kind: 'interval', every: 15, window: ['08:00', '22:45'],
         action: 'local', op: 'proactive' },
       // v242：晚上主动问今天学了什么，回答自动写进当天 day_log / 学习周报；规则面板里可改可关
       { title: '晚间学习复盘', kind: 'daily', time: '21:30', catchUp: true,
@@ -11104,7 +11484,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       add++;
     });
     DB.schedSeeded = 1;
-    DB.schedSeedV = 7;
+    DB.schedSeedV = 8;
     saveDB();
     return add;
   }
@@ -11152,10 +11532,12 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   window.__proactivePlan = function (h) {
     const f = proactiveFacts(h);
     return PURE.proactivePick ? PURE.proactivePick(f, {
-      said: proDay().said, idleCasualMin: companionCfg().mode === 'active' ? 45 : 90
+      said: proDay().said, idleCasualMin: proCasualIdleMin(companionCfg().mode)
     }) : null;
   };
-  window.__goalWorkNow = function () { return goalDailyWork(); };
+  window.__mindTidyNow = function () { return mindTidy(true); };
+  window.__mindTidyApply = function (text) { return mindTidyApply(String(text || '')); };
+  window.__mindTidyState = function () { return Object.assign({}, mindTidyState()); };
   window.__proState = function () {
     const p = proDay();
     const mode = companionCfg().mode;
@@ -11204,6 +11586,12 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   };
 
   window.__agentSay = function (text, meta) {
+    // v280：定期记忆/性格整理是纯后台 JSON 补丁，不进聊天、不弹泡
+    if (meta && meta.mindTidy) {
+      if (meta.failed) mindTidyFail(String(meta.err || text || 'failed'));
+      else mindTidyApply(String(text || ''), meta);
+      return;
+    }
     const raw = stripToolXml(String(text || '')).trim();
     if (!raw) return;
     const plain = stripEmoteTag(raw);
@@ -12294,7 +12682,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       + TRIAGE_POLICY + '\n\n信箱现在有 ' + fresh.length + ' 条：\n' + lines;
     try {
       a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
-                 { title: 'QQ 值守', quiet: true, triage: true });
+                 { title: 'QQ 值守', quiet: true, triage: true,
+                   tools: ['notify_user'], discover: false });
     } catch (e) { return 0; }
     // 已把本批交给模型判断：自动标已读并清托盘未读（免打扰时保留，等解除汇总）
     autoAckInbox(items);
@@ -12337,7 +12726,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         + '\n\n[能力] 你有工具权限：qq_qzone_friends 能看好友最近的空间动态，qq_qzone 能读指定人或自己空间的说说；notify_user 能喊他。'
         + ZONE_POLICY;
       try { a.agent_bg([{ role: 'system', content: sys }], chatCfg(),
-                       { title: '空间巡检', quiet: true, zone: true }); } catch (e) { /* ignore */ }
+                       { title: '空间巡检', quiet: true, zone: true,
+                         tools: ['px_qq_qzone_friends', 'px_qq_qzone', 'notify_user'],
+                         discover: true }); } catch (e) { /* ignore */ }
     });
     return 1;
   }
@@ -13313,7 +13704,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const aIntent = actionFollowIntent(raw, { recent: recentPluginText });
     // v234：发表情包/存表情包（聊天里以及 QQ 上的）要进带工具的 Agent，才能真的调表情包库
     const stIntent = /(?:表情包|斗图|贴纸|来张表情|发.{0,6}表情|换.{0,4}表情|存.{0,8}表情)/.test(raw);
-    const useAgent = canAct && (wantsTools(raw) || !!tg || !!pIntent || !!sIntent || !!aIntent || stIntent);
+    // v277：统一只走带工具的一种 Agent。闲聊和工具轮共用同一套 system+tools，避免
+    // 两种路由各自维护一份前缀、来回切换时把缓存打断；只有老后端没有 agent_chat 时才退回流式闲聊。
+    const useAgent = canAct;
     const rq = readTag(raw);
     const readBlock = rq ? localReadBlock(rq) : '';
     const sumText = ctxState().text;
@@ -13349,6 +13742,10 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     if (studyAutoNote) turnParts.push(studyAutoNote.trim());
     const turnBlock = turnParts.filter(Boolean).join('\n\n');
     const msgs = [{ role: 'system', content: stableSys }];
+    // v276：把本轮附带的上下文钉在这条 user 消息上，下一轮重放旧历史时内容与上一轮请求
+    // 逐字节一致；否则旧 user 会变回纯文本，缓存从上一轮消息末尾就断了。
+    const curUser = getChat().find(m => m && String(m.id || '') === String(userMsgId));
+    if (curUser) curUser.turnCtx = turnBlock;
     const tailMsgs = ctxTail();
     let turnAttached = false;
     tailMsgs.forEach((m, idx) => {
@@ -13361,11 +13758,15 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         if (st && /^(data:image\/|https?:\/\/)/i.test(st)) imgs.push(st);
         if (imgs.length) row.images = imgs;
       }
-      if (row.role === 'user' && !turnAttached
-          && (String(m.id || '') === String(userMsgId) || idx === tailMsgs.length - 1)) {
-        row.content = (row.content ? row.content + '\n\n' : '')
-          + '[系统附带·本轮上下文，不是用户新指令]\n' + turnBlock;
-        turnAttached = true;
+      if (row.role === 'user') {
+        const isCurrent = String(m.id || '') === String(userMsgId);
+        const extra = isCurrent ? turnBlock
+          : (m.turnCtx ? String(m.turnCtx) : ((!turnAttached && idx === tailMsgs.length - 1) ? turnBlock : ''));
+        if (extra) {
+          row.content = (row.content ? row.content + '\n\n' : '')
+            + '[系统附带·本轮上下文，不是用户新指令]\n' + extra;
+          if (isCurrent || (!turnAttached && idx === tailMsgs.length - 1)) turnAttached = true;
+        }
       }
       msgs.push(row);
     });

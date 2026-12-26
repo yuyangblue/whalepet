@@ -8,6 +8,114 @@ import { toast, formModal } from '../ui.js';
 
 let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
 
+/* v280：课表周网格（#5）。列按周日..周六排，行是 1–13 节，课程按实际节次跨行显示。
+   节次优先读导入数据里的 periodText/period，其次按起止时间就近对齐。 */
+const CO_PERIODS = 13;
+const CO_START = ['08:00', '08:50', '09:50', '10:40', '11:30', '14:05', '14:55', '15:45', '16:40', '17:30', '18:30', '19:20', '20:10'];
+const CO_END = ['08:45', '09:35', '10:35', '11:25', '12:15', '14:50', '15:40', '16:30', '17:25', '18:15', '19:15', '20:05', '20:55'];
+const CO_COLS = [7, 1, 2, 3, 4, 5, 6];      // 列顺序：周日、周一…周六
+const CO_WD = ['日', '一', '二', '三', '四', '五', '六'];
+
+function coHmMin(hm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || '').trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+}
+function coPeriodFromText(c) {
+  const txt = String((c && (c.periodText || c.period)) || '').trim();
+  const ms = txt.match(/\d+/g);
+  if (!ms || !ms.length) return null;
+  let a = Number(ms[0]), b = ms.length > 1 ? Number(ms[ms.length - 1]) : a;
+  if (!(a >= 1 && a <= CO_PERIODS)) return null;
+  if (!(b >= 1 && b <= CO_PERIODS)) b = a;
+  if (b < a) { const t = a; a = b; b = t; }
+  return [a, b];
+}
+function coPeriodOfTime(hm, end) {
+  const raw = String(hm || '').trim();
+  const v = coHmMin(raw);
+  if (!isFinite(v)) return 0;
+  const table = end ? CO_END : CO_START;
+  const hhmm = raw.slice(0, 5);
+  for (let i = 0; i < table.length; i++) if (table[i] === hhmm) return i + 1;
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < table.length; i++) {
+    const a = coHmMin(CO_START[i]), b = coHmMin(CO_END[i]);
+    if (v >= a && v <= b) return i + 1;
+    const d = Math.min(Math.abs(v - a), Math.abs(v - b));
+    if (d < bestD) { bestD = d; best = i + 1; }
+  }
+  return best;
+}
+function coPeriodRange(c) {
+  const fromTxt = coPeriodFromText(c);
+  if (fromTxt) return fromTxt;
+  const a = coPeriodOfTime(c && c.start, false);
+  if (!a) return null;
+  let b = c && c.end ? coPeriodOfTime(c.end, true) : a;
+  if (b < a) b = a;
+  return [a, b];
+}
+/* 算出所选周周日..周六的日期和 MM-DD；没设第 1 周时按今天所在周显示 */
+function coWeekDates(week1, viewWeek, today) {
+  const mondayOf = ds => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ds || ''));
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  };
+  let mon = mondayOf(week1);
+  if (mon && viewWeek != null) mon.setDate(mon.getDate() + 7 * (Number(viewWeek) - 1));
+  if (!mon) {
+    const base = mondayOf(today) || new Date();
+    mon = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+    mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+  }
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() - 1);
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(sun);
+    d.setDate(sun.getDate() + i);
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    out.push({ date: d.getFullYear() + '-' + mm + '-' + dd, md: mm + '-' + dd });
+  }
+  return out;
+}
+function coGridHtml(activeCourses, courses, week1, viewWeek, today) {
+  const dates = coWeekDates(week1, viewWeek, today);
+  let h = `<div class="co-grid-scroll"><div class="co-grid" style="--co-periods:${CO_PERIODS}">`;
+  h += `<div class="co-corner">节</div>`;
+  dates.forEach((dt, i) => {
+    const isToday = dt.date === today;
+    h += `<div class="co-hd${isToday ? ' co-today' : ''}" style="grid-column:${i + 2};grid-row:1"><b>周${CO_WD[i]}</b><span>${dt.md}</span></div>`;
+  });
+  for (let p = 1; p <= CO_PERIODS; p++) {
+    h += `<div class="co-rn" style="grid-column:1;grid-row:${p + 1}"><b>${p}</b><span>${CO_START[p - 1]}</span></div>`;
+  }
+  dates.forEach((dt, i) => {
+    const isToday = dt.date === today;
+    h += `<div class="co-col${isToday ? ' co-today' : ''}" style="grid-column:${i + 2};grid-row:2 / span ${CO_PERIODS}">`
+      + Array.from({ length: CO_PERIODS }, () => '<i class="co-cell"></i>').join('') + `</div>`;
+  });
+  activeCourses.forEach(c => {
+    const col = CO_COLS.indexOf(Number(c.day));
+    const pr = coPeriodRange(c);
+    if (col < 0 || !pr) return;
+    const tone = Math.max(0, courses.indexOf(c)) % 6;
+    const span = pr[1] - pr[0] + 1;
+    const timeTxt = c.start ? (c.start + (c.end ? '–' + c.end : '')) : String(c.periodText || c.period || '');
+    const metaBits = [c.teacher || '', courseWeekText(c)].filter(Boolean).join(' · ');
+    const title = [c.name, timeTxt, c.place || '', c.teacher || '', courseWeekText(c)].filter(Boolean).join(' | ');
+    h += `<div class="co-block co-t${tone}${span <= 1 ? ' co-short' : ''}" style="grid-column:${col + 2};grid-row:${pr[0] + 1} / span ${span}" title="${esc(title)}">`
+      + `<div class="co-bname">${esc(c.name)}</div>`
+      + (metaBits ? `<div class="co-bmeta">${esc(metaBits)}</div>` : '')
+      + (c.place ? `<div class="co-bplace">${esc(c.place)}</div>` : '')
+      + `<button type="button" class="co-bdel" data-op="co-del" data-id="${esc(c.id)}" title="删掉这门课">${ICON('trash')}</button>`
+      + `</div>`;
+  });
+  h += `</div></div>`;
+  return h;
+}
+
   function renderPlan() {
     const courses = S.courses || [], goals = S.goals || [], dues = S.dues || [];
     const today = (S.now && S.now.date) || ymd(new Date());
@@ -39,16 +147,9 @@ let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
     } else {
       html += `<div class="muted" style="margin-bottom:8px">还没设置第 1 周日期，课表暂时按所有周显示；在桌宠课表页填好「第 1 周」后会按周自动过滤，已导入课程都带自己的周次范围。</div>`;
     }
-    html += courses.length ? (activeCourses.length ? WD.map((w, i) => {
-      const cs = activeCourses.filter(c => Number(c.day) === i + 1);
-      if (!cs.length) return '';
-      return `<div class="row" style="margin-top:6px"><span class="tag co-day">周${w}</span><div class="grow">${cs.map(c => {
-        const tone = Math.max(0, courses.indexOf(c)) % 6;
-        return `<div class="item co-item co-t${tone}" style="margin-bottom:5px"><div class="body"><div class="t">${esc(c.name)}</div>
-          <div class="meta"><span class="tag">${ICON('clock')}${esc(c.start || '')}${c.end ? '–' + esc(c.end) : ''}</span><span class="tag">${esc(courseWeekText(c))}</span>${c.place ? `<span>${esc(c.place)}</span>` : ''}</div></div>
-          <div class="ops"><button class="btn sm danger" data-op="co-del" data-id="${esc(c.id)}">${ICON('trash')}删</button></div></div>`;
-      }).join('')}</div></div>`;
-    }).join('') : emptyHtml(`第 ${viewWeek} 周没有要上的课`, '可切换其他周查看，或享受这一周的空白页')) : emptyHtml('课表是空的', '把课表贴进手账，就不会忘记上课啦');
+    html += courses.length ? (activeCourses.length
+      ? coGridHtml(activeCourses, courses, week1, viewWeek, today)
+      : emptyHtml(`第 ${viewWeek} 周没有要上的课`, '可切换其他周查看，或享受这一周的空白页')) : emptyHtml('课表是空的', '把课表贴进手账，就不会忘记上课啦');
     if (tbaCourses.length) {
       html += `<div class="muted" style="margin-top:10px">未排时间/待安排（${tbaCourses.length} 门）：${tbaCourses.slice(0, 8).map(c => esc(c.name)).join('、')}${tbaCourses.length > 8 ? ' 等' : ''}</div>`;
     }

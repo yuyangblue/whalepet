@@ -172,11 +172,10 @@ class ActionCenter:
             self._expire(rec)
             return self._public(rec)
 
-    def wait_for(self, action_id, timeout=180):
-        """阻塞到动作进入终态或超时；返回终态 record（不含 Event），超时返回 None。
+    def wait_for(self, action_id, timeout=180, cancel_check=None):
+        """阻塞到动作进入终态或超时；返回终态 record（不含 Event），超时返回 pending record。
 
-        v210：Agent 发起需确认的本机命令后，在自己的后台线程里等主人点卡片，
-        action_apply 在另一个线程执行器并 set event，命令结果由此回到同一轮工具调用。
+        轮询等待期间可传 cancel_check() 让 Agent 的「停止」及时生效，而不是死等 180 秒。
         """
         aid = str(action_id or '').strip()
         with self._lock:
@@ -187,8 +186,28 @@ class ActionCenter:
             status = rec.get('status')
         if status in ('done', 'failed', 'cancelled', 'expired'):
             return self.record(aid)
-        if ev is not None:
-            ev.wait(max(1.0, float(timeout or 180)))
+        deadline = time.time() + max(1.0, float(timeout or 180))
+        while True:
+            if callable(cancel_check):
+                try:
+                    if cancel_check():
+                        return self.record(aid)
+                except Exception:
+                    pass
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            if ev is not None:
+                if ev.wait(min(0.25, remaining)):
+                    break
+            else:
+                time.sleep(min(0.25, remaining))
+            with self._lock:
+                cur = self._items.get(aid)
+                if cur is None:
+                    return None
+                if cur.get('status') in ('done', 'failed', 'cancelled', 'expired'):
+                    break
         return self.record(aid)
 
     def pending(self):

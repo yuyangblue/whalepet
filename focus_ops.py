@@ -419,7 +419,8 @@ class FocusOpsMixin:
         # 自由专注没有待办可决定，落完记录就收掉活跃轮次（与旧版无结束卡一致）
         if live.get('todo') or live.get('todoId'):
             live.update(status='ended', left=0, endsAt=0, recAt=rec['at'],
-                        min=int(rec.get('min') or 0), sec=int(rec.get('sec') or elapsed_sec))
+                        min=int(rec.get('min') or 0), sec=int(rec.get('sec') or elapsed_sec),
+                        recall=feedback)
             lrev = self._save_live(live, 'focus_end', op.get('op_id'))
             live_payload = live
         else:
@@ -483,7 +484,8 @@ class FocusOpsMixin:
                     syncs.append({'domain': 'todos', 'items': items, 'rev': trev,
                                   'touched': [tid], 'kind': 'todo_done'})
             elif tid and live.get('kind') == 'ck':
-                ck_syncs, ck_msg = self._mark_checkin_for_focus(tid, oid)
+                ck_syncs, ck_msg = self._mark_checkin_for_focus(
+                    tid, oid, sec=int(live.get('sec') or 0), note=str(live.get('recall') or ''))
                 syncs.extend(ck_syncs)
             rev = self._save_live({}, 'focus_decide', oid)
             syncs.append(self._live_sync({}, rev, 'focus_decide'))

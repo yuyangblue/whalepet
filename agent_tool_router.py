@@ -207,10 +207,16 @@ class AgentToolRouter:
                 return {"ok": False, "summary": "页面还没就绪"}
             pr = self.api.learn_propose(name, args, win)
             if pr.get("ok"):
+                if pr.get("status") and pr.get("status") != "pending":
+                    return pr
+                aid = str(pr.get("action_id") or pr.get("token") or "")
+                waited = self._wait_confirmation(aid, pr.get("desc") or pr.get("summary") or name)
+                if waited is not None:
+                    return waited
                 return {
                     "ok": False,
                     "need_approve": True,
-                    "token": pr["token"],
+                    "token": pr.get("token") or aid,
                     "summary": "已在聊天里摆好确认卡：%s。主人点「允许」才算做成，先别说已经办好了。" % pr.get("desc"),
                 }
             return pr
@@ -231,6 +237,17 @@ class AgentToolRouter:
         # UI 工具：页面执行 + 看门狗。已确认的 UI 动作也走这里。
         return self.execute_ui(name, args, win)
 
+    def _wait_confirmation(self, aid, desc=""):
+        """有统一等待器就同步等用户点确认卡，把真实执行结果交回模型；旧测试桩保持原样。"""
+        wait = getattr(self.api, "_wait_action_result", None)
+        if not callable(wait) or not aid:
+            return None
+        try:
+            res = wait(aid, desc=desc)
+        except Exception:
+            return None
+        return res if isinstance(res, dict) else None
+
     def _propose_tool_action(self, route, name, args, win):
         kind = "plugin_tool" if route.scope == PLUGIN else "ui_tool"
         payload = {"kind": kind, "args": {"name": name, "args": args}}
@@ -238,15 +255,21 @@ class AgentToolRouter:
         if callable(desc_fn):
             payload["desc"] = desc_fn(kind, payload["args"])
         rec = self.api.action_propose(payload, win=win)
-        if rec.get("ok"):
-            return {
-                "ok": False,
-                "need_approve": True,
-                "token": rec.get("action_id") or "",
-                "action_id": rec.get("action_id") or "",
-                "summary": rec.get("summary") or (payload.get("desc") or name) + "，等主人点头",
-            }
-        return rec
+        if not rec.get("ok"):
+            return rec
+        if rec.get("status") and rec.get("status") != "pending":
+            return rec
+        aid = str(rec.get("action_id") or rec.get("token") or "")
+        waited = self._wait_confirmation(aid, rec.get("desc") or payload.get("desc") or name)
+        if waited is not None:
+            return waited
+        return {
+            "ok": False,
+            "need_approve": True,
+            "token": aid,
+            "action_id": aid,
+            "summary": rec.get("summary") or (payload.get("desc") or name) + "，等主人点头",
+        }
 
     def execute_plugin(self, name, args=None):
         host = self._host()

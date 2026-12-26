@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """AI 每日签到插件（v241，v247 补：签到完关闭本轮新开的签到专用豆包）。
 
-把 ai-checkin 的四个平台适配器（Trae CN / Qoder CN / WorkBuddy / 豆包）
+把 ai-checkin 的五个平台适配器（Trae CN / Qoder CN / WorkBuddy / 豆包 / 华为码道 CodeArts）
 接进桌宠：每天第一次打开桌宠时，页面 ready 后自动在后台跑一轮
 （默认“查询 + 领取”），完成后通过 `kind=notice` 推送结果到聊天、气泡和系统通知。
 同一天只自动跑一次；结果写入 `<appdata>/plugin_data/checkin/state.json`。
@@ -36,6 +36,8 @@ DEFAULTS = {
 }
 
 _PROVIDERS = None
+_CROSSDAY_STARTED = False
+_CROSSDAY_LOCK = threading.Lock()
 _LOCK = threading.Lock()
 _QODER_TIMER = None
 _QODER_TIMER_KEY = None
@@ -106,6 +108,7 @@ def _make_providers(ctx, cfg, data_dir):
     # providers.py 默认按自己所在目录找这两个路径；插件把运行期数据统一放到 plugin_data/checkin
     pv.QoderProvider.REWARDS_FILE = str(data_dir / "qoder_rewards.json")
     pv.DoubaoProvider.PROFILE_DIR = str(_profile_dir(ctx, cfg, data_dir))
+    pv.CodeArtsProvider.CRED_FILE = str(data_dir / "codearts.json")
     return pv.all_providers()
 
 
@@ -522,6 +525,22 @@ def _daily_worker(ctx, delay):
         traceback.print_exc()
 
 
+def _crossday_loop(ctx):
+    """跨天守护：桌宠连续多天不重启时，日期变化后自动补跑当天签到。"""
+    global _CROSSDAY_STARTED
+    while True:
+        time.sleep(60)
+        try:
+            if not _cfg(ctx).get("autoRun", True):
+                continue
+            state = _read_json(_data_dir(ctx) / "state.json", {})
+            if state.get("lastRunDate") != _today():
+                ctx.log("[checkin] 检测到跨天未签到（缓存日期 %s），触发今日自动签到" % state.get("lastRunDate"))
+                _daily_worker(ctx, 0.0)
+        except Exception as e:      # noqa: BLE001
+            ctx.log("[checkin] 跨天巡检异常: %r" % (e,))
+
+
 def setup(ctx):
     def _run_tool(a):
         a = a if isinstance(a, dict) else {}
@@ -548,20 +567,48 @@ def setup(ctx):
             _LOCK.release()
 
     def _last_tool(a):
-        state = _read_json(_data_dir(ctx) / "state.json", {})
+        data_dir = _data_dir(ctx)
+        state = _read_json(data_dir / "state.json", {})
+        snap = state.get("lastSnapshot") if isinstance(state.get("lastSnapshot"), dict) else {}
+        last_at = float(state.get("lastRunAt") or 0)
+        stale = (
+            state.get("lastRunDate") != _today()
+            or (time.time() - last_at) > 1800
+            or "codearts" not in snap
+        )
+        if stale and _LOCK.acquire(blocking=False):
+            try:
+                # 只查不领：实时刷新各平台余额与签到状态（claim=False 不会领积分）
+                summary, snap, rows = _execute(ctx, False)
+                _save_result(ctx, summary, snap, False)
+                if any(_qoder_wait(st) for _name, st, _msg in rows):
+                    if _cfg(ctx).get("autoRun", True):
+                        _schedule_qoder_retry(ctx)
+                return {"ok": True, "summary": "（实时查询，未领取）\n" + summary}
+            except Exception as e:      # noqa: BLE001
+                ctx.log("[checkin] 实时刷新状态失败，回退缓存: %r" % (e,))
+            finally:
+                _LOCK.release()
         summary = str(state.get("lastSummary") or "").strip()
         if not summary:
-            return {"ok": True, "summary": "还没有 AI 每日签到记录；下次打开桌宠会自动跑第一轮。"}
-        return {"ok": True, "summary": summary}
+            return {"ok": True, "summary": "还没有 AI 每日签到记录；可以直接调 ai_checkin_run 查余额或领取。"}
+        suffix = "\n（当前正在执行签到，稍后可用 ai_checkin_last 再查最新结果）" if _LOCK.locked() else ""
+        return {"ok": True, "summary": summary + suffix}
 
-    ctx.register_tool("ai_checkin_run", "立即运行一轮 AI 每日签到（查询并领取 Trae/Qoder/WorkBuddy/豆包每日积分）", {
+    ctx.register_tool("ai_checkin_run", "立即运行一轮 AI 每日签到（查询并领取 Trae/Qoder/WorkBuddy/豆包/华为码道每日积分）", {
         "type": "object", "properties": {
-            "claim": {"type": "boolean", "description": "是否领取每日奖励；false 只查状态和余额，默认 true"}},
+            "claim": {"type": "boolean", "description": "是否领取每日奖励；false 只查状态和实时余额，默认 true"}},
         "required": []}, _run_tool)
-    ctx.register_tool("ai_checkin_last", "查看最近一次 AI 每日签到结果和余额缓存", {
+    ctx.register_tool("ai_checkin_last", "查询今天的 AI 签到状态和实时积分余额（Trae/Qoder/WorkBuddy/豆包/华为码道；缓存过期自动联网刷新，只查不领）", {
         "type": "object", "properties": {}, "required": []}, _last_tool)
 
     def _on_ready():
+        global _CROSSDAY_STARTED
+        with _CROSSDAY_LOCK:
+            if not _CROSSDAY_STARTED:
+                _CROSSDAY_STARTED = True
+                threading.Thread(target=_crossday_loop, args=(ctx,),
+                                 daemon=True, name="whalepet-checkin-crossday").start()
         cfg = _cfg(ctx)
         if not cfg.get("autoRun", True):
             ctx.log("[checkin] 自动运行已关闭")

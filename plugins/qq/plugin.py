@@ -31,7 +31,9 @@ DEFAULTS = {"port": 8720, "api": "http://127.0.0.1:3000", "token": "", "allow": 
             # 被直接 @ 本人一定穿透，@全体默认不穿透（可单独开）。
             "muteAllGroups": False, "muteGroups": "", "muteAtAllBypass": False,
             # v234 LLBot 表情包插件 WebUI：口令留空会自动去常见安装位置找 webui_token.txt
-            "stickerWebui": "http://127.0.0.1:3080", "stickerToken": ""}
+            "stickerWebui": "http://127.0.0.1:3080", "stickerToken": "",
+            # v247 收到的 QQ 表情包自动收藏进 LLBot 表情包库（可关）
+            "autoSaveStickers": True}
 
 # v200 只读巡检：白名单内的接口才允许调；下面 mark_* 是「吞消息」唯一成因，
 # 任何模式都永不注册、永不调用（一调，红点就没了）。
@@ -58,6 +60,20 @@ UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.
        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0")
 
 
+def _sticker_hub_module():
+    """插件可能在用户 plugins 目录或内置目录运行，按需把根目录加进 sys.path。"""
+    try:
+        import sticker_hub
+        return sticker_hub
+    except Exception:
+        import sys
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import sticker_hub
+        return sticker_hub
+
+
 def _cfg(ctx):
     c = dict(DEFAULTS)
     c.update(ctx.get_cfg() or {})
@@ -70,7 +86,7 @@ _SEG_PLACE = {
     "image": "[图片]", "face": "[表情]", "record": "[语音]", "video": "[视频]",
     "file": "[文件]", "reply": "[回复]", "json": "[卡片]", "forward": "[合并转发]",
     "poke": "[戳一戳]", "redbag": "[红包]", "gift": "[礼物]", "voice": "[语音]",
-    "video_file": "[视频]",
+    "video_file": "[视频]", "mface": "[表情包]", "marketface": "[表情包]",
 }
 
 
@@ -83,6 +99,58 @@ def _at_text(data, self_id=""):
     return ("@" + qq) if qq else ""
 
 
+def _clean_face_summary(v):
+    """表情包摘要/商城表情名清理成短标签。"""
+    s = html.unescape(str(v or "")).strip()
+    s = s.strip("[]【】()（） \"'")
+    return s[:24]
+
+
+def _is_one(v):
+    return str(v or "").strip().lower() in ("1", "true", "yes")
+
+
+def _is_face_image(data):
+    """OneBot/LLBot 里 picElement.picSubType=1 的图片就是 QQ 收藏表情（表情包）。"""
+    if not isinstance(data, dict):
+        return False
+    for k in ("subType", "sub_type", "subtype", "picSubType"):
+        if k in data and _is_one(data.get(k)):
+            return True
+    return False
+
+
+def _is_face_segment(seg):
+    if not isinstance(seg, dict):
+        return False
+    typ = seg.get("type")
+    if typ in ("mface", "marketface"):
+        return True
+    return typ == "image" and _is_face_image(seg.get("data") or {})
+
+
+def _face_label(summary=""):
+    s = _clean_face_summary(summary)
+    return "[表情包" + (("：" + s) if s else "") + "]"
+
+
+def _cq_attrs(body):
+    """解析 CQ 码属性（key 统一小写）；值做 HTML/URL 解码。"""
+    out = {}
+    s = str(body or "")
+    if "," in s:
+        s = s[s.find(",") + 1:]
+    s = s.rstrip("]")
+    for part in s.split(","):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        k = k.strip().lower()
+        if k:
+            out[k] = html.unescape(urllib.parse.unquote(v.strip()))
+    return out
+
+
 def _seg_text(seg, self_id=""):
     if not isinstance(seg, dict):
         return ""
@@ -92,16 +160,26 @@ def _seg_text(seg, self_id=""):
         return str(data.get("text") or "")
     if typ == "at":
         return _at_text(data, self_id)
+    if typ == "image" and _is_face_image(data):
+        return _face_label(data.get("summary") or data.get("text") or "")
+    if typ in ("mface", "marketface"):
+        return _face_label(data.get("summary") or data.get("text") or data.get("name") or "")
     return _SEG_PLACE.get(typ, "")
 
 
 def _cq_text(match, self_id=""):
-    """字符串形态的 CQ 码（raw_message）转同样的占位。"""
+    """字符串形态的 CQ 码（raw_message）转同样的占位/表情包标签。"""
     typ = match.group(1)
     body = match.group(0)
     if typ == "at":
         qm = re.search(r"qq=([^,\]\s]+)", body)
         return _at_text({"qq": qm.group(1) if qm else ""}, self_id)
+    attrs = _cq_attrs(body)
+    if typ == "image" and _is_one(attrs.get("subtype") or attrs.get("sub_type")
+                                 or attrs.get("picsubtype")):
+        return _face_label(attrs.get("summary") or attrs.get("text") or "")
+    if typ in ("mface", "marketface"):
+        return _face_label(attrs.get("summary") or attrs.get("text") or attrs.get("name") or "")
     return _SEG_PLACE.get(typ, "")
 
 
@@ -119,35 +197,69 @@ def _text_of(ev, self_id=""):
     return raw.strip()[:400]
 
 
-def _image_urls_of(ev):
-    """从 OneBot 消息事件里抠出图片地址（数组段 / CQ 码两种形态），供存表情包用。"""
-    urls = []
+def _media_items_of(ev):
+    """从 OneBot 事件里抠出图片/表情包地址，保留类型标记。
 
-    def add(u):
+    返回 [{url, type, sticker, summary}]，兼容数组段和 raw_message CQ 码。
+    收藏表情图片（image.subType=1）和商城/超级表情（mface）标记为 sticker=True，
+    普通聊天图片 sticker=False。
+    """
+    items = []
+
+    def add(u, typ="image", sticker=False, summary=""):
         u = html.unescape(str(u or "").strip()).replace("\\/", "/")
         if not u:
             return
-        if (u.startswith(("http://", "https://", "base64://", "data:image/"))
-                and u not in urls and len(u) < 4000000):
-            urls.append(u)
+        if (not u.startswith(("http://", "https://", "base64://", "data:image/"))
+                or len(u) >= 4000000):
+            return
+        if any(x.get("url") == u for x in items):
+            # 同一张图同时出现在 raw_message 和数组段时，保留带表情包标记的那条。
+            if sticker:
+                for x in items:
+                    if x.get("url") == u:
+                        x["sticker"] = True
+                        x["type"] = typ
+                        if summary and not x.get("summary"):
+                            x["summary"] = _clean_face_summary(summary)
+            return
+        items.append({"url": u, "type": typ, "sticker": bool(sticker),
+                      "summary": _clean_face_summary(summary)})
 
     if not isinstance(ev, dict):
-        return urls
+        return items
     segs = ev.get("message")
     if isinstance(segs, list):
         for seg in segs:
-            if not isinstance(seg, dict) or seg.get("type") != "image":
+            if not isinstance(seg, dict):
+                continue
+            typ = seg.get("type")
+            if typ not in ("image", "mface", "marketface"):
                 continue
             d = seg.get("data") if isinstance(seg.get("data"), dict) else {}
-            add(d.get("url") or d.get("file"))
+            is_face = typ in ("mface", "marketface") or _is_face_image(d)
+            add(d.get("url") or d.get("file"), typ=typ, sticker=is_face,
+                summary=d.get("summary") or d.get("text") or d.get("name") or "")
     raw = str(ev.get("raw_message") or "")
-    for block in re.finditer(r"\[CQ:image,([^\]]*)\]", raw):
-        attrs = block.group(1)
-        mu = re.search(r"(?:^|,)url=([^,\]]+)", attrs)
-        mf = re.search(r"(?:^|,)file=([^,\]]+)", attrs)
-        # 先取 url（真正的图床地址），没有 url 才退回 file（可能是 base64:// 或文件名）
-        add(mu.group(1) if mu else (mf.group(1) if mf else ""))
-    return urls[:6]
+    for block in re.finditer(r"\[CQ:(image|mface|marketface),([^\]]*)\]", raw):
+        typ = block.group(1)
+        attrs = _cq_attrs(block.group(2))
+        is_face = typ in ("mface", "marketface") or _is_one(
+            attrs.get("subtype") or attrs.get("sub_type") or attrs.get("picsubtype"))
+        src = attrs.get("url") or attrs.get("file") or ""
+        add(src, typ=typ, sticker=is_face,
+            summary=attrs.get("summary") or attrs.get("text") or attrs.get("name") or "")
+    return items[:6]
+
+
+def _image_urls_of(ev):
+    """从 OneBot 消息事件里抠出图片/表情包地址（数组段 / CQ 码两种形态），供存表情包用。"""
+    return [x["url"] for x in _media_items_of(ev)]
+
+
+def _sticker_items_of(ev):
+    """只取消息里的表情包项（收藏表情/商城表情），普通图片不算。"""
+    return [x for x in _media_items_of(ev) if x.get("sticker")]
 
 
 def qzone_image_urls(pic, limit=9):
@@ -1018,6 +1130,69 @@ def setup(ctx):
     recent_images = []
     last_chat = {}
     recent_lock = threading.Lock()
+    # v247：收到的 QQ 表情包自动收藏进 LLBot 表情包库（后台线程，不阻塞消息上报）
+    auto_seen_stickers = {}
+    auto_sticker_stat = {"saved": 0, "duplicate": 0, "failed": 0, "last": ""}
+
+    def auto_collect_stickers(items):
+        if not items:
+            return
+        c0 = conf()
+        if not c0.get("autoSaveStickers", True):
+            return
+        todo = []
+        now = time.time()
+        with recent_lock:
+            for it in items:
+                u = str((it or {}).get("url") or "").strip()
+                if not u or u in auto_seen_stickers:
+                    continue
+                auto_seen_stickers[u] = now
+                todo.append(dict(it))
+            if len(auto_seen_stickers) > 400:
+                old = sorted(auto_seen_stickers.items(), key=lambda kv: kv[1])
+                for k, _ in old[:len(auto_seen_stickers) - 400]:
+                    auto_seen_stickers.pop(k, None)
+        if not todo:
+            return
+        sc = {"stickerWebui": c0.get("stickerWebui") or "",
+              "stickerToken": c0.get("stickerToken") or ""}
+
+        def work():
+            try:
+                hub = _sticker_hub_module()
+            except Exception:
+                with recent_lock:
+                    auto_sticker_stat["failed"] += len(todo)
+                return
+            for it in todo:
+                try:
+                    buf, filename = hub.load_image_source(it.get("url"))
+                    summary = _clean_face_summary(it.get("summary") or "")
+                    meta = {}
+                    if summary:
+                        meta["name"] = summary
+                        meta["caption"] = summary
+                    elif filename and not re.fullmatch(r"[0-9a-fA-F_-]{16,}(?:\.\w+)?", filename):
+                        meta["name"] = Path(filename).stem[:40]
+                    else:
+                        meta["name"] = "QQ表情"
+                    res = hub.upload_sticker_bytes(buf, filename, meta, sc) or {}
+                    item = res.get("item") if isinstance(res.get("item"), dict) else {}
+                    with recent_lock:
+                        if res.get("duplicate"):
+                            auto_sticker_stat["duplicate"] += 1
+                        else:
+                            auto_sticker_stat["saved"] += 1
+                        auto_sticker_stat["last"] = str(item.get("name") or meta.get("name") or "")
+                except Exception:      # noqa: BLE001
+                    with recent_lock:
+                        auto_sticker_stat["failed"] += 1
+        try:
+            threading.Thread(target=work, daemon=True, name="qq-sticker-autosave").start()
+        except Exception:      # noqa: BLE001
+            with recent_lock:
+                auto_sticker_stat["failed"] += len(todo)
 
     def refresh_group_names():
         if group_cache["loading"]:
@@ -1108,17 +1283,23 @@ def setup(ctx):
                     st["name"] = gname
                 return {"ok": True, "skip": "group-muted", "group": gid,
                         "reason": reason, "atAll": at_all}
+        # v247：收藏表情（image.subType=1）和商城表情（mface）当场标记为表情包，
+        # 并在后台自动收藏进 LLBot 表情包库；普通图片仍按 [图片] 处理。
+        sticker_items = _sticker_items_of(body)
+        auto_collect_stickers(sticker_items)
         ev_time = body.get("time") or body.get("timestamp") or 0
         ctx.to_pet({"src": "qq", "from": uid,
                     "name": str(sender.get("card") or sender.get("nickname") or uid),
                     "text": text, "to": to, "msg_id": str(body.get("message_id") or body.get("msg_id") or ""),
                     "message_type": mt, "mentionMe": mentioned, "atMe": at_me,
                     "group": is_group, "reply": allow_reply,
+                    "hasSticker": bool(sticker_items),
                     # v214：明确来源（群名/群号/群名片，或私聊昵称/QQ号）与事件时间
                     "sourceLabel": label, "groupName": gname,
                     "groupId": gid if is_group else "", "userId": uid,
                     "senderCard": str(sender.get("card") or ""), "time": ev_time})
-        return {"ok": True, "got": text[:60], "source": label[:80]}
+        return {"ok": True, "got": text[:60], "source": label[:80],
+                "autoSticker": len(sticker_items)}
 
     port = int(conf().get("port") or 8720)
     real = ctx.run_http(port, handler)
@@ -1175,6 +1356,17 @@ def setup(ctx):
                 extra += "，本次已静默 %d 条普通群消息" % silenced
             extra += "；这些群可用 qq_history 主动翻记录"
             summary += "；" + extra
+        with recent_lock:
+            ast = dict(auto_sticker_stat)
+        if ast["saved"] or ast["duplicate"] or ast["failed"]:
+            bits = []
+            if ast["saved"]:
+                bits.append("已自动收藏 %d 张" % ast["saved"])
+            if ast["duplicate"]:
+                bits.append("重复 %d 张" % ast["duplicate"])
+            if ast["failed"]:
+                bits.append("失败 %d 张" % ast["failed"])
+            summary += "；QQ 表情包自动收藏：" + "、".join(bits)
         return {"ok": True, "summary": summary}
 
     def tool_friends(args):
@@ -1612,16 +1804,7 @@ def setup(ctx):
 
     # ---- v234：LLBot 表情包（发 QQ 表情包 / 把 QQ 里刚看到的图存进表情包库）----
     def _sticker_hub():
-        try:
-            import sticker_hub
-            return sticker_hub
-        except Exception:
-            import sys
-            root = str(Path(__file__).resolve().parents[2])
-            if root not in sys.path:
-                sys.path.insert(0, root)
-            import sticker_hub
-            return sticker_hub
+        return _sticker_hub_module()
 
     def _sticker_conf():
         c = conf()

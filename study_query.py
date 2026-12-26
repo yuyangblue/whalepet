@@ -65,6 +65,9 @@ class StudyQuery:
             ck_tasks.append({
                 'id': t.get('id'), 'name': t.get('name') or '',
                 'since': t.get('since') or '', 'days': days,
+                'detail': str(t.get('detail') or ''),
+                'remindAt': str(t.get('remindAt') or ''),
+                'notes': t.get('notes') if isinstance(t.get('notes'), dict) else {},
                 'done': bool(days.get(tk)), 'streak': streak(days),
                 'total': sum(1 for v in days.values() if v),
             })

@@ -289,7 +289,8 @@ class PluginHost:
     # ---- 扫描 ----
     def discover(self):
         self.meta = {}
-        for d in self.dirs:
+        # 先扫内置目录（dirs[1]），后扫外部目录（dirs[0]=用户目录），保证外部/seed 升级的版本不被内置旧版覆盖
+        for d in reversed(self.dirs):
             if not d.exists():
                 continue
             for sub in sorted(d.iterdir()):

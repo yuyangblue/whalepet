@@ -207,7 +207,7 @@ export function replaceState(next) {
 
   function mediaUrl(file) {
     return '/api/study/media/' + String(file || '').split('/').map(encodeURIComponent).join('/')
-      + '?token=' + encodeURIComponent(TOKEN);
+      + '?token=' + encodeURIComponent(getToken());
   }
 
   function resultImagesHtml(images, preview) {

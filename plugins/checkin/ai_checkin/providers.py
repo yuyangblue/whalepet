@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from Crypto.Cipher import AES
@@ -755,10 +756,17 @@ class QoderProvider:
                 messages.append("领取失败：%s" % (msg or ("HTTP %s" % s)))
 
         after = self.refresh()
+        # 部分时候加量包入账有几秒延迟；若领完余额未变，稍等重查一次再判断
+        if ok_any and before.balance is not None and after.balance is not None and after.balance <= before.balance:
+            time.sleep(2.5)
+            after = self.refresh()
         if ok_any:
             gained = ""
-            if before.balance is not None and after.balance is not None and after.balance > before.balance:
-                gained = "，积分 %s → %s" % (_fmt_num(before.balance), _fmt_num(after.balance))
+            if before.balance is not None and after.balance is not None:
+                if after.balance > before.balance:
+                    gained = "，积分 %s → %s" % (_fmt_num(before.balance), _fmt_num(after.balance))
+                else:
+                    gained = "（当前积分 %s，若加量包未即时入账可稍后再查余额）" % _fmt_num(after.balance)
             return after, "Qoder CN 签到成功：%s%s" % ("；".join(messages), gained)
         if not messages:
             return after, "Qoder CN 暂无可领取的签到奖励"
@@ -1146,6 +1154,347 @@ class WorkBuddyProvider:
         if before.balance is not None and after.balance is not None and after.balance > before.balance:
             gained = "，+%s 积分" % _fmt_num(after.balance - before.balance)
         return after, "WorkBuddy 签到成功%s" % gained
+
+
+# --------------------------------------------------------------------------- #
+# 华为码道 CodeArts（华为云）
+#   协议对齐开源实现 dsh-checkin-all 的 codearts.js。全部请求打同一网关
+#   https://snap-access.cn-north-4.myhuaweicloud.com：
+#     GET  /snap-manager/v1/statistics/plugin    账户信息（是否积分计费账户 + 余量）
+#     GET  /v1/ops/delivery?channel=IDE          活动列表，找 type=USER_LOGIN 那条
+#     POST /v1/ops/claim   {campaignId, channel} 领取
+#     POST /v1/ops/confirm {campaignId}          确认（拿到 id 才做，返回值忽略）
+#   每个请求都用华为云 AK/SK 做 SDK-HMAC-SHA256 签名；凭据是华为云 AK/SK：
+#     { access_key_id, secret_access_key, security_token? }
+#   凭据来源：plugin_data/checkin/codearts.json，或环境变量 CODEARTS_AK / CODEARTS_SK / CODEARTS_ST。
+#   「今天」按北京时间算（这里只用于展示，签到幂等由活动 claimable/status 决定）。
+# --------------------------------------------------------------------------- #
+CODEARTS_BASE = "https://snap-access.cn-north-4.myhuaweicloud.com"
+CODEARTS_PACKAGE_INFO_PATH = "/snap-manager/v1/statistics/plugin"
+CODEARTS_OPS_DELIVERY_PATH = "/v1/ops/delivery"
+CODEARTS_OPS_CLAIM_PATH = "/v1/ops/claim"
+CODEARTS_OPS_CONFIRM_PATH = "/v1/ops/confirm"
+CODEARTS_OPS_CHANNEL = "IDE"
+CODEARTS_DAILY_LOGIN_TYPE = "USER_LOGIN"
+CODEARTS_CLAIMED_STATUSES = ("CLAIMED", "CONFIRMED", "CONSUMED")
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sdk_date(now=None) -> str:
+    """华为云 x-sdk-date：UTC 的 YYYYMMDDTHHMMSSZ。"""
+    d = now or datetime.now(timezone.utc)
+    return d.strftime("%Y%m%dT%H%M%SZ")
+
+
+def _codearts_authorization(ak, sk, security_token, method, url, body, date=None) -> dict:
+    """华为云 SDK-HMAC-SHA256 签名，返回可直接发送的请求头。
+
+    两个易错点（与官方客户端一致）：
+      1) 参与签名的 URI 必须补尾斜杠（/v1/ops/claim 签成 /v1/ops/claim/），
+         但真正发出去的请求不带斜杠——签名和请求用的不是同一个 url 串。
+      2) host 参与签名，但不手动塞进请求头（交给运行时），否则会和签名对不上。
+    """
+    u = urllib.parse.urlparse(url)
+    uri = u.path or "/"
+    if not uri.endswith("/"):
+        uri += "/"
+    query = u.query or ""
+    date = date or _sdk_date()
+    payload = b"" if body is None else (body if isinstance(body, bytes) else str(body).encode("utf-8"))
+    payload_hash = _sha256_hex(payload)
+
+    signed = {
+        "host": u.netloc,
+        "x-sdk-date": date,
+        "x-sdk-content-sha256": payload_hash,
+    }
+    if security_token:
+        signed["x-security-token"] = security_token
+    if str(method).upper() != "GET":
+        signed["content-type"] = "application/json"
+
+    keys = sorted(signed.keys())
+    canonical_request = "\n".join([
+        method,
+        uri,
+        query,
+        "\n".join("%s:%s" % (k, signed[k]) for k in keys),
+        "",
+        ";".join(keys),
+        payload_hash,
+    ])
+    string_to_sign = "\n".join([
+        "SDK-HMAC-SHA256", date, _sha256_hex(canonical_request.encode("utf-8")),
+    ])
+    signature = hmac.new(sk.encode("utf-8"), string_to_sign.encode("utf-8"),
+                         hashlib.sha256).hexdigest()
+    authorization = "SDK-HMAC-SHA256 Access=%s,SignedHeaders=%s,Signature=%s" % (
+        ak, ";".join(keys), signature)
+
+    headers = {k: v for k, v in signed.items() if k != "host"}
+    headers["Authorization"] = authorization
+    headers["Agent-Type"] = "PromptCenter"
+    headers["X-Language"] = "zh-cn"
+    return headers
+
+
+def _codearts_request(cred, method, path, payload=None, timeout=20):
+    """带华为云签名的请求，返回 (http_status, json_obj_or_None, raw_text)。异常时 status=0。"""
+    ak = str((cred or {}).get("access_key_id") or "")
+    sk = str((cred or {}).get("secret_access_key") or "")
+    st = str((cred or {}).get("security_token") or "")
+    if not ak or not sk:
+        return 0, None, "缺少 AK/SK"
+    url = CODEARTS_BASE + path
+    body = None
+    if payload is not None:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    headers = _codearts_authorization(ak, sk, st, method, url, body)
+    headers.setdefault("Accept", "application/json")
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        status = exc.code
+    except Exception as exc:  # 超时、断网、DNS 失败……
+        return 0, None, "网络请求失败：%s" % exc
+    try:
+        obj = json.loads(raw) if raw.strip() else None
+    except Exception:
+        obj = None
+    return status, obj, raw
+
+
+def _codearts_unwrap(obj):
+    """拆掉 { code, data } 信封，返回 (data, error_msg)。
+
+    同一网关并非所有接口都套信封：/v1/ops/* 数据在 data 里，
+    /snap-manager/v1/statistics/plugin 直接返回业务对象（metrics/package 在顶层）。
+    """
+    if not isinstance(obj, dict):
+        return None, "返回不是 JSON 对象"
+    code = obj.get("code")
+    if code is not None:
+        try:
+            code_n = float(code)
+        except Exception:
+            code_n = 0.0
+        if code_n != 0:
+            return None, str(obj.get("message") or obj.get("msg") or ("业务码 %s" % code))
+    return obj.get("data", obj), ""
+
+
+def _first_num(obj, *keys) -> float:
+    if not isinstance(obj, dict):
+        return 0.0
+    for k in keys:
+        v = obj.get(k)
+        if v in (None, ""):
+            continue
+        try:
+            return float(v)
+        except Exception:
+            continue
+    return 0.0
+
+
+class CodeArtsProvider:
+    key = "codearts"
+    name = "华为码道"
+    vendor = "华为云 · AI 编程"
+    color = "#C7000B"
+    icon = "码"
+
+    # 由插件设置为 plugin_data/checkin/codearts.json；未设置时只认环境变量。
+    CRED_FILE = ""
+
+    def _state(self) -> PlatformState:
+        return PlatformState(self.key, self.name, self.vendor, self.color, self.icon)
+
+    def _load_credential(self) -> dict:
+        raw = {}
+        path = str(self.CRED_FILE or "").strip()
+        if path:
+            p = os.path.expandvars(os.path.expanduser(path))
+            if os.path.exists(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict):
+                        raw = data
+                except Exception as exc:
+                    raise NotLoggedIn("读取华为码道凭据失败：%s" % exc) from exc
+        ak = os.environ.get("CODEARTS_AK") or raw.get("access_key_id") or raw.get("ak")
+        sk = os.environ.get("CODEARTS_SK") or raw.get("secret_access_key") or raw.get("sk")
+        st = os.environ.get("CODEARTS_ST") or raw.get("security_token") or raw.get("st") or ""
+        if not ak or not sk:
+            raise NotLoggedIn(
+                "华为码道未配置凭据：请把华为云访问密钥 AK/SK 写入 "
+                "plugin_data/checkin/codearts.json（{\"access_key_id\":\"...\","
+                "\"secret_access_key\":\"...\",\"security_token\":\"\"}），"
+                "或设置环境变量 CODEARTS_AK / CODEARTS_SK")
+        return {"access_key_id": str(ak).strip(),
+                "secret_access_key": str(sk).strip(),
+                "security_token": str(st or "").strip()}
+
+    def _fetch_info(self, cred) -> dict:
+        status, obj, raw = _codearts_request(cred, "GET", CODEARTS_PACKAGE_INFO_PATH)
+        if status in (401, 403):
+            raise NotLoggedIn("华为云 AK/SK 无效或临时凭据已过期，请检查/重新获取")
+        if status != 200:
+            raise RuntimeError("账户信息接口 HTTP %s：%s" % (status or "无响应", raw[:120]))
+        data, err = _codearts_unwrap(obj)
+        if err:
+            raise RuntimeError("账户信息接口异常：%s" % err)
+        pkg = (data or {}).get("package") or {}
+        is_credit = pkg.get("is_credit_package") is True or str(pkg.get("is_credit_package")).lower() == "true"
+        is_token = pkg.get("is_token_package") is True or str(pkg.get("is_token_package")).lower() == "true"
+        metrics = (data or {}).get("metrics") or []
+        remaining = 0.0
+        for m in metrics:
+            if isinstance(m, dict) and m.get("name") == "usageTotalPackageCredit":
+                try:
+                    remaining = float(m.get("package_credit_remain") or 0)
+                except Exception:
+                    remaining = 0.0
+        if not remaining:
+            for m in metrics:
+                if isinstance(m, dict):
+                    try:
+                        remaining += float(m.get("package_credit_remain") or 0)
+                    except Exception:
+                        pass
+        return {"is_credit_package": is_credit, "is_token_package": is_token,
+                "remaining": remaining, "package_name": str(pkg.get("package_name_cn") or "")}
+
+    def _fetch_daily_activity(self, cred):
+        status, obj, raw = _codearts_request(
+            cred, "GET", CODEARTS_OPS_DELIVERY_PATH + "?channel=" + CODEARTS_OPS_CHANNEL)
+        if status in (401, 403):
+            raise NotLoggedIn("华为云临时凭据已过期，请重新获取 AK/SK")
+        if status != 200:
+            raise RuntimeError("活动接口 HTTP %s：%s" % (status or "无响应", raw[:120]))
+        data, err = _codearts_unwrap(obj)
+        if err:
+            raise RuntimeError("活动接口异常：%s" % err)
+        items = (data or {}).get("items") if isinstance(data, dict) else None
+        for it in (items or []):
+            if isinstance(it, dict) and str(it.get("type") or "") == CODEARTS_DAILY_LOGIN_TYPE:
+                return it
+        return None
+
+    def refresh(self) -> PlatformState:
+        st = self._state()
+        st.updated_at = time.time()
+        try:
+            cred = self._load_credential()
+        except NotLoggedIn as exc:
+            st.status, st.status_text, st.note = NOLOGIN, "未配置凭据", str(exc)
+            return st
+        try:
+            info = self._fetch_info(cred)
+        except NotLoggedIn as exc:
+            st.status, st.status_text, st.note = NOLOGIN, "鉴权失败", str(exc)
+            return st
+        except Exception as exc:
+            st.status, st.status_text, st.note = ERROR, "查询失败", str(exc)
+            return st
+
+        if info["remaining"]:
+            st.balance = round(info["remaining"], 2)
+            st.balance_text = _fmt_num(st.balance)
+            st.balance_sub = info["package_name"] or "华为码道积分余额"
+        st.account = "华为云 AK/SK 已配置"
+
+        if not info["is_credit_package"]:
+            st.status, st.status_text = NONE, "无签到资格"
+            st.note = ("Token 计费账户，不在积分签到活动范围" if info["is_token_package"]
+                       else "非积分计费账户，没有每日签到")
+            return st
+
+        try:
+            act = self._fetch_daily_activity(cred)
+        except NotLoggedIn as exc:
+            st.status, st.status_text, st.note = NOLOGIN, "鉴权失败", str(exc)
+            return st
+        except Exception as exc:
+            st.status, st.status_text, st.note = ERROR, "查询失败", str(exc)
+            return st
+        if act is None:
+            st.status, st.status_text = NONE, "无签到活动"
+            st.note = "未找到每日登录签到活动"
+            return st
+
+        claimable = act.get("claimable") is True
+        act_status = str(act.get("status") or "")
+        amount = _first_num(act, "benefitAmount", "amount", "creditAmount")
+        if claimable:
+            st.status, st.status_text = READY, "待签到"
+            tip = "今日可领 %s 积分" % _fmt_num(amount) if amount else "今日可签到领积分"
+            if st.balance:
+                tip += "（账户余 %s）" % _fmt_num(st.balance)
+            st.note = tip
+        elif act_status in CODEARTS_CLAIMED_STATUSES:
+            st.status, st.status_text = DONE, "已签到"
+            st.note = "今日已签到领积分"
+        else:
+            st.status, st.status_text = NONE, "当前不可领"
+            st.note = "当前不可领取（status=%s）" % (act_status or "空")
+        return st
+
+    def claim(self) -> tuple[PlatformState, str]:
+        before = self.refresh()
+        if before.status == DONE:
+            return before, "华为码道今日已签到过"
+        if before.status != READY:
+            if before.status in (NOLOGIN, ERROR):
+                return before, "华为码道暂无法签到：%s" % before.status_text
+            return before, "华为码道当前无可领取的签到（%s）" % before.status_text
+        try:
+            cred = self._load_credential()
+            act = self._fetch_daily_activity(cred)
+        except NotLoggedIn as exc:
+            return before, str(exc)
+        except Exception as exc:
+            return before, "华为码道读取活动失败：%s" % exc
+        if act is None:
+            return before, "华为码道未找到每日签到活动"
+        campaign_id = "" if act.get("campaignId") in (None, "") else str(act.get("campaignId"))
+        if not campaign_id:
+            return before, "华为码道签到活动缺少 campaignId，无法领取"
+
+        # 领取
+        status, obj, raw = _codearts_request(
+            cred, "POST", CODEARTS_OPS_CLAIM_PATH,
+            {"campaignId": campaign_id, "channel": CODEARTS_OPS_CHANNEL})
+        if status in (401, 403):
+            return before, "华为码道登录已失效，请重新获取 AK/SK"
+        if status != 200:
+            return before, "华为码道领取失败：HTTP %s %s" % (status or "无响应", raw[:100])
+        claim_data, err = _codearts_unwrap(obj)
+        if err:
+            return before, "华为码道领取失败：%s" % err
+
+        # 确认：拿到 id 才做，返回值忽略，失败不影响领取结果
+        if isinstance(claim_data, dict) and claim_data.get("id") not in (None, ""):
+            try:
+                _codearts_request(cred, "POST", CODEARTS_OPS_CONFIRM_PATH,
+                                  {"campaignId": campaign_id})
+            except Exception:
+                pass
+
+        after = self.refresh()
+        credit = _first_num(claim_data, "benefitAmount", "credit", "credits", "creditAmount", "amount")
+        if not credit:
+            credit = _first_num(act, "benefitAmount", "amount", "creditAmount")
+        gained = ("，+%s 积分" % _fmt_num(credit)) if credit else ""
+        return after, "华为码道签到成功%s" % gained
 
 
 # --------------------------------------------------------------------------- #
@@ -1749,4 +2098,4 @@ def _fmt_num(v) -> str:
 
 
 def all_providers():
-    return [TraeProvider(), QoderProvider(), WorkBuddyProvider(), DoubaoProvider()]
+    return [TraeProvider(), QoderProvider(), WorkBuddyProvider(), CodeArtsProvider(), DoubaoProvider()]

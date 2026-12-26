@@ -266,6 +266,19 @@ class StudyHub:
             return self.query.todo_detail(args)
         if name == "study_checkin_list":
             return self.query.checkin_list()
+        if name == "study_checkin_detail":
+            cid = str(args.get("id") or "").strip()
+            kw = str(args.get("keyword") or args.get("name") or "").strip()
+            if not cid and kw:
+                items = (self.query.checkin_list() or {}).get("items") or []
+                exact = [c for c in items if str(c.get("name") or "") == kw]
+                part = [c for c in items if kw in str(c.get("name") or "")]
+                hit = exact if len(exact) == 1 else (part if len(part) == 1 else [])
+                if not hit:
+                    return {"ok": False, "code": "E_CONFLICT" if (exact or part) else "E_NOTFOUND",
+                            "err": "没找到或匹配多个打卡任务：" + kw}
+                cid = str(hit[0].get("id") or "")
+            return self.query.checkin_detail(cid)
         if name == "study_checkin_focus":
             ck_id = str(args.get("id") or args.get("ck_id") or args.get("checkin_id") or "").strip()
             ck_kw = str(args.get("keyword") or args.get("name") or args.get("ck_keyword") or "").strip()
@@ -359,7 +372,14 @@ class StudyHub:
         if method == "GET" and path in ("/api/study/todo", "/api/study/todos"):
             return resp(200, self.query.todo_list())
         if method == "GET" and path in ("/api/study/checkin/detail", "/api/study/checkins/detail"):
-            out = self.query.checkin_detail(query.get("id"))
+            qid = str(query.get("id") or "").strip()
+            kw = str(query.get("keyword") or "").strip()
+            if not qid and kw:
+                out_l = self.query.checkin_list().get("items") or []
+                part = [c for c in out_l if kw in str(c.get("name") or "")]
+                if len(part) == 1:
+                    qid = str(part[0].get("id") or "")
+            out = self.query.checkin_detail(qid)
             return resp(200 if out.get("ok") else 404, out)
         if method == "GET" and path in ("/api/study/checkin", "/api/study/checkins"):
             return resp(200, self.query.checkin_list())

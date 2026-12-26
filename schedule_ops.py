@@ -29,7 +29,9 @@ class ScheduleOpsMixin:
         if kind == 'weekly' and not (isinstance(op.get('days'), list) and op.get('days')):
             msg = '每周几？1 是周一'
             return {'ok': False, 'err': msg, 'summary': msg}
-        if kind == 'once' and not re.match(r'^\d{4}-\d{2}-\d{2}$', str(op.get('date') or '')):
+        day = str(op.get('date') or '')
+        if kind == 'once' and (not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day)
+                               or parse_day(day) is None):
             msg = '哪一天？YYYY-MM-DD'
             return {'ok': False, 'err': msg, 'summary': msg}
         rule = sched_norm({'title': title, 'kind': kind, 'time': t, 'date': op.get('date'),
@@ -65,7 +67,15 @@ class ScheduleOpsMixin:
             r['time'] = _hm_pad(op.get('time'))
             changed.append('时间 ' + r['time'])
         if isinstance(op.get('days'), list):
-            r['days'] = [int(n) for n in op.get('days') if 1 <= int(n) <= 7]
+            days = []
+            for n in op.get('days'):
+                try:
+                    n = int(n)
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= n <= 7:
+                    days.append(n)
+            r['days'] = days
             changed.append('星期')
         try:
             ev = float(op.get('every') or 0)

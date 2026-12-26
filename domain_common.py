@@ -24,7 +24,7 @@ PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply'
             'due_add', 'due_update', 'due_delete',
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
             'mistake_add', 'mistake_update', 'mistake_delete', 'mistake_review',
-            'checkin_add', 'checkin_mark', 'checkin_delete', 'checkin_rename',
+            'checkin_add', 'checkin_mark', 'checkin_delete', 'checkin_rename', 'checkin_update',
             'schedule_add', 'schedule_update', 'schedule_delete',
             'goal_add', 'goal_update', 'goal_done', 'goal_delete',
             'persona_set', 'persona_undo', 'aff_sync',
@@ -288,7 +288,7 @@ WEEKDAY_CN = ['', '一', '二', '三', '四', '五', '六', '日']
 
 
 def _hm_ok(s):
-    return bool(re.match(r'^\d{1,2}:\d{2}$', str(s or '').strip()))
+    return bool(re.fullmatch(r'(?:[01]?[0-9]|2[0-3]):[0-5][0-9]', str(s or '').strip()))
 
 
 def _hm_pad(s):

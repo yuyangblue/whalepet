@@ -56,7 +56,8 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
       return `<div class="fx-thumb-wrap"><img class="fx-thumb" src="${esc(src)}" alt="${esc(im.name || '成果图片')}" data-preview-src="${esc(src)}"><button type="button" class="fx-thumb-del" data-result-del="${i}" title="移除这张图片" aria-label="移除这张图片">${ICON('close')}</button></div>`;
     }).join('');
   }
-  function resultEditorHtml(prefix, draft) {
+  function resultEditorHtml(prefix, draft, opts) {
+    const doneLabel = opts && opts.doneLabel ? String(opts.doneLabel) : '';
     return `<div class="fx-result" id="${prefix}-wrap">
       <div class="fx-result-h"><b>记录成果</b><span class="muted">可选：写文字、上传或拖入图片，也可以留空</span></div>
       <textarea id="${prefix}-text" placeholder="记下这轮专注学到了什么、做完了哪些题…（也可以留空）">${esc(draft.text || '')}</textarea>
@@ -66,6 +67,7 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
         <button class="btn sm" type="button" data-result-pick="${prefix}">${ICON('upload')}上传图片</button>
         <span class="muted">最多 ${RESULT_MAX_IMGS} 张，自动压缩；图片可直接拖进来</span>
         <button class="btn pri sm" type="button" id="${prefix}-save">保存成果</button>
+        ${doneLabel ? `<button class="btn pri sm fx-done-btn" type="button" id="${prefix}-save-done">${ICON('check')}${esc(doneLabel)}</button>` : ''}
       </div>
     </div>`;
   }
@@ -236,7 +238,7 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
       wrap.innerHTML = resultThumbsHtml(prefix, draft);
       wireResultThumbs(prefix, draft, allowPreview);
     }
-    toast(res.summary || '成果已保存');
+    if (!(opts && opts.quiet)) toast(res.summary || '成果已保存');
     return true;
   }
   function openFocusResultEditor(at) {
@@ -326,19 +328,20 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
               </div>
               <div class="pd-sec-h"><b>小阶段</b><span class="muted">${stageStat(livePlan)}</span></div>
               ${planStageList(livePlan, 'fx-stage', false)}
-              <div class="muted" style="margin-top:8px">打勾会立刻记录完成时间，并写进任务记录。</div>`
+              <div class="muted" style="margin-top:8px">打勾会立刻记录完成时间，并写进任务记录；下方「保存结果并完成任务」会同时完成整条计划并结束专注。</div>`
               : liveCheckin ? `<div class="fx-task-title">${esc(liveCheckin.name)}</div>
                 <div class="meta"><span class="tag${liveCheckin.done ? ' ok' : ''}">${liveCheckin.done ? '今天已打卡' : '今天待打卡'}</span><span class="tag">连续 ${Number(liveCheckin.streak) || 0} 天</span><span>累计 ${Number(liveCheckin.total) || 0} 天</span></div>
-                <div class="muted" style="margin-top:10px">这是「打卡专注」：结束后点「结束并打卡」，会把这轮专注时长记下来，并顺手打上今天的卡；也可以先去打卡页。</div>
+                <div class="muted" style="margin-top:10px">这是「打卡专注」：结束后点「结束并打卡」会记时长并打卡；也可以在下方「保存结果并打卡」一边记成果一边结束专注并打勾。</div>
                 <div class="row" style="margin-top:10px"><button class="btn sm" id="fx-go-checkin">${ICON('stamp')}去打卡页</button></div>`
               : liveTodo ? `<div class="fx-task-title">${esc(liveTodo.text || live.todo || '')}</div>
                 <div class="meta">${todoDateTime(liveTodo).day ? `<span class="tag">${esc(todoDateTime(liveTodo).day)}</span>` : ''}${todoDateTime(liveTodo).hm ? `<span>${esc(todoDateTime(liveTodo).hm)}</span>` : ''}<span class="tag ok">待办专注中</span></div>
-                <div class="muted" style="margin-top:10px">本轮从待办开始，结束后回待办列表勾完成即可；下方可以顺手记下成果。</div>`
+                <div class="muted" style="margin-top:10px">本轮从待办开始，下方「保存结果并完成任务」会保存成果、给待办打勾并结束专注；也可以只保存成果后回待办列表处理。</div>`
               : `<div class="fx-task-title">${esc(live.todo || '自由专注')}</div>
                 <div class="muted">本轮没有关联学习计划或待办，自由专注；下方可以记下这轮成果。</div>`}
           </div>
         </div>
-        ${resultEditorHtml('fxres', fxDraft)}
+        ${resultEditorHtml('fxres', fxDraft, (isCk || liveTodo || livePlan || (live.kind === 'plan' && (live.planId || live.todoId)) || (live.id && live.kind !== 'ck'))
+          ? { doneLabel: isCk ? '保存结果并打卡' : '保存结果并完成任务' } : null)}
       </div>`;
     } else {
       if (sel) {
@@ -416,6 +419,7 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
         const ok = await saveResultDraft('fxres', live.at, d, {});
         if (ok) await refresh();
       }, {});
+      if ($('#fxres-save-done')) $('#fxres-save-done').onclick = () => completeFocusTask(live, live.kind === 'ck');
     } else {
       if ($('#fx-pick-go')) $('#fx-pick-go').onclick = () => {
         const id = $('#fx-pick').value;
@@ -493,6 +497,39 @@ let FX_ENDING = false, FX_AUTO_AT = 0;
       FX_ENDING = false;
       if (btn) btn.disabled = false;
       if (lite) lite.disabled = false;
+    }
+  }
+  async function completeFocusTask(live, isCk) {
+    if (FX_ENDING || !live) return;
+    FX_ENDING = true;
+    const btn = $('#fxres-save-done'), save = $('#fxres-save'), stop = $('#fx-stop'), lite = $('#fx-stop-lite');
+    [btn, save, stop, lite].forEach(b => { if (b) b.disabled = true; });
+    try {
+      const draft = RESULT_DRAFTS['live:' + live.at];
+      if (draft && draft.dirty) {
+        const saved = await saveResultDraft('fxres', live.at, draft, { quiet: true });
+        if (!saved) return;
+      }
+      const r = await applyQuiet('focus_end', { at: live.at });
+      if (r && r.ok) {
+        let extra = '';
+        if (r.rec) {
+          const dec = await applyQuiet('focus_decide', { action: 'done', at: r.rec.at });
+          if (dec && dec.ok) extra = '，' + (dec.summary || (isCk ? '已打卡' : '任务已完成'));
+          else extra = '，' + (isCk ? '打卡没打上' : '任务没打上勾') + (dec && dec.err ? '：' + dec.err : '');
+        }
+        const sec = Number((r.rec && r.rec.sec) != null ? r.rec.sec : (r.seconds || 0)) || 0;
+        const hasResult = !!(draft && (String(draft.text || '').trim() || (draft.images || []).length));
+        toast('专注已记录' + (sec > 0 ? '（' + fmtDur(sec, Math.floor(sec / 60)) + '）' : '')
+          + (hasResult ? '，成果已保存' : '') + extra);
+        await refresh();
+      } else if (r && (r.code === 'E_NO_ROUND' || r.code === 'E_NO_END' || r.code === 'E_STALE')) {
+        await refresh();
+      } else if (r) toast(r.err || '结束专注失败');
+    } catch (e) { toast('结束专注失败，请稍后再试'); }
+    finally {
+      FX_ENDING = false;
+      [btn, save, stop, lite].forEach(b => { if (b && document.body.contains(b)) b.disabled = false; });
     }
   }
   function updateFocusCountdown() {

@@ -271,6 +271,10 @@ def describe_result(
         missing = []
         for n in names[:limit]:
             s = by_name.get(n)
+            # 提示词里插件工具常省略 px_ 前缀，模型照抄时也帮着认回来
+            if s is None and ("px_" + n) in by_name:
+                n = "px_" + n
+                s = by_name.get(n)
             if s is None:
                 missing.append(n)
                 continue
@@ -285,7 +289,7 @@ def describe_result(
             "activated": [p["name"] for p in picked],
             "missing": missing,
             "tools": picked,
-            "hint": "以上工具参数已在后续工具列表中展开，下一步可直接发起对应调用。",
+            "hint": "以上工具参数已给出，下一步可直接发起对应调用。",
         }
 
     q = str(query or "").strip()

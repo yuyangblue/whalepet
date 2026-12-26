@@ -45,27 +45,36 @@ let REVIEW_MODE = 'date'; // 学习计划查看方式：date 按日期 / subject
       return `<div class="plan-group">${head}${arr.map(r => itemRow(r, 'review-full')).join('')}</div>`;
     }).join('');
   }
+  function activePlanItems(items, today) {
+    // 学习计划主列表：今天及以后的计划（含今天刚完成的）+ 过去仅逾期未完成的计划；
+    // 过去已完成的计划自动收进左侧「时光手账」，未排期计划保留不丢。
+    return items.filter(r => !r.date || r.date >= today || !r.done);
+  }
   function renderReview() {
     const rp = S.reviewPlans || { items: [], due: [], dueCount: 0, overdueCount: 0, doneCount: 0 };
     const items = rp.items || [];
     const today = (S.now && S.now.date) || ymd(new Date());
+    const active = activePlanItems(items, today);
+    const futureCnt = active.filter(r => !r.date || r.date >= today).length;
+    const overduePendingCnt = active.filter(r => r.date && r.date < today && !r.done).length;
     let html = `<div class="card"><h2>今日该过 <span class="hint">${rp.dueCount} 条到期${rp.overdueCount ? ' · ' + rp.overdueCount + ' 条逾期' : ''}，点圆圈标完成</span></h2>`;
     if (!rp.due || !rp.due.length) html += emptyHtml('今天没有到期的复习，先排点计划吧', '喝口水，或者翻开下面的计划便签');
     else html += rp.due.map(r => itemRow(r, 'review')).join('');
     html += `</div>`;
 
     const modes = [['date', '按日期'], ['subject', '按科目']];
-    html += `<div class="card"><h2>全部学习计划 <span class="hint">共 ${items.length} 条 · 已完成 ${rp.doneCount} 条 · 点条目看详情与小阶段</span></h2>
+    html += `<div class="card"><h2>进行中的学习计划 <span class="hint">今天起 ${futureCnt} 条 · 逾期未完成 ${overduePendingCnt} 条 · 往期已完成的计划收在「时光手账」</span></h2>
       <div class="plan-bar">
         <div class="chips plan-modes">${modes.map(([v, t]) =>
           `<span class="chip${REVIEW_MODE === v ? ' on' : ''}" data-mode="${v}">${t}</span>`).join('')}</div>
-        <div class="row"><button class="btn pri sm" id="rp-add">${ICON('plus')}添加任务</button><button class="btn sm" id="rp-ai">${ICON('magic')}AI 帮排期</button><button class="btn sm" id="rp-overdue" title="把所有逾期的未完成学习计划顺延到今天">${ICON('refresh')}逾期顺延到今天</button></div>
+        <div class="row"><button class="btn pri sm" id="rp-add">${ICON('plus')}添加任务</button><button class="btn sm" id="rp-ai">${ICON('magic')}AI 帮排期</button><button class="btn sm" id="rp-overdue" title="把所有逾期的未完成学习计划顺延到今天">${ICON('refresh')}逾期顺延到今天</button><button class="btn sm" id="rp-goto-history" title="查看过去已经完成的打卡与计划">${ICON('stamp')}往期回顾 →</button></div>
       </div>`;
-    if (!items.length) html += emptyHtml('还没有学习计划，点「添加任务」排一条', '把第一张便签贴进星海手账吧');
-    else html += renderPlanGroups(items, today);
+    if (!active.length) html += emptyHtml('没有逾期欠账，今天往后也排得清清爽爽', '以前完成的计划已经收进左侧「时光手账」，点右上角「往期回顾」就能翻看');
+    else html += renderPlanGroups(active, today);
     html += `</div>`;
     $('#view').innerHTML = html;
 
+    $('#rp-goto-history').onclick = () => switchView('history');
     $('#rp-add').onclick = () => reviewForm(null, today);
     $('#rp-ai').onclick = aiReviewForm;
     $('#rp-overdue').onclick = async () => {

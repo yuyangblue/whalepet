@@ -68,7 +68,7 @@ test('打卡进度变化或升级目标下一步会产生新话题，同状态�
   const ck = baseFacts({
     h: 13, pendingCk: ['背单词', '练字'], ckDone: 1, ckTotal: 3,
   });
-  const a = P.proactivePick(ck, { said: [] });
+  const a = P.proactivePick(ck, { said: [], idleCasualMin: 9999 });
   assert.equal(a.kind, 'study');
   assert.match(a.fact, /打卡还差 2 个/);
   assert.match(a.topic, /^ck:2026-12-20:1\/3/);
@@ -77,16 +77,37 @@ test('打卡进度变化或升级目标下一步会产生新话题，同状态�
 
   const progressed = P.proactivePick(Object.assign({}, ck, {
     pendingCk: ['练字'], ckDone: 2,
-  }), { said: [a.topic] });
+  }), { said: [a.topic], idleCasualMin: 9999 });
   assert.equal(progressed.kind, 'study');
   assert.match(progressed.topic, /^ck:2026-12-20:2\/3/);
 
   const goal = P.proactivePick(baseFacts({
     h: 11, openTodos: [], goal: { id: 'g1', title: '搞定线代', step: '看完第三章例题' },
-  }), { said: [] });
+  }), { said: [], idleCasualMin: 9999 });
   assert.equal(goal.kind, 'study');
   assert.match(goal.fact, /搞定线代/);
   assert.match(goal.fact, /看完第三章例题/);
+});
+
+test('v275：安静一会儿优先陪伴闲聊，临期事项仍优先，聊过之后再看普通学习提醒', () => {
+  const ck = baseFacts({
+    h: 13, pendingCk: ['背单词', '练字'], ckDone: 1, ckTotal: 3,
+  });
+  const casual = P.proactivePick(ck, { said: [] });
+  assert.equal(casual.kind, 'casual');
+  assert.match(casual.topic, /^casual:2026-12-20:3/);
+
+  const afterCasual = P.proactivePick(ck, { said: [casual.topic] });
+  assert.equal(afterCasual.kind, 'study');
+  assert.match(afterCasual.fact, /打卡还差 2 个/);
+
+  const urgent = P.proactivePick(baseFacts({
+    h: 10, idleMin: 200, soonTodo: { id: 't1', text: '高数作业', hm: '10:30' },
+  }), { said: [] });
+  assert.equal(urgent.kind, 'study', '快到点的待办仍优先于随口闲聊');
+
+  assert.equal(P.proactivePick(baseFacts({ h: 10, idleMin: 19 }), { said: [] }), null);
+  assert.equal(P.proactivePick(baseFacts({ h: 10, idleMin: 20 }), { said: [] }).kind, 'casual');
 });
 
 test('凌晨不推错题；时段与专注由上层 proactiveProbe 把关，纯函数只管事实优先级', () => {

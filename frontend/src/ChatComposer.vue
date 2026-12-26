@@ -1,8 +1,4 @@
 <template>
-  <div id="chatChips" :class="{ empty }" :hidden="!showChips">
-    <button v-for="chip in chips" :key="chip.query" type="button" class="chip"
-      :data-say="chip.query" @click="sendPrompt(chip.query)">{{ chip.label }}</button>
-  </div>
   <div id="attachBar" class="attach-bar" :hidden="!files.length">
     <span v-for="(f, i) in files" :key="f.path" class="attach-chip" :title="f.path" :data-path="f.path">
       <b role="button" tabindex="0" @click="openFile(f)" @keydown.enter.prevent="openFile(f)">{{ f.name }}</b>
@@ -92,6 +88,9 @@
         <div v-if="stickerNote" class="sticker-note">{{ stickerNote }}</div>
       </div>
     </div>
+    <button id="chatThink" type="button" class="ghostb think-btn" :class="{ on: thinkOn }"
+      :aria-pressed="thinkOn ? 'true' : 'false'" :title="thinkTitle" aria-label="切换思考模式"
+      @click="toggleThinkMode">思考</button>
     <textarea id="chatInput" ref="input" v-model="draft" rows="1"
       :placeholder="quote ? '接着问这段…（Enter 发送）' : '说点什么…'"
       aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行" maxlength="400" @keydown="onKeydown"
@@ -147,6 +146,37 @@ const files = ref<ChatFile[]>([])
 const uploading = ref(false)
 const err = ref('')
 const over = ref(false)
+
+type CtxCfgApi = {
+  __ctxCfg?: () => { think?: number | boolean; comp?: number | boolean }
+  __ctxSet?: (patch: { think?: boolean; comp?: boolean }) => unknown
+}
+const thinkOn = ref(false)
+const thinkTitle = computed(() => thinkOn.value
+  ? '思考模式已开启：会先推理再回答，推理 token 也按输出计费，费用更高；点一下关闭'
+  : '思考模式已关闭：直接回答更省钱；点一下开启（会先推理再答，费用更高）')
+
+function readThinkMode() {
+  try {
+    const api = window as unknown as CtxCfgApi
+    const c = api.__ctxCfg?.()
+    if (c && c.think !== undefined) thinkOn.value = !!c.think
+  } catch { /* 配置接口还没挂好时保持原状态 */ }
+}
+function toggleThinkMode() {
+  const next = !thinkOn.value
+  try {
+    const api = window as unknown as CtxCfgApi
+    if (typeof api.__ctxSet === 'function') {
+      api.__ctxSet({ think: next })
+      readThinkMode()
+      return
+    }
+  } catch { /* 回退到设置面板按钮 */ }
+  const fallback = document.getElementById('stThink') as HTMLButtonElement | null
+  if (fallback) fallback.click()
+  readThinkMode()
+}
 
 const stickerRoot = ref<HTMLElement | null>(null)
 const stickerPicker = ref<HTMLInputElement>()
@@ -241,11 +271,15 @@ function onDocumentPointerDown(event: PointerEvent) {
 
 onMounted(() => {
   void refreshPermPolicy()
+  readThinkMode()
+  window.setTimeout(readThinkMode, 400)
   window.addEventListener('pywebviewready', onPywebviewReady)
+  window.addEventListener('ctxcfgchange', readThinkMode)
   document.addEventListener('pointerdown', onDocumentPointerDown)
 })
 onUnmounted(() => {
   window.removeEventListener('pywebviewready', onPywebviewReady)
+  window.removeEventListener('ctxcfgchange', readThinkMode)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   if (stickerSearchTimer) window.clearTimeout(stickerSearchTimer)
   if (stickerNoteTimer) window.clearTimeout(stickerNoteTimer)
@@ -447,12 +481,6 @@ async function applyPreset(preset: 'ask' | 'daily' | 'all', confirm = false) {
   }
 }
 
-const chips = [
-  { label: '查今天', query: '今天该干什么好' },
-  { label: '安排今晚', query: '帮我安排今晚' },
-  { label: '复盘本周', query: '帮我复盘本周' }
-]
-
 watchPostEffect(() => {
   const el = input.value
   if (!el) return
@@ -476,10 +504,6 @@ function submit() {
     err.value = ''
     props.onSent()
   }
-}
-
-function sendPrompt(query: string) {
-  if (!props.busy) props.onSend(query)
 }
 
 function onKeydown(event: KeyboardEvent) {

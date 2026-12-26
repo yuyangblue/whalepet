@@ -17,3 +17,14 @@ dist_v*_hold/
 
 # v196：已退出打包与加载的旧编译内核，仅本地留档
 _core/
+
+# 运行期数据与本地凭据，绝不入库
+plugin_data/
+codearts.json
+chatkey.bin
+
+# 第三方 vendored 依赖：运行时由 requirements.txt 安装
+plugins/checkin/Crypto/
+
+# 测试产生的临时应用数据
+tests/_tmp_appdata*/

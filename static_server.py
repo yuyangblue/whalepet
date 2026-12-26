@@ -81,7 +81,8 @@ def start_local_server(base_dir, logger=None, preferred_port=18761, api_handler=
             return True
 
         def do_GET(self):
-            _log('GET %s' % self.path)
+            # 查询串可能带学习接口 token，日志只保留路径。
+            _log('GET %s' % urlparse(self.path or '/').path)
             if self._api('GET'):
                 return
             super().do_GET()

@@ -93,6 +93,10 @@ try:
     import doc_read
 except Exception:      # 文档取字；缺了 file_read 仍能读纯文本
     doc_read = None
+try:
+    import diagnostics
+except Exception:      # 诊断包模块；缺了不影响主程序，只禁用该入口
+    diagnostics = None
 
 # v193：更新器 / 静态服务 / WHU 接收桥 / 教务导入拆为独立模块（路径与日志在调用处注入）。
 import updater
@@ -281,6 +285,63 @@ def _fetch_url_text(url, max_chars=6000, timeout=15):
 
 
 TOOL_RESULT_LIMIT = 12000
+
+
+def _chat_retry_delay(attempt, retry_after=None):
+    '''指数退避 + 少量抖动；429 带 Retry-After 时尊重服务端但封顶 15 秒。'''
+    import random
+    try:
+        ra = float(str(retry_after).strip()) if retry_after not in (None, '') else None
+    except Exception:
+        ra = None
+    if ra is not None and ra >= 0:
+        return min(15.0, ra)
+    return min(8.0, (1.0 * (2 ** max(0, int(attempt)))) + random.uniform(0.0, 0.25))
+
+
+def _http_error_text(e, limit=400):
+    '''HTTPError 正文只读一次并缓存，避免外层错误处理再次 read 拿到空串。'''
+    detail = getattr(e, '_wp_detail', None)
+    if detail is None:
+        try:
+            detail = e.read().decode('utf-8', 'replace')[:limit]
+        except Exception:
+            detail = ''
+        try:
+            e._wp_detail = detail
+        except Exception:
+            pass
+    return str(detail or '')
+
+
+# v280：只有服务端明确说「不支持工具/函数调用」才降级；不再凭 tool/function/schema
+# 等宽泛词或空 400 猜测，否则会把参数/消息格式错误误报成“这个模型只能聊天”。
+_TOOL_NOT_SUPPORTED_HINTS = (
+    '不支持工具', '不支持函数调用', '不支持函数', '不支持 tool', '不支持tool',
+    '不支持 function', '不支持function', '不支持 tools', '不支持tools',
+)
+_TOOL_NOT_SUPPORTED_WORDS = (
+    'not supported', 'not support', "doesn't support", 'does not support',
+    'do not support', 'unsupported', '不支持', '无法调用',
+)
+
+
+def _classify_chat_http_error(e):
+    '''区分「上下文超长」和「明确不支持工具」；不确定时返回空串交给外层报错。'''
+    detail = _http_error_text(e).lower()
+    if any(x in detail for x in (
+            'context length', 'context_length', 'maximum context', 'too many tokens',
+            'token limit', 'prompt is too long', 'input is too long', '上下文',
+            '超过最大长度', '超过上下文', '太长')):
+        return 'context'
+    if any(x in detail for x in _TOOL_NOT_SUPPORTED_HINTS):
+        return 'no_tools'
+    if (any(w in detail for w in ('tool', 'function'))
+            and any(w in detail for w in _TOOL_NOT_SUPPORTED_WORDS)):
+        # 例：tools are not supported / tool calling not supported / does not support tool
+        return 'no_tools'
+    return ''
+
 
 def _tool_result_content(res, limit=TOOL_RESULT_LIMIT):
     """把工具结果序列化成合法 JSON；超长时先裁正文和条目，绝不从中间截断。"""
@@ -592,7 +653,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v273'
+APP_VERSION = 'v281'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -2689,6 +2750,13 @@ class Api:
         # 否则销毁中的 WebView2 被 evaluate_js 撞上就是 0xE0434352。
         self._push_lock = threading.Lock()
         self._pushing = 0
+        # v278：跨进程专注状态同步。学习平台独立进程直接写共享 domain.db 的
+        # focus_live / focus 域，主窗收不到自己的推送；后台线程轮询域版本，
+        # 有变化就把权威值经 __domainSync 推回主窗，暂停/继续/结束立刻对表。
+        self._sync_rev = {}
+        self._sync_order_lock = threading.RLock()
+        self._focus_watch_thread = None
+        self._focus_watch_stop = None
         # v183：桥接调用在途计数。退出时要等它归零再销毁窗口——WebView2 在
         # 销毁时还有 pywebview 的回执要写回，就是 0xE0434352 的来源。
         self._bridge_lock = threading.Lock()
@@ -3010,6 +3078,8 @@ class Api:
             _dbg('[domain] service rebuild fail %r' % (e,))
             return None
 
+    FOCUS_SYNC_DOMAINS = ('focus_live', 'focus')
+
     def _push_domain_sync(self, payload, retry=True):
         '''把 Python 已提交的域数据推给主窗，让界面立刻用上权威结果。
 
@@ -3020,19 +3090,50 @@ class Api:
         if not isinstance(payload, dict) or not payload.get('domain'):
             return False
         domain = str(payload.get('domain'))
-        if getattr(self, '_quitting', False) or getattr(self, '_window', None) is None:
-            if retry and isinstance(getattr(self, '_pending_sync', None), dict):
-                self._pending_sync[domain] = dict(payload)
-            _life('domain-sync', domain=domain, rev=int(payload.get('rev') or 0), ok=False,
-                  err='quitting' if getattr(self, '_quitting', False) else 'no-window')
-            return False
-        with self._push_lock:
-            self._pushing = int(getattr(self, '_pushing', 0)) + 1
         try:
-            return self._push_domain_sync_inner(payload, retry, domain)
-        finally:
+            rev = int(payload.get('rev') or 0)
+        except Exception:
+            rev = 0
+        lock = getattr(self, '_sync_order_lock', None)
+        if lock is None:
+            lock = threading.RLock()
+            self._sync_order_lock = lock
+        # 串行推送；专注域带版本守卫，迟到旧包直接丢弃，避免双进程同时写时
+        # 旧状态把新状态盖回去（主窗自身写入与跨进程轮询可能交错）。
+        with lock:
+            if domain in self.FOCUS_SYNC_DOMAINS and rev > 0:
+                seen = getattr(self, '_sync_rev', None)
+                if not isinstance(seen, dict):
+                    seen = {}
+                    self._sync_rev = seen
+                last = int(seen.get(domain) or 0)
+                if last > 0 and rev <= last:
+                    pend = getattr(self, '_pending_sync', None)
+                    if isinstance(pend, dict):
+                        pend.pop(domain, None)
+                    _life('domain-sync-skip', domain=domain, rev=rev, last=last)
+                    return True
+            if getattr(self, '_quitting', False) or getattr(self, '_window', None) is None:
+                if retry and isinstance(getattr(self, '_pending_sync', None), dict):
+                    self._pending_sync[domain] = dict(payload)
+                _life('domain-sync', domain=domain, rev=rev, ok=False,
+                      err='quitting' if getattr(self, '_quitting', False) else 'no-window')
+                return False
             with self._push_lock:
-                self._pushing = max(0, int(getattr(self, '_pushing', 1)) - 1)
+                self._pushing = int(getattr(self, '_pushing', 0)) + 1
+            try:
+                ok = self._push_domain_sync_inner(payload, retry, domain)
+            finally:
+                with self._push_lock:
+                    self._pushing = max(0, int(getattr(self, '_pushing', 1)) - 1)
+            if ok and domain in self.FOCUS_SYNC_DOMAINS and rev > 0:
+                seen = getattr(self, '_sync_rev', None)
+                if not isinstance(seen, dict):
+                    seen = {}
+                    self._sync_rev = seen
+                if rev > int(seen.get(domain) or 0):
+                    seen[domain] = rev
+            return ok
 
     def _push_domain_sync_inner(self, payload, retry, domain):
         js = 'window.__domainSync ? window.__domainSync(%s) : false' % json.dumps(
@@ -3060,6 +3161,105 @@ class Api:
             if self._push_domain_sync(pend[domain], retry=False):
                 n += 1
         return n
+
+    # ---- v278：跨进程专注状态同步 ----
+    def _focus_sync_baseline(self):
+        '''启动基线：记下当前 focus_live / focus 版本，避免把旧数据重推一遍。'''
+        store = getattr(self, '_domain_store', None)
+        if store is None:
+            return {}
+        try:
+            vs = store.domain_versions(self.FOCUS_SYNC_DOMAINS)
+        except Exception:
+            vs = {}
+        return {name: int((vs or {}).get(name) or 0) for name in self.FOCUS_SYNC_DOMAINS}
+
+    def _focus_watch_tick(self, seen):
+        '''检查共享 domain.db 里专注相关域的版本；有变化就推给主窗。
+
+        学习平台是独立进程，直接写共享库而不会调用主进程的 _push_domain_sync；
+        轮询到版本变化后按同一份 __domainSync 协议补推 focus_live / focus，
+        界面就能立刻停表、续上或收掉结束卡。返回本轮推送结果便于测试断言。
+        '''
+        store = getattr(self, '_domain_store', None)
+        if store is None or not isinstance(seen, dict):
+            return []
+        try:
+            versions = store.domain_versions(self.FOCUS_SYNC_DOMAINS)
+        except Exception as e:
+            _dbg('[focus-sync] version fail %r' % (e,))
+            return []
+        pushed = []
+        tried = set()
+        for name in self.FOCUS_SYNC_DOMAINS:
+            rev = int((versions or {}).get(name) or 0)
+            prev = int(seen.get(name) or 0)
+            if rev <= prev:
+                continue
+            try:
+                items, v2 = store.read_domain_versioned(
+                    name, {} if name == 'focus_live' else [])
+            except Exception as e:
+                _dbg('[focus-sync] read %s fail %r' % (name, e))
+                continue
+            if int(v2 or 0) > prev:
+                rev = int(v2 or 0)
+            seen[name] = rev
+            tried.add(name)
+            payload = {'domain': name, 'items': items, 'rev': rev,
+                       'touched': [], 'kind': 'focus_sync'}
+            ok = False
+            try:
+                ok = bool(self._push_domain_sync(payload, retry=True))
+            except Exception as e:
+                _dbg('[focus-sync] push %s fail %r' % (name, e))
+            pushed.append({'domain': name, 'rev': rev, 'ok': ok})
+        # 上次没推成功（比如主窗还在加载）会留在 pending，顺手重试
+        pend = getattr(self, '_pending_sync', None)
+        if isinstance(pend, dict):
+            for name in self.FOCUS_SYNC_DOMAINS:
+                if name in tried:
+                    continue
+                p = pend.get(name)
+                if not isinstance(p, dict):
+                    continue
+                try:
+                    self._push_domain_sync(p, retry=True)
+                except Exception as e:
+                    _dbg('[focus-sync] retry %s fail %r' % (name, e))
+        return pushed
+
+    def _focus_watch_loop(self, seen=None, interval=0.5):
+        if not isinstance(seen, dict):
+            seen = self._focus_sync_baseline()
+        ev = getattr(self, '_focus_watch_stop', None)
+        while not getattr(self, '_quitting', False) and not (ev is not None and ev.is_set()):
+            try:
+                self._focus_watch_tick(seen)
+            except Exception as e:
+                _dbg('[focus-sync] loop fail %r' % (e,))
+            wait = max(0.1, float(interval or 0.5))
+            if ev is not None:
+                ev.wait(wait)
+            else:
+                time.sleep(wait)
+
+    def _start_focus_watch(self, interval=0.5):
+        if os.environ.get('WHALEPET_NO_FOCUS_WATCH'):
+            return None
+        if getattr(self, '_domain_store', None) is None:
+            return None
+        t = getattr(self, '_focus_watch_thread', None)
+        if t is not None and t.is_alive():
+            return t
+        seen = self._focus_sync_baseline()
+        ev = threading.Event()
+        self._focus_watch_stop = ev
+        t = threading.Thread(target=self._focus_watch_loop, args=(seen, interval),
+                             daemon=True, name='focus-sync')
+        self._focus_watch_thread = t
+        t.start()
+        return t
 
     @_bridge_guard
     def learn_snapshot(self):
@@ -3116,11 +3316,11 @@ class Api:
         if store is None:
             return {'ok': False, 'err': '分域库没打开'}
         name = str(domain or '')
-        if name not in ('todos', 'dues', 'focus', 'courses', 'checkins', 'checkin_tasks',
+        if name not in ('todos', 'dues', 'focus', 'focus_live', 'courses', 'checkins', 'checkin_tasks',
                         'memory', 'persona'):
             return {'ok': False, 'err': '不支持读这个域：' + name}
         try:
-            items = store.read_domain(name, {} if name in ('checkins', 'persona') else [])
+            items = store.read_domain(name, {} if name in ('checkins', 'persona', 'focus_live') else [])
             return {'ok': True, 'domain': name, 'items': items,
                     'rev': int(store.domain_version(name))}
         except Exception as e:
@@ -3274,6 +3474,11 @@ class Api:
             try:
                 r = store.replace_domain(name, value, source='web_commit',
                                          action=action, note=oid[:40], bump=True)
+                if not isinstance(r, dict) or not r.get('ok'):
+                    err = r.get('err') if isinstance(r, dict) else '存储返回格式不正确'
+                    _dbg('[domain] commit %s fail %r' % (name, err))
+                    errs.append('%s:%s' % (name, str(err or '写入失败')[:60]))
+                    continue
                 revs[name] = int(r.get('version') or 0)
             except Exception as e:
                 _dbg('[domain] commit %s fail %r' % (name, e))
@@ -5427,30 +5632,61 @@ class Api:
             url = base.rstrip('/')
             if not url.endswith('/chat/completions'):
                 url = url + '/chat/completions'
-            payload = {'model': model, 'messages': _expand_vision_messages(messages or []), 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
-            req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = json.loads(r.read().decode('utf-8', 'replace'))
-            text = ''
-            try:
-                text = data['choices'][0]['message']['content'] or ''
-            except Exception:
+            msgs = _expand_vision_messages(messages or [])
+            max_tokens = int(cfg.get('max_tokens') or 2048)
+            temp = float(cfg.get('temp') or 0.85)
+
+            def record_usage(data):
+                if not isinstance(data, dict) or not isinstance(data.get('usage'), dict) or not data.get('usage'):
+                    return
+                try:
+                    summary = _usage_record(data.get('usage'), model)
+                    try:
+                        self._emit('window.__usageTick && window.__usageTick(%s)'
+                                   % json.dumps(summary, ensure_ascii=False))
+                    except Exception:
+                        pass
+                except Exception as _ue:  # noqa: BLE001
+                    _dbg('[chat] usage record fail %r' % (_ue,))
+
+            # v276：非流式请求（压缩/记忆整理等）也记账；空正文（常见于推理模型把 max_tokens 耗在
+            # reasoning 上）放大预算重试一次，避免每轮都白烧一遍压缩请求。
+            for attempt in range(2):
+                payload = {'model': model, 'messages': msgs, 'temperature': temp,
+                           'max_tokens': max_tokens, 'stream': False}
+                req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        data = json.loads(r.read().decode('utf-8', 'replace'))
+                except urllib.error.HTTPError as e:
+                    detail = _http_error_text(e, 300)
+                    _dbg(f'[chat] http {e.code!s} {detail!s}')
+                    hint = {401: '密钥不对', 403: '没有权限', 404: '地址或模型名不对', 429: '太频繁或额度用完了'}.get(e.code, '')
+                    return {'ok': False, 'err': f'HTTP {e.code!s} {hint!s} {detail!s}'.strip()[:300]}
+                record_usage(data)
+                msg = {}
+                finish = ''
                 text = ''
-            text = text.strip()
-            if not text:
-                _dbg(f'[chat] empty content, raw={str(data)[:200]!s}')
+                try:
+                    choice = (data.get('choices') or [{}])[0] or {}
+                    msg = choice.get('message') or {}
+                    finish = str(choice.get('finish_reason') or '')
+                    text = str(msg.get('content') or '').strip()
+                except Exception:
+                    text = ''
+                if text:
+                    _dbg('[chat] ok model=%s len=%d' % (model, len(text)))
+                    return {'ok': True, 'text': text}
+                rc = str(msg.get('reasoning_content') or msg.get('reasoning') or '')
+                _dbg('[chat] empty content attempt=%d/2 max_tokens=%d finish=%s reasoning=%d'
+                     % (attempt + 1, max_tokens, finish, len(rc)))
+                if attempt == 0 and (finish == 'length' or rc):
+                    nxt = min(4096, max(max_tokens * 2, 1200))
+                    if nxt > max_tokens:
+                        max_tokens = nxt
+                        continue
                 return {'ok': False, 'err': '接口没返回内容'}
-            _dbg('[chat] ok model=%s len=%d' % (model, len(text)))
-            return {'ok': True, 'text': text}
-        except urllib.error.HTTPError as e:
-            detail = ''
-            try:
-                detail = e.read().decode('utf-8', 'replace')[:300]
-            except Exception:
-                pass
-            _dbg(f'[chat] http {e.code!s} {detail!s}')
-            hint = {401: '密钥不对', 403: '没有权限', 404: '地址或模型名不对', 429: '太频繁或额度用完了'}.get(e.code, '')
-            return {'ok': False, 'err': f'HTTP {e.code!s} {hint!s} {detail!s}'.strip()[:300]}
+            return {'ok': False, 'err': '接口没返回内容'}
         except Exception as e:
             _dbg(f'[chat] fail {e!s}')
             return {'ok': False, 'err': str(e)[:200]}
@@ -5510,19 +5746,19 @@ class Api:
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
         messages = _expand_vision_messages(messages or [])
-        # v216：纯流式闲聊轮也要知道 QQ 等插件的真实开关/连通口径，
-        # 否则前端“这一轮没有工具”的提示会让模型把“能不能发 QQ”答死。
-        try:
-            # v240：流式轮没有 tools，注入的插件说明不能点名 px_qq_* 工具
-            # v272：插件实时状态属于易变上下文，放本轮 user 尾部，保持 system 前缀稳定
-            self._inject_tail_context(messages, self._plugin_briefing(no_tools=True))
-        except Exception as _e:  # noqa: BLE001
-            _dbg('[chat] plugin briefing inject fail %r' % (_e,))
         # v219：恒定的短能力声明前置（前缀缓存），避免学习/课表类对话被答成“没工具”。
         try:
             self._inject_system_prefix(messages, self._tool_catalog_brief())
         except Exception as _e:  # noqa: BLE001
             _dbg('[chat] tool catalog inject fail %r' % (_e,))
+        # v216：纯流式闲聊轮也要知道 QQ 等插件的真实开关/连通口径；
+        # v276：插件清单只在插件状态变化时变，放进稳定 system 尾部，避免每轮改旧 user 消息
+        # 导致整段历史前缀在下一轮对不上。
+        try:
+            # v240：流式轮没有 tools，注入的插件说明不能点名 px_qq_* 工具
+            self._inject_system_block(messages, self._plugin_briefing(no_tools=True))
+        except Exception as _e:  # noqa: BLE001
+            _dbg('[chat] plugin briefing inject fail %r' % (_e,))
         want_think = bool(cfg.get('think'))
         payload0 = {'model': model, 'messages': messages, 'temperature': float(cfg.get('temp') or 0.85), 'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': True,
                     # v217：让兼容端点在流式末包回整轮 usage，否则纯聊天轮完全不记账
@@ -5609,6 +5845,14 @@ class Api:
             except Exception as e:
                 err_text = str(e)[:200]
                 break
+        if usage_holder:
+            # v217/v276：流式末包 usage 落账并刷新小牌；即使正文为空或中途失败也照实记账
+            try:
+                usage_summary = _usage_record(usage_holder, model)
+                self._emit('window.__usageTick && window.__usageTick(%s)'
+                           % json.dumps(usage_summary, ensure_ascii=False), win)
+            except Exception as _ue:  # noqa: BLE001
+                _dbg('[chat] stream usage record fail %r' % (_ue,))
         if not ok:
             self._stream_busy = False
             _dbg('[chat] stream fail %s' % err_text)
@@ -5624,14 +5868,6 @@ class Api:
                        % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
             return
         _dbg('[chat] stream ok model=%s len=%d think=%d' % (model, len(text), len(think)))
-        if usage_holder:
-            # v217：流式末包 usage 落账并刷新小牌；拿不到 usage 时不影响正文
-            try:
-                usage_summary = _usage_record(usage_holder, model)
-                self._emit('window.__usageTick && window.__usageTick(%s)'
-                           % json.dumps(usage_summary, ensure_ascii=False), win)
-            except Exception as _ue:  # noqa: BLE001
-                _dbg('[chat] stream usage record fail %r' % (_ue,))
         self._emit('window.__chatDone && window.__chatDone(%s, %s, %s, %s)'
                    % (json.dumps(text), json.dumps(think), json.dumps(secs), json.dumps(req_id or '')), win)
 
@@ -5708,10 +5944,39 @@ class Api:
         return {'ok': True, 'run_id': rid, 'attempt': attempt}
 
     def _post_chat(self, url, key, payload, timeout=90):
+        '''Chat Completions 请求：对限流/5xx/网络超时做有限退避重试，其余错误原样抛出。'''
+        import socket
+        import urllib.error
         import urllib.request
-        req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode('utf-8', 'replace'))
+        body = json.dumps(payload).encode('utf-8')
+        attempts = 3
+        last = None
+        for attempt in range(attempts):
+            req = urllib.request.Request(url, data=body, method='POST', headers={
+                'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return json.loads(r.read().decode('utf-8', 'replace'))
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code not in (429, 500, 502, 503, 504) or attempt >= attempts - 1:
+                    raise
+                ra = None
+                try:
+                    ra = e.headers.get('Retry-After') if e.headers else None
+                except Exception:
+                    ra = None
+                delay = _chat_retry_delay(attempt, ra)
+                _dbg('[chat] HTTP %s, retry in %.2fs (%d/%d)' % (e.code, delay, attempt + 1, attempts - 1))
+                time.sleep(delay)
+            except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as e:
+                last = e
+                if attempt >= attempts - 1:
+                    raise
+                delay = _chat_retry_delay(attempt, None)
+                _dbg('[chat] net %r, retry in %.2fs (%d/%d)' % (str(e)[:80], delay, attempt + 1, attempts - 1))
+                time.sleep(delay)
+        raise last if last is not None else RuntimeError('请求失败')
 
     def _run_tool(self, name, args, win=None):
         '''Agent 的统一工具入口：路由到 Python、插件、ActionCenter 或页面。'''
@@ -6211,6 +6476,36 @@ class Api:
         t.join(30)
         return box.get('res', {'ok': False, 'err': '导出超时，稍后再试'})
 
+    def export_diagnostics(self, run_async=False):
+        '''js_api：生成脱敏诊断包（版本/日志尾部/数据库计数/配置摘要）。
+
+        不导出聊天正文、数据库业务内容或任何密钥。run_async=True 时后台线程跑。
+        '''
+        if diagnostics is None:
+            return {'ok': False, 'err': '这个版本没带诊断包模块'}
+        app_dir = _app_dir()
+        out_dir = app_dir / 'diagnostics'
+
+        def work():
+            try:
+                return diagnostics.build_diagnostics(
+                    app_dir, install_dir=_install_dir(), out_dir=out_dir, version=APP_VERSION)
+            except Exception as e:
+                _dbg('[diagnostics] fail %r' % (e,))
+                return {'ok': False, 'err': str(e)[:120]}
+
+        if not run_async:
+            return work()
+        box = {}
+
+        def runner():
+            box['res'] = work()
+
+        t = threading.Thread(target=runner, daemon=True)
+        t.start()
+        t.join(30)
+        return box.get('res', {'ok': False, 'err': '生成诊断包超时，稍后再试'})
+
     def export_all_reveal(self, path):
         '''js_api：在资源管理器里打开导出包所在目录。'''
 
@@ -6598,8 +6893,9 @@ class Api:
     def _inject_system_prefix(msgs, block):
         """把恒定的能力/规则块放到 system 最前面（v219 前缀缓存）。
 
-        易变内容（前情摘要、插件实时状态）应走 _inject_tail_context 放到本轮末尾，
-        保证跨轮不变的长前缀尽量一致，以命中兼容端点的上下文缓存。"""
+        v276：插件清单只在状态变化时才变，和稳定的工具组提示一起放到 system 尾部，
+        让跨轮消息历史保持逐字节一致；真正每轮都变的前端上下文由用户消息自身保存并重放，
+        这样 DeepSeek 的自动前缀缓存才能一路命中到上一轮请求末尾。"""
         if not block:
             return
         for m in msgs:
@@ -6738,6 +7034,41 @@ class Api:
                 % (name, mode, tools))}
         return {'ok': True, 'summary': '%s已%s（%s）' % (name, '启用' if on else '停用', tools)}
 
+    def _wait_action_result(self, aid, desc='', wait_timeout=180):
+        '''等确认卡进入终态，并把批准/拒绝/取消/超时统一成模型可见的工具结果。'''
+        actions = getattr(self, '_actions', None)
+        if actions is None or not hasattr(actions, 'wait_for'):
+            return {'ok': False, 'need_approve': True, 'action_id': str(aid or ''),
+                    'summary': '等你点头：%s' % (desc or aid)}
+        cancelled = lambda: bool(getattr(self, '_agent_cancel', False))
+        try:
+            final = actions.wait_for(aid, wait_timeout, cancel_check=cancelled) or {}
+        except TypeError:
+            # 兼容没有 cancel_check 参数的旧 ActionCenter / 测试桩
+            final = actions.wait_for(aid, wait_timeout) or {}
+        status = final.get('status')
+        if status == 'cancelled':
+            return {'ok': False, 'cancelled': True, 'status': 'cancelled',
+                    'summary': '主人取消了，没有执行'}
+        if status == 'expired':
+            return {'ok': False, 'status': 'expired', 'summary': '确认超时，动作已过期'}
+        if status in ('done', 'failed'):
+            result = final.get('result')
+            if isinstance(result, dict):
+                return result
+            return {'ok': status == 'done', 'summary': str(final.get('summary') or '')[:400]}
+        if getattr(self, '_agent_cancel', False):
+            try:
+                actions.cancel(aid, '主人停下了')
+            except Exception:
+                pass
+            return {'ok': False, 'cancelled': True, 'status': 'cancelled', 'summary': '主人停下了'}
+        if status == 'executing':
+            return {'ok': False, 'need_approve': True, 'status': 'executing', 'action_id': aid,
+                    'summary': '动作还在执行：%s' % (desc or '')}
+        return {'ok': False, 'need_approve': True, 'status': 'pending', 'action_id': aid,
+                'summary': '还在等主人确认：%s' % (desc or '')}
+
     def _host_confirm_or_run(self, kind, payload, win, cfg=None, wait_timeout=180):
         """需确认的本机动作：出确认卡并等主人处理，批准后由 action_apply 执行，
         结果经 ActionCenter 回传给正在等待的同一轮 Agent 工具调用。
@@ -6753,19 +7084,9 @@ class Api:
         aid = str((rec or {}).get('action_id') or '')
         if not aid:
             return rec if isinstance(rec, dict) else {'ok': False, 'summary': '没能创建确认卡'}
-        final = self._actions.wait_for(aid, wait_timeout) or {}
-        status = final.get('status')
-        if status == 'cancelled':
-            return {'ok': False, 'cancelled': True, 'summary': '主人取消了，没有执行'}
-        if status == 'expired':
-            return {'ok': False, 'summary': '确认超时，动作已过期'}
-        if status in ('done', 'failed'):
-            result = final.get('result')
-            if isinstance(result, dict):
-                return result
-            return {'ok': status == 'done', 'summary': str(final.get('summary') or '')[:400]}
-        return {'ok': False, 'need_approve': True, 'action_id': aid,
-                'summary': '还在等主人确认：%s' % desc}
+        if rec.get('status') in ('done', 'failed', 'cancelled', 'expired'):
+            return rec
+        return self._wait_action_result(aid, desc=desc, wait_timeout=wait_timeout)
 
     def _do_write(self, name, args, cfg=None):
         cfg = cfg or files_cfg()
@@ -6870,7 +7191,7 @@ class Api:
         except Exception as e:
             return {'ok': False, 'err': str(e)[:150]}
 
-    def _agent_say(self, text, win=None, req_id=''):
+    def _agent_say(self, text, win=None, req_id='', think='', secs=0):
         '''把最终答复按块吐给页面，复用流式那套回调。'''
 
         text = _strip_textual_tool_calls(str(text or '')).strip()
@@ -6878,6 +7199,9 @@ class Api:
             self._emit('window.__chatErr && window.__chatErr(%s, %s)'
                        % (json.dumps('接口没返回内容'), json.dumps(req_id or '')), win)
             return
+        think_text = str(think or '').strip()[:4000]
+        if think_text and not secs:
+            secs = 1
         i = 0
         while i < len(text):
             if self._agent_cancel:
@@ -6888,7 +7212,8 @@ class Api:
                        % (json.dumps(piece), json.dumps(req_id or '')), win)
             time.sleep(0.02)
         self._emit('window.__chatDone && window.__chatDone(%s, %s, %s, %s)'
-                   % (json.dumps(text), json.dumps(''), json.dumps(0), json.dumps(req_id or '')), win)
+                   % (json.dumps(text), json.dumps(think_text), json.dumps(int(secs) if think_text else 0),
+                      json.dumps(req_id or '')), win)
 
     def _agent_bg_say(self, text, meta=None, win=None, ok=True):
         '''后台任务的结果：不走 typing/流式，直接落一条宠物消息 + 气泡。
@@ -6909,35 +7234,85 @@ class Api:
         if not url.endswith('/chat/completions'):
             url = url + '/chat/completions'
         msgs = _expand_vision_messages([dict(m) for m in messages])
-        # v219：恒定的工具口径/防绕路规则前置（前缀缓存）；易变内容放本轮末尾（v272）。
-        base_filtered = _filter_tools_by_tag(cfg.get('tool_tag'), AGENT_TOOLS)
+        # v276：工具清单不再按每轮 tool_tag 裁剪、也不再在单轮中途把 activated 工具塞进 tools——
+        # 这两件事都会改变请求里的工具 schema 前缀，让 DeepSeek 的上下文缓存整段失效。
+        # 固定全量基表 + 固定首轮渐进集（低频工具通过 tool_describe 在工具结果里拿 schema）。
+        base_filtered = list(AGENT_TOOLS)
+        # v279：后台任务可按 meta.tools 白名单只下发需要的工具（空列表=完全不给工具）；
+        # meta.discover=True 时额外挂 tool_describe，让模型按需取回未展示工具的参数说明。
+        bg_restrict = False
+        bg_discover = False
+        bg_allow = None
+        if bg and isinstance(meta, dict) and 'tools' in meta:
+            raw_allow = meta.get('tools')
+            bg_allow = ({str(n).strip() for n in raw_allow if str(n).strip()}
+                        if isinstance(raw_allow, (list, tuple, set)) else set())
+            bg_restrict = True
+            bg_discover = bool(meta.get('discover'))
+            base_filtered = [s for s in base_filtered
+                             if tcatalog.tool_name(s) in bg_allow]
+        no_tool_task = bg_restrict and not bg_allow and not bg_discover
         progressive = (not bg) and len(base_filtered) > tcatalog.PROGRESSIVE_THRESHOLD
         try:
-            self._inject_system_prefix(msgs, tcatalog.STABLE_AGENT_RULES)
+            if not no_tool_task:
+                self._inject_system_prefix(msgs, tcatalog.STABLE_AGENT_RULES)
         except Exception as _e:  # noqa: BLE001
             _dbg('[agent] stable rules inject fail %r' % (_e,))
-        tail_blocks = []
-        if progressive:
+        stable_blocks = []
+        if progressive or bg_discover:
             try:
-                hint = tcatalog.pool_hint(base_filtered)
+                # 后台只暴露 tool_describe 时，也给出工具组提示，模型才知道能 describe 什么
+                hint_pool = base_filtered if progressive else list(AGENT_TOOLS)
+                hint = tcatalog.pool_hint(hint_pool)
                 if hint:
-                    tail_blocks.append(hint)
+                    stable_blocks.append(hint)
             except Exception as _e:  # noqa: BLE001
                 _dbg('[agent] pool hint fail %r' % (_e,))
         try:
-            pb = self._plugin_briefing()
-            if pb:
-                tail_blocks.append(pb)
+            if not no_tool_task:
+                pb = self._plugin_briefing()
+                if pb:
+                    stable_blocks.append(pb)
         except Exception as _e:
             _dbg('[agent] plugin briefing inject fail %r' % (_e,))
-        if tail_blocks:
-            self._inject_tail_context(msgs, '\n\n'.join(tail_blocks))
+        if stable_blocks:
+            # 这些内容只在插件状态变化时变，放稳定 system 尾部；放本轮 user 尾部会让
+            # 下一轮重放时旧 user 消息缺少这段，前缀直接断在上一轮消息末尾。
+            self._inject_system_block(msgs, '\n\n'.join(stable_blocks))
         temp = float(cfg.get('temp') or 0.7)
         no_tools = False
+        tools_used = False
+        want_think = bool(cfg.get('think'))
+        agent_think = []
+        agent_started = time.time()
+        max_tokens_cur = int(cfg.get('max_tokens') or 2048)
+        length_retries = 0
         # v219：渐进披露已激活的工具名（仅本 worker 生命周期累积）。
-        activated = set(tcatalog.CORE_AGENT) | TOOL_ALWAYS
+        activated = set() if bg_restrict else (set(tcatalog.CORE_AGENT) | TOOL_ALWAYS)
+        # v276：每轮开始时定死本 worker 的工具 schema 列表，整轮请求保持一致；插件工具也只取一次。
+        visible_fixed = tcatalog.select_agent_tools(
+            base_filtered, activated, progressive=True,
+            core=tcatalog.CORE_AGENT | TOOL_ALWAYS) if progressive else list(base_filtered)
+        try:
+            extra_all = list(PLUGIN_HOST.tool_specs()) if PLUGIN_HOST else []
+        except Exception:
+            extra_all = []
+        extra_fixed = [s for s in extra_all
+                       if not bg_restrict or tcatalog.tool_name(s) in bg_allow]
+        want_describe = progressive or bg_discover
+        fixed_tools = list(visible_fixed) + list(extra_fixed) + (
+            [tcatalog.describe_tool_spec()] if want_describe else [])
+        if bg_restrict and not fixed_tools:
+            no_tools = True
         promise_nudges = 0
-        say = (lambda t: self._agent_bg_say(t, meta, target)) if bg else (lambda t: self._agent_say(t, target, req_id))
+        if bg:
+            say = lambda t, think='', secs=0: self._agent_bg_say(t, meta, target)
+        else:
+            def say(t, think='', secs=0):
+                # 兼容只接受 (text, target, req_id) 的调用方/测试桩
+                if think or secs:
+                    return self._agent_say(t, target, req_id, think, secs)
+                return self._agent_say(t, target, req_id)
         ev = lambda e: self._agent_event(e, target)
         try:
             for step in range(AGENT_MAX_STEPS):
@@ -6946,50 +7321,79 @@ class Api:
                                % (json.dumps('停下了'), json.dumps(req_id or '')), target)
                     return
                 payload = {'model': model, 'messages': msgs, 'temperature': temp,
-                           'max_tokens': int(cfg.get('max_tokens') or 2048), 'stream': False}
-                extra = []
+                           'max_tokens': max_tokens_cur, 'stream': False}
                 if not no_tools:
-                    try:
-                        extra = PLUGIN_HOST.tool_specs() if PLUGIN_HOST else []
-                    except Exception:
-                        extra = []
-                    if progressive:
-                        visible = tcatalog.select_agent_tools(
-                            base_filtered, activated, progressive=True,
-                            core=tcatalog.CORE_AGENT | TOOL_ALWAYS)
-                        # 插件工具（QQ 等）数量少且是高频痛点，始终随首轮下发。
-                        payload['tools'] = visible + extra + [tcatalog.describe_tool_spec()]
-                    else:
-                        payload['tools'] = list(base_filtered) + extra
+                    payload['tools'] = list(fixed_tools)
                     payload['tool_choice'] = 'auto'
-                # 本轮实际允许调用的工具范围（含未激活但属于本标签子集的工具）：
+                # 本轮实际允许调用的工具范围（含未激活但属于全量基表的工具）：
                 # 文本伪调用即使没出现在渐进首轮 schema 里，只要是允许工具就照常执行并激活。
                 allowed_names = set()
-                for spec in list(base_filtered) + list(extra) + [tcatalog.describe_tool_spec()]:
-                    nm = ((spec or {}).get('function') or {}).get('name')
-                    if nm:
-                        allowed_names.add(str(nm))
+                if bg_restrict:
+                    # 后台白名单：只允许已下发的工具 + 已通过 tool_describe 取回说明的工具
+                    allowed_names = set(tcatalog.names_of(fixed_tools)) | set(activated)
+                else:
+                    for spec in list(base_filtered) + list(extra_fixed) + [tcatalog.describe_tool_spec()]:
+                        nm = ((spec or {}).get('function') or {}).get('name')
+                        if nm:
+                            allowed_names.add(str(nm))
                 try:
                     if bg:
                         _dbg('[agent] bg POST %s run=%s' % (url, (meta or {}).get('run_id')))
-                    data = self._post_chat(url, key, payload)
+                    if want_think:
+                        # v278：思考模式会消耗推理 token（按输出计费），由用户显式开关
+                        think_payload = dict(payload)
+                        think_payload['reasoning_effort'] = 'medium'
+                        try:
+                            data = self._post_chat(url, key, think_payload)
+                        except Exception as te:
+                            import urllib.error
+                            if isinstance(te, urllib.error.HTTPError) and te.code in (400, 422):
+                                _dbg('[agent] reasoning_effort unsupported (%s), retry plain' % te.code)
+                                want_think = False
+                                data = self._post_chat(url, key, payload)
+                            else:
+                                raise
+                    else:
+                        data = self._post_chat(url, key, payload)
                     if bg:
                         _dbg('[agent] bg resp %d' % len(json.dumps(data, ensure_ascii=False)))
                 except Exception as e:
                     import urllib.error
-                    if (not no_tools and isinstance(e, urllib.error.HTTPError)
-                            and e.code in (400, 422)):
-                        no_tools = True
-                        ev({'type': 'note', 'text': '这个模型不支持工具调用，只能聊天'})
-                        msgs = [{'role': 'system',
-                                 'content': '你没有工具权限，只能用已知信息回答，别假装查过数据。'}] + msgs
-                        continue
+                    if isinstance(e, urllib.error.HTTPError) and e.code in (400, 413, 422):
+                        kind = _classify_chat_http_error(e)
+                        if kind == 'context':
+                            raise RuntimeError('聊天上下文太长了，先把旧聊天压缩一下再试') from None
+                        # v280：只有首轮、还没成功跑过工具、且服务端明确说「不支持工具」时
+                        # 才降级成纯聊天；其它 400/422 原样抛出，避免误报“只能聊天”。
+                        if (not no_tools and not tools_used and step == 0
+                                and e.code in (400, 422) and kind == 'no_tools'):
+                            _dbg('[agent] model rejected tools (%s): %s' % (
+                                e.code, _http_error_text(e, 160)))
+                            no_tools = True
+                            ev({'type': 'note', 'text': '这个模型不支持工具调用，只能聊天'})
+                            msgs = [{'role': 'system',
+                                     'content': '你没有工具权限，只能用已知信息回答，别假装查过数据。'}] + msgs
+                            continue
                     raise
                 # v200 F6-2：解析 usage，按日累计本地计数（不落正文），推一张 token/费用小牌。
                 usage_today = _usage_record(data.get('usage'), model)
                 self._emit('window.__usageTick && window.__usageTick(%s)'
                            % json.dumps(usage_today, ensure_ascii=False), target)
-                msg = (data.get('choices') or [{}])[0].get('message') or {}
+                choice = (data.get('choices') or [{}])[0] or {}
+                finish_reason = str(choice.get('finish_reason') or '')
+                if finish_reason == 'length':
+                    nxt = min(4096, max(max_tokens_cur * 2, max_tokens_cur + 512))
+                    if length_retries < 1 and nxt > max_tokens_cur:
+                        length_retries += 1
+                        max_tokens_cur = nxt
+                        _dbg('[agent] finish=length, retry with max_tokens=%d' % max_tokens_cur)
+                        continue
+                    say('模型回复被长度上限截断了，我把单次输出调大了一些，你再发一次我接着弄。')
+                    return
+                msg = choice.get('message') or {}
+                rc = str(msg.get('reasoning_content') or msg.get('reasoning') or '').strip()
+                if rc:
+                    agent_think.append(rc)
                 calls = list(msg.get('tool_calls') or [])
                 # 兼容老式单函数调用格式（部分 OpenAI 兼容端点仍返回 function_call）。
                 if not calls and isinstance(msg.get('function_call'), dict):
@@ -7030,48 +7434,98 @@ class Api:
                             _dbg('[agent] promise without tool call, nudge %d: %r' % (
                                 promise_nudges, content[:80]))
                             msgs.append({'role': 'assistant', 'content': content})
-                            msgs.append({'role': 'user', 'content': _tool_promise_nudge(progressive)})
+                            msgs.append({'role': 'user', 'content': _tool_promise_nudge(progressive or bg_discover)})
                             continue
                         say('这一步我没真正调起工具，先不让你干等；可以再发一次，我马上重试。')
                         return
-                    say(content or '这一步没调起来，我换个方式再试。')
+                    final_think = '\n\n'.join(agent_think).strip()[-4000:]
+                    final_secs = max(1, int(round(time.time() - agent_started))) if final_think else 0
+                    say(content or '这一步没调起来，我换个方式再试。', final_think, final_secs)
                     return
                 msgs.append({'role': 'assistant', 'content': content,
                              'tool_calls': calls})
+                tools_used = True
                 for call in calls:
+                    if not isinstance(call, dict):
+                        continue
+                    if not bg and self._agent_cancel:
+                        break
                     fn = call.get('function') or {}
-                    name = str(fn.get('name') or '')
-                    raw = fn.get('arguments') or '{}'
-                    try:
-                        args = json.loads(raw) if isinstance(raw, str) else raw or {}
-                    except Exception:
-                        args = {}
+                    name = str(fn.get('name') or '').strip()
+                    cid = call.get('id') or name or ('call%d' % step)
+                    raw = fn.get('arguments')
+                    if raw is None or raw == '':
+                        raw = '{}'
+                    parse_err = ''
+                    if isinstance(raw, dict):
+                        args = raw
+                    elif isinstance(raw, str):
+                        try:
+                            args = json.loads(raw)
+                        except Exception as ex:
+                            args = None
+                            parse_err = '参数不是合法 JSON（%s）' % str(ex)[:60]
+                        if not parse_err and not isinstance(args, dict):
+                            args = None
+                            parse_err = '参数必须是 JSON 对象'
+                    else:
+                        args = None
+                        parse_err = '参数格式不正确'
+                    # 提示词里插件工具常省略 px_ 前缀：模型按提示词调用时帮着补回前缀
+                    if name and name not in allowed_names and ('px_' + name) in allowed_names:
+                        name = 'px_' + name
+                    if not name or name not in allowed_names:
+                        bad_args = args if isinstance(args, dict) else {}
+                        res = {'ok': False, 'code': 'E_TOOL_UNKNOWN',
+                               'summary': '工具「%s」这一轮不可用，没有执行。%s' % (
+                                   name or '空',
+                                   '可先调用 tool_describe 取回它的参数说明。' if bg_discover else '')}
+                        ev({'type': 'tool_start', 'id': cid, 'name': name, 'args': bad_args})
+                        ev({'type': 'tool_result', 'id': cid, 'name': name,
+                            'ok': False, 'summary': res['summary'][:120]})
+                        msgs.append({'role': 'tool', 'tool_call_id': cid,
+                                     'content': _tool_result_content(res)})
+                        continue
+                    if parse_err:
+                        res = {'ok': False, 'code': 'E_BAD_ARGS',
+                               'summary': '没有执行：%s。请按工具 schema 重新生成参数后再调用。' % parse_err}
+                        ev({'type': 'tool_start', 'id': cid, 'name': name, 'args': {}})
+                        ev({'type': 'tool_result', 'id': cid, 'name': name,
+                            'ok': False, 'summary': res['summary'][:120]})
+                        msgs.append({'role': 'tool', 'tool_call_id': cid,
+                                     'content': _tool_result_content(res)})
+                        continue
                     # v219：tool_describe 是元工具，只回 schema 并激活，不走业务路由/确认/前端动作卡。
                     if name == tcatalog.DESCRIBE_TOOL_NAME:
+                        # 后台白名单模式下连同插件工具一起检索，取回后可解锁调用
+                        pool = (list(AGENT_TOOLS) + list(extra_all)) if bg_restrict else AGENT_TOOLS
                         dres = tcatalog.describe_result(
-                            AGENT_TOOLS, args.get('names'), str(args.get('query') or ''))
+                            pool, args.get('names'), str(args.get('query') or ''))
                         for an in (dres.get('activated') or []):
                             activated.add(str(an))
-                        msgs.append({'role': 'tool', 'tool_call_id': call.get('id') or name,
+                        msgs.append({'role': 'tool', 'tool_call_id': cid,
                                      'content': _tool_result_content(dres)})
                         continue
                     # 兜底：模型若直接发起了未预激活的真实调用，照常执行，并在后续轮保留其 schema。
                     activated.add(name)
-                    ev({'type': 'tool_start', 'id': call.get('id') or name, 'name': name, 'args': args})
-                    res = self._run_tool(name, args, target)
-                    ev({'type': 'tool_result', 'id': call.get('id') or name, 'name': name,
+                    ev({'type': 'tool_start', 'id': cid, 'name': name, 'args': args})
+                    try:
+                        res = self._run_tool(name, args, target)
+                    except Exception as ex:
+                        _dbg('[agent] tool %s raised %r' % (name, ex))
+                        res = {'ok': False, 'code': 'E_TOOL_EXC',
+                               'summary': '工具执行出错：%s' % str(ex)[:160]}
+                    if not isinstance(res, dict):
+                        res = {'ok': bool(res), 'summary': str(res)[:200]}
+                    ev({'type': 'tool_result', 'id': cid, 'name': name,
                         'ok': bool(res.get('ok')), 'summary': str(res.get('summary') or '')[:120]})
-                    msgs.append({'role': 'tool', 'tool_call_id': call.get('id') or name,
+                    msgs.append({'role': 'tool', 'tool_call_id': cid,
                                  'content': _tool_result_content(res)})
             say('这一步有点绕，我先停一下。你告诉我先做哪件，我再接着弄。')
         except Exception as e:
             import urllib.error
             if isinstance(e, urllib.error.HTTPError):
-                detail = ''
-                try:
-                    detail = e.read().decode('utf-8', 'replace')[:200]
-                except Exception:
-                    pass
+                detail = _http_error_text(e, 200)
                 hint = {401: '密钥不对', 403: '没有权限', 404: '地址或模型名不对',
                         429: '太频繁或额度用完了'}.get(e.code, '')
                 msg = f'HTTP {e.code!s} {hint!s} {detail!s}'.strip()[:240]
@@ -7084,7 +7538,8 @@ class Api:
                 m2['err'] = msg[:120]
                 self._agent_bg_say('（定时任务没跑成：%s）' % msg[:80], m2, ok=False)
             else:
-                self._emit('window.__chatErr && window.__chatErr(%s)' % json.dumps(msg), target)
+                self._emit('window.__chatErr && window.__chatErr(%s, %s)'
+                           % (json.dumps(msg), json.dumps(req_id or '')), target)
         finally:
             if bg:
                 self._bg_busy = False
@@ -7206,6 +7661,12 @@ class Api:
             return
         self._quitting = True
         _QUITTING = True
+        ev = getattr(self, '_focus_watch_stop', None)
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
         self._quit_stage = 'tray'
         _life('quit-begin', from_closed=from_closed)
         try:
@@ -8113,7 +8574,7 @@ def main():
     if app_api._dsvc is not None:
         try:
             app_api._study_hub = study_hub.StudyHub(app_api._dsvc, _app_dir())
-            _dbg('[study] 学习平台 API / MCP 已挂载，token=%s' % app_api._study_hub.token[:6] + '…')
+            _dbg('[study] 学习平台 API / MCP 已挂载')
         except Exception as e:
             _dbg('[study] 学习平台接口初始化失败 %r' % (e,))
     port = static_server.start_local_server(BASE, logger=_dbg,
@@ -8234,6 +8695,7 @@ def main():
         _dbg('on_start: done')
 
     threading.Thread(target=on_start, daemon=True).start()
+    app_api._start_focus_watch()
     if not os.environ.get('WHALEPET_NO_CT'):
         threading.Thread(target=clickthrough_loop, args=(app_api,), daemon=True).start()
     else:

@@ -57,16 +57,19 @@ def test_backend_injects_volatile_context_at_user_tail():
     assert bg[0]["content"] == "SYS\n\nTAIL"
 
 
-def test_workers_inject_plugin_and_pool_hint_into_tail():
+def test_workers_put_stable_context_in_system_and_keep_user_history_untouched():
     src = (BASE / "main.py").read_text(encoding="utf-8")
-    assert "self._inject_tail_context(messages, self._plugin_briefing(no_tools=True))" in src
-    assert "self._inject_system_block(msgs, self._plugin_briefing())" not in src
-    assert "rules += '\\n' + hint" not in src
+    assert "self._inject_system_block(messages, self._plugin_briefing(no_tools=True))" in src
+    assert "self._inject_system_block(msgs, '\\n\\n'.join(stable_blocks))" in src
+    assert "self._inject_tail_context(messages, self._plugin_briefing" not in src
+    assert "self._inject_tail_context(msgs, '\\n\\n'.join(tail_blocks))" not in src
     assert "self._inject_system_prefix(msgs, tcatalog.STABLE_AGENT_RULES)" in src
-    assert "self._inject_tail_context(msgs, '\\n\\n'.join(tail_blocks))" in src
+    # v276：工具清单不按每轮 tool_tag 变，也不在单轮中途因 activated 变形
+    assert "base_filtered = list(AGENT_TOOLS)" in src
+    assert "payload['tools'] = list(fixed_tools)" in src
 
 
-def test_agent_worker_request_keeps_frontend_system_untouched_and_tail_on_user(monkeypatch):
+def test_agent_worker_request_keeps_frontend_system_and_history_intact(monkeypatch):
     import tool_catalog as tc
 
     api = main.Api.__new__(main.Api)
@@ -96,8 +99,7 @@ def test_agent_worker_request_keeps_frontend_system_untouched_and_tail_on_user(m
     req_msgs = captured[0]['messages']
     sys = req_msgs[0]['content']
     assert sys.startswith(tc.STABLE_AGENT_RULES)
-    assert sys.endswith('PERSONA_SYS')
-    assert 'DYN' not in sys and 'PLUGIN_BRIEF' not in sys
-    user = req_msgs[-1]['content']
-    assert user.startswith('帮我记个待办') and 'DYN' in user
-    assert 'PLUGIN_BRIEF' in user and 'tool_describe' in user
+    assert 'PERSONA_SYS' in sys
+    assert 'PLUGIN_BRIEF' in sys and 'tool_describe' in sys
+    # 旧 user 消息原封不动，插件简报不再拼到本轮 user 尾部
+    assert req_msgs[-1]['content'] == '帮我记个待办\n\n[系统附带·本轮上下文]\nDYN'

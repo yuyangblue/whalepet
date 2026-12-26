@@ -664,6 +664,64 @@ class DomainStore:
         finally:
             db.close()
 
+    def domain_versions(self, names=None):
+        """一次连接读多个域的当前版本，供跨进程同步轮询用。"""
+        db = self._conn()
+        try:
+            if names is None:
+                rows = db.execute("SELECT domain,version FROM domain_meta").fetchall()
+                return {r["domain"]: int(r["version"] or 0) for r in rows}
+            keys = [str(n) for n in names]
+            out = {k: 0 for k in keys}
+            if not keys:
+                return out
+            marks = ",".join("?" for _ in keys)
+            rows = db.execute(
+                "SELECT domain,version FROM domain_meta WHERE domain IN (%s)" % marks,
+                keys,
+            ).fetchall()
+            for r in rows:
+                out[r["domain"]] = int(r["version"] or 0)
+            return out
+        finally:
+            db.close()
+
+    def read_domain_versioned(self, name, default=None):
+        """在同一读事务里同时取域数据与版本，返回 (value, version)。
+
+        跨进程轮询时，若版本和内容分两次读，中间可能被别的进程写入，
+        导致「旧内容配新版本」或「新内容配旧版本」；WAL 读事务保证一致。
+        """
+        spec = SPECS.get(str(name or ""))
+        if spec is None:
+            return default, 0
+        db = self._conn()
+        try:
+            db.execute("BEGIN")
+            meta = self._meta(db, spec.name)
+            rows = db.execute(
+                "SELECT record_id,payload FROM domain_records WHERE domain=? ORDER BY ord,record_id",
+                (spec.name,),
+            ).fetchall()
+            db.commit()
+        finally:
+            db.close()
+        values = []
+        for row in rows:
+            try:
+                values.append(json.loads(row["payload"]))
+            except Exception:
+                continue
+        if spec.kind == "blob":
+            value = values[0].get("v") if values and isinstance(values[0], dict) else default
+        elif spec.kind == "list":
+            value = values
+        else:
+            value = {}
+            for row, item in zip(rows, values):
+                value[row["record_id"]] = item
+        return value, int((meta or {}).get("version") or 0)
+
     def replace_domain(self, name, value, source="domain_service", action="", note="", bump=False):
         """按域整块替换（一个事务），bump=True 时域版本 +1。"""
         spec = SPECS.get(str(name or ""))

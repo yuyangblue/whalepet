@@ -5,7 +5,10 @@ import TodoForm from './TodoForm.vue'
 import FocusReview from './FocusReview.vue'
 import TodayList from './TodayList.vue'
 import WeekPop from './WeekPop.vue'
+import { initImageLightbox } from './lightbox'
 import { waitForBridge } from './bridge'
+
+initImageLightbox()
 import type { ChatActions, ChatFile, ChatSurfaceState } from './types'
 
 const host = document.getElementById('chatMount')

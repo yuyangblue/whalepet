@@ -2,6 +2,7 @@
 import { $, $$, esc, ICON, emptyHtml } from './dom.js';
 import { S, ymd, setToken, planLabel, todoDateTime } from './state.js';
 import { refresh } from './api.js';
+import { collectHistory } from './history_data.js';
 
 export function askToken() {
   modal(`<h3>需要本机 token</h3>
@@ -74,8 +75,11 @@ export function askToken() {
     ];
     $('#stats').innerHTML = cards.map((c, idx) =>
       `<div class="stat ${c.c}" style="--i:${idx}" data-go="${c.go}" role="button" tabindex="0" title="点击查看${esc(c.k)}" aria-label="点击查看${esc(c.k)}"><span class="stat-ico">${ICON(c.i)}</span><div class="k">${c.k}</div><div class="v">${c.v}${c.u ? `<small>${c.u}</small>` : ''}</div></div>`).join('');
+    let hsTotal = 0;
+    try { hsTotal = collectHistory(S, { includeToday: true }).totalItems || 0; } catch (e) { hsTotal = 0; }
     const badges = {
       review: rp.dueCount || '', todo: todos.length || '', checkin: cksDone + '/' + cks.length,
+      history: hsTotal || '',
       mistake: mkDue || '', focus: focus.mins ? focus.mins + '′' : '', plan: ''
     };
     Object.keys(badges).forEach(k => { const e = $('#nav-' + k); if (e) e.textContent = badges[k]; });
