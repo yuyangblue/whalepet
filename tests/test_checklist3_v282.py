@@ -24,7 +24,7 @@ def test_mind_tidy_ui_and_api_are_wired():
     for element in ('mindTidyNow', 'mindTidyFreq', 'mindTidyUndo', 'mindTidyChanges', 'mindTidyStat'):
         assert ('id="%s"' % element) in html, element
     assert 'white-space:pre-wrap' in html
-    assert 'app.js?b=337' in html
+    assert 'app.js?b=340' in html
 
 
 def test_mind_tidy_apply_tracks_changes_and_undo_snapshot():

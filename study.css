@@ -284,7 +284,8 @@ input[type="date"],input[type="time"]{font-size:13px}
 .item .ops{display:flex;flex:none;align-self:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
 .plan-body,.mk-body{cursor:pointer;border-radius:10px;padding:2px 4px;margin:-2px -4px;transition:background .15s}
 .plan-body:hover,.mk-body:hover{background:rgba(168,216,240,.28)}
-.mk-why{margin-top:3px;font-size:13px}
+.mk-why{margin-top:3px;font-size:13.5px;line-height:1.65}
+.mk-card .t{font-size:16px;line-height:1.6}
 
 /* 学习计划：便签 + 和纸胶带 + 丝带日期 */
 .page-review .card:first-child{background:linear-gradient(180deg,var(--paper-2) 0%,var(--paper-3) 100%)}
@@ -705,10 +706,15 @@ input[type="date"],input[type="time"]{font-size:13px}
 .spread-page{position:relative;padding:11px 18px 12px;min-width:0}
 .spread-page.left{padding-left:4px;padding-right:22px}
 .spread-page.right{padding-left:22px;padding-right:4px}
-.spread-page .mk-section-t{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-display);font-size:15px;color:var(--page-accent-2);margin-bottom:6px}
+.spread-page .mk-section-t{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-display);font-size:16px;color:var(--page-accent-2);margin-bottom:6px}
 .spread-page .mk-section-t .ico{width:16px;height:16px}
 .mk-detail-hero{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 10px;padding:7px 10px;border-radius:11px;background:var(--paper-3);border:1px dashed var(--line);font-size:13px;color:var(--ink-2)}
-.mk-detail-block{border:1px solid var(--line-2);border-radius:13px 16px 14px 17px;padding:12px 14px;background:var(--paper-3);margin-bottom:12px}
+.mk-detail-block{border:1px solid var(--line-2);border-radius:13px 16px 14px 17px;padding:12px 14px;background:var(--paper-3);margin-bottom:12px;font-size:14.5px;line-height:1.8;word-break:break-word}
+.mk-md p{margin:0 0 8px}.mk-md p:last-child{margin-bottom:0}
+.mk-md-list{margin:2px 0 8px;padding-left:22px}.mk-md-list li{margin:2px 0}
+.mk-md-h{font-weight:800;color:var(--deep-2);margin:4px 0 6px}
+.mk-code{font-family:ui-monospace,Consolas,monospace;background:rgba(59,94,168,.08);padding:1px 5px;border-radius:6px;font-size:.92em}
+.mk-codeblock{white-space:pre-wrap;margin:6px 0 8px}
 .mk-detail-block b{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--ink-2);margin-bottom:5px}
 .mk-detail-block .mk-q{font-size:14px;line-height:1.8;white-space:pre-wrap;word-break:break-word;color:var(--ink)}
 .mk-detail-tags{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 12px}

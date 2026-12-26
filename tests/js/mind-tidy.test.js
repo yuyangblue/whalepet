@@ -23,7 +23,7 @@ function makeRuntime() {
     renderMindTidy() { ctx.renders++; }
   };
   vm.createContext(ctx);
-  vm.runInContext(code + '\nthis.mindTidyRule = mindTidyRule; this.mindTidyFreq = mindTidyFreq; this.mindTidySetFreq = mindTidySetFreq;', ctx);
+  vm.runInContext(code + '\nthis.mindTidyRule = mindTidyRule; this.mindTidyFreq = mindTidyFreq; this.mindTidySetFreq = mindTidySetFreq; this.ensureMindTidyAuto = ensureMindTidyAuto;', ctx);
   return ctx;
 }
 
@@ -50,6 +50,21 @@ test('记忆整理频率：周/关切换更新同一规则', () => {
   assert.equal(ctx.mindTidyFreq(), 'off');
   assert.ok(ctx.saved >= 2);
   assert.ok(ctx.renders >= 2);
+});
+
+test('自动整理启动自愈：缺失/停用/周规则都恢复为每天 03:30', () => {
+  const ctx = makeRuntime();
+  ctx.DB.sched.push({ id: 'old', title: '记忆整理', kind: 'weekly', time: '16:00',
+                      enabled: false, action: 'say', op: 'mindtidy', quiet: false, days: [1] });
+  assert.equal(ctx.ensureMindTidyAuto(), 1);
+  const rule = ctx.DB.sched.find(x => x.title === '记忆整理');
+  assert.equal(rule.kind, 'daily');
+  assert.equal(rule.time, '03:30');
+  assert.equal(rule.enabled, true);
+  assert.equal(rule.action, 'local');
+  assert.equal(rule.quiet, true);
+  assert.equal(rule.days, undefined);
+  assert.equal(ctx.ensureMindTidyAuto(), 0);
 });
 
 const undoStart = appSrc.indexOf('  function mindTidyUndo() {');

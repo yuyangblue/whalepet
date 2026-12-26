@@ -33,8 +33,8 @@ class MistakeOpsMixin:
         label = mistake_kind_label(kind)
         tags = mistake_tags(op.get('tags') if op.get('tags') is not None else op.get('tag'))
         tk = today_key()
-        m = {'id': new_id('mk'), 'subject': subject, 'kind': kind, 'text': text[:200],
-             'why': str(op.get('why') or '').strip()[:120],
+        m = {'id': new_id('mk'), 'subject': subject, 'kind': kind, 'text': text[:4000],
+             'why': str(op.get('why') or '').strip()[:4000],
              'category': category, 'tags': tags, 'stage': 0, 'hits': 0,
              'at': datetime.now().isoformat(timespec='milliseconds'),
              'next': mistake_next(0, tk)}
@@ -60,9 +60,9 @@ class MistakeOpsMixin:
             if not text:
                 msg = '内容不能空着'
                 return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
-            m['text'] = text[:200]
+            m['text'] = text[:4000]
         if 'why' in op:
-            m['why'] = str(op.get('why') or '').strip()[:120]
+            m['why'] = str(op.get('why') or '').strip()[:4000]
         if 'subject' in op:
             m['subject'] = str(op.get('subject') or '').strip()[:12] or '未分类'
         raw_kind = op.get('item_kind') if op.get('item_kind') is not None else op.get('type')

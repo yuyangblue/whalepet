@@ -662,28 +662,23 @@
                 <label class="cfgrow">系统通知<input id="compSysNotify" type="checkbox"></label>
                 <label class="cfgrow">聊天内导入课表<input id="jwglCardToggle" type="checkbox"></label>
                 <div class="cfghint" id="compHint">普通：自然陪着，会不时主动搭话、关心你。</div>
-                <div class="cfgsec-h">性格<em>跟她说一句，她自己也会改</em></div>
+                <div class="cfgsec-h">性格<em>内核不可改；其余她自己决定和调整</em></div>
                 <div class="perso" id="persoBox">
                   <div class="perso-core" id="persoCore" title="内核层写死，不可改"></div>
-                  <label class="cfgrow">怎么称呼你<input id="persoNick" maxlength="12" placeholder="鱼汤"></label>
-                  <label class="cfgrow">语气<select id="persoTone">
+                  <label class="cfgrow">她怎么称呼你<input id="persoNick" maxlength="12" placeholder="还没定" readonly title="由她自主决定"></label>
+                  <label class="cfgrow">她现在的语气<select id="persoTone" disabled title="由她自主调整">
                     <option value="warm">黏人一点</option>
                     <option value="calm">平和不卖萌</option>
                     <option value="cool">干脆少废话</option>
                   </select></label>
-                  <label class="cfgrow">撒娇程度<select id="persoCling">
+                  <label class="cfgrow">她现在的撒娇程度<select id="persoCling" disabled title="由她自主调整">
                     <option value="2">常常</option>
                     <option value="1">偶尔</option>
                     <option value="0">从不</option>
                   </select></label>
-                  <label class="cfgrow full">她的人设<textarea id="persoExtra" maxlength="200" rows="2" placeholder="例如：你其实怕生，但会硬拉着我去操场散步"></textarea></label>
-                  <div class="cfgbtns">
-                    <button id="persoSave" type="button">保存</button>
-                    <button id="persoUndo" class="ghostb" type="button">撤回上次改动</button>
-                    <button id="persoReset" class="ghostb" type="button">恢复默认</button>
-                  </div>
+                  <label class="cfgrow full">她给自己定的性格小传<textarea id="persoExtra" maxlength="300" rows="2" readonly title="由她自主调整，会随相处逐步丰富"></textarea></label>
                   <div class="cfghint" id="persoAffinity"></div>
-                  <div class="cfghint" id="persoHint">现在是：叫「鱼汤」，黏人一点，偶尔撒娇</div>
+                  <div class="cfghint" id="persoHint">她的内核不可改，表达方式会在后台按你们的相处自己调整。</div>
                 </div>
               </section>
               <section class="cfg-g" id="cfgGModel" data-g="model">
@@ -971,7 +966,7 @@
 <script src="pure.js?b=32"></script>
 <script src="webui/chat-view.js?b=34"></script>
 <script src="data.js?b=1"></script>
-<script src="app.js?b=337"></script>
+<script src="app.js?b=340"></script>
 </body>
 </html>
 

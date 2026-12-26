@@ -653,7 +653,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v282'
+APP_VERSION = 'v286'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -965,6 +965,20 @@ AGENT_TOOLS += [
             'tags': {'type': 'array', 'items': {'type': 'string'},
                      'description': '标签（可选，最多 8 个），如 ["极限","易错"]'}},
             'required': ['text']}}},
+    {'type': 'function', 'function': {
+        'name': 'mistake_update',
+        'description': '修改一条错题或疑惑的文本、错因、科目、类型、分类或标签，保留原有复习进度；id 从 mistake_list 获取。',
+        'parameters': {'type': 'object', 'properties': {
+            'id': {'type': 'string', 'description': '错题/疑惑 id'},
+            'subject': {'type': 'string', 'description': '科目，比如 离散数学 / 线代'},
+            'text': {'type': 'string', 'description': '题目/错处，或疑惑内容'},
+            'why': {'type': 'string', 'description': '错因/正确思路，或疑问/卡点'},
+            'kind': {'type': 'string', 'enum': ['mistake', 'doubt'],
+                     'description': 'mistake=错题，doubt=疑惑'},
+            'category': {'type': 'string', 'description': '分类，如 概念/计算/审题/思路/公式/其他；空串=清空'},
+            'tags': {'type': 'array', 'items': {'type': 'string'},
+                     'description': '标签数组，最多 8 个；[]=清空'}},
+            'required': ['id']}}},
     {'type': 'function', 'function': {
         'name': 'mistake_list',
         'description': ('看错题与疑惑本：一共几条、错题/疑惑各多少、今天该过几条、记住几条。'
@@ -3503,7 +3517,7 @@ class Api:
     LEARN_TOOLS = {
         'todo_add', 'todo_update', 'todo_done', 'todo_entry_add', 'todo_entry_toggle',
         'todo_entry_delete', 'checkin_add', 'checkin_mark', 'countdown_add',
-        'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_delete',
+        'plan_apply', 'reminder_add', 'week_mark', 'mistake_add', 'mistake_update', 'mistake_delete',
         'mistake_check', 'mistake_week', 'memory_delete', 'memory_update',
         'sprint_start', 'sprint_day', 'sprint_check',
     }
@@ -4070,6 +4084,8 @@ class Api:
                         if k == 'kind':
                             if name.startswith('schedule_'):
                                 op['sched_kind'] = v
+                            elif name.startswith('mistake_'):
+                                op['item_kind'] = v
                             continue
                         if k == 'op_id':
                             continue
@@ -4080,11 +4096,13 @@ class Api:
 
     def _learn_apply_op(self, kind, args, oid):
         op = {'op_id': oid, 'kind': kind}
+        if kind in ('mistake_add', 'mistake_update') and args.get('kind') not in (None, ''):
+            op['item_kind'] = args.get('kind')
         for k in ('text', 'name', 'date', 'at', 'clear_at', 'keyword', 'id', 'entry_id', 'minutes',
                   'blocks', 'task', 'from', 'to', 'day', 'study_min', 'play_min', 'topics',
                   'mode', 'messages', 'source',
                   'title', 'start', 'end', 'daily', 'why', 'sid', 'active', 'done',
-                  'subject', 'chapter', 'priority', 'items',
+                  'subject', 'chapter', 'priority', 'items', 'category', 'tags', 'item_kind',
                   'plan_id', 'planId', 'stage_id', 'feedback', 'stages'):
             v = args.get(k)
             if v not in (None, ''):
@@ -4093,6 +4111,11 @@ class Api:
         for k in ('note', 'plan'):
             if k in args and args.get(k) is not None:
                 op[k] = args.get(k)
+        # 错题分类/标签允许用空串/空数组清空，同样不能被通用空值过滤吞掉。
+        if kind in ('mistake_add', 'mistake_update'):
+            for k in ('category', 'tags', 'item_kind'):
+                if k in args and args.get(k) is not None:
+                    op[k] = args.get(k)
         return self.learn_apply(op)
 
     def update_hitmask(self, m):
@@ -5943,19 +5966,37 @@ class Api:
         threading.Thread(target=self._agent_worker, args=(messages or [], base, key, model, cfg, True, meta2), daemon=True).start()
         return {'ok': True, 'run_id': rid, 'attempt': attempt}
 
+    @staticmethod
+    def _chat_ssl_context():
+        """兼容部分代理/老证书链的“certificate key too weak”，但仍校验证书。"""
+        try:
+            import ssl
+            ctx = ssl.create_default_context()
+            try:
+                ctx.set_ciphers('DEFAULT@SECLEVEL=1')
+            except ssl.SSLError:
+                pass
+            return ctx
+        except Exception:
+            return None
+
     def _post_chat(self, url, key, payload, timeout=90):
         '''Chat Completions 请求：对限流/5xx/网络超时做有限退避重试，其余错误原样抛出。'''
         import socket
         import urllib.error
         import urllib.request
         body = json.dumps(payload).encode('utf-8')
+        ssl_ctx = self._chat_ssl_context() if str(url).lower().startswith('https://') else None
         attempts = 3
         last = None
         for attempt in range(attempts):
             req = urllib.request.Request(url, data=body, method='POST', headers={
                 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
+                kwargs = {'timeout': timeout}
+                if ssl_ctx is not None:
+                    kwargs['context'] = ssl_ctx
+                with urllib.request.urlopen(req, **kwargs) as r:
                     return json.loads(r.read().decode('utf-8', 'replace'))
             except urllib.error.HTTPError as e:
                 last = e

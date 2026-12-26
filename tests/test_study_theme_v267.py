@@ -13,7 +13,7 @@ def test_study_theme_assets():
     js = '\n'.join((BASE / 'study.js').read_text(encoding='utf-8') for _ in [0]) + '\n' + '\n'.join(
         p.read_text(encoding='utf-8') for p in sorted((BASE / 'study').rglob('*.js')))
     spec = (BASE / 'whalepet.spec').read_text(encoding='utf-8')
-    assert 'theme.css?v=1' in html and 'study.css?v=18' in html and 'study/main.js?v=20' in html
+    assert 'theme.css?v=1' in html and 'study.css?v=19' in html and 'study/main.js?v=21' in html
     assert 'theme.css' in spec and '(str(BASE / "study"), "study")' in spec
     # 色板 / 字体 / 暗色方案
     for token in ('#FBF6EC', '#FFFDF8', '#22335C', '#3B5EA8', '#A8D8F0', '#F2A0AE', '#F6D98B', '#A8E0D0'):

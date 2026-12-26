@@ -3,6 +3,7 @@ import { $, $$, esc, ICON, emptyHtml } from '../dom.js';
 import { S, mistakeKind, mistakeKindLabel, mistakeCategory, mistakeTags } from '../state.js';
 import { apply, refresh } from '../api.js';
 import { toast, modal, closeModal } from '../ui.js';
+import { mdInline, mdBlock } from '../md.js';
 
 let SUBJECT = '';     // 错题/疑惑科目筛选
 let MK_KIND = '';     // ''=全部, mistake=错题, doubt=疑惑
@@ -45,7 +46,7 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
         <datalist id="mk-cat-list">${mkCatOptions('')}</datalist>
         <input id="mk-tags" style="width:230px" placeholder="标签，逗号分隔（如 极限,易错）">
       </div>
-      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}填了分类/标签后可按它们筛选，点条目可看详情、编辑。</div></div>`;
+      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}填了分类/标签后可按它们筛选，点条目可看详情、编辑。内容支持 Markdown（**粗体**、`代码`、- 列表），多行可在详情编辑里写。</div></div>`;
     html += `<div class="card"><h2>错题与疑惑 <span class="hint">${nMis} 道错题 · ${nDou} 条疑惑在复习 · ${nArch} 道已记住${filtering ? ' · 当前筛出 ' + list.length + ' 条' : ''}</span></h2>
       <div class="chips"><span class="chip${!MK_KIND ? ' on' : ''}" data-kind="">全部</span><span class="chip${MK_KIND === 'mistake' ? ' on' : ''}" data-kind="mistake">错题 ${nMis}</span><span class="chip${MK_KIND === 'doubt' ? ' on' : ''}" data-kind="doubt">疑惑 ${nDou}</span></div>
       <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">科目</span><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部</span>${subjects.map(s =>
@@ -59,8 +60,8 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
       return `<div class="item mk-card mk-tone-${idx % 5}${m.archived ? ' done' : ''}">
         <div class="body mk-body" data-op="mk-open" data-id="${esc(m.id)}" role="button" tabindex="0" title="点开看详情">
           <span class="mk-sticker">${ICON(kind === 'doubt' ? 'shell' : 'starfish')}</span>
-          <div class="t">${esc(m.text)}</div>
-          ${m.why ? `<div class="muted mk-why">${esc(m.why)}</div>` : ''}
+          <div class="t">${mdInline(m.text)}</div>
+          ${m.why ? `<div class="muted mk-why">${mdInline(m.why)}</div>` : ''}
           <div class="meta"><span class="tag${kind === 'doubt' ? ' warn' : ''}">${label}</span><span class="tag">${esc(m.subject)}</span>
             <span class="tag cat">${esc(mistakeCategory(m))}</span>
             ${m.archived ? '<span class="tag ok">已记住</span>' : `<span class="tag${m.due ? ' warn' : ''}">${ICON('bell')}${m.due ? '今天该过' : (m.next ? m.next + ' 再过' : '待排')}</span>`}
@@ -130,12 +131,12 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
       <div class="spread-book">
         <section class="spread-page left">
           <div class="mk-section-t">${ICON(kind === 'doubt' ? 'shell' : 'starfish')}${kind === 'doubt' ? '疑惑内容' : '题目 / 错处'}</div>
-          <div class="mk-detail-block">${esc(m.text || '')}</div>
+          <div class="mk-detail-block mk-md">${mdBlock(m.text || '')}</div>
           <div class="field"><label>标签</label><div class="mk-detail-tags">${tags.length ? tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('') : '<span class="muted">暂无标签</span>'}</div></div>
         </section>
         <section class="spread-page right">
           <div class="mk-section-t">${ICON('magic')}${kind === 'doubt' ? '疑问 / 卡点' : '错因 / 正确思路'}</div>
-          <div class="mk-detail-block${m.why ? '' : ' muted'}">${m.why ? esc(m.why) : '还没写'}</div>
+          <div class="mk-detail-block mk-md${m.why ? '' : ' muted'}">${m.why ? mdBlock(m.why) : '还没写'}</div>
           <div class="field"><label>复习进度</label><div class="mk-detail-progress"><span>第 ${Number(m.stage) || 0} 档</span><span>过了 ${Number(m.hits) || 0} 次</span>${m.next ? `<span>下次 ${esc(m.next)}</span>` : ''}${m.at ? `<span>记于 ${esc(String(m.at).slice(0, 10))}</span>` : ''}${m.lastAt ? `<span>上次 ${esc(String(m.lastAt).replace('T', ' ').slice(0, 16))}</span>` : ''}</div></div>
         </section>
       </div>

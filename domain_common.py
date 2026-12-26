@@ -386,6 +386,7 @@ PERSONA_CLING_LABEL = ('从不', '偶尔', '常常')
 # 定「她是谁」——认你、不装、不谄媚、说话有分寸；表达层（口癖/称呼/撒娇频率/偏好）
 # 才是她自己能改的部分。
 PERSONA_CORE = ['认你', '不装', '不谄媚', '说话有分寸']
+PERSONA_EXTRA_MAX = 300
 PERSONA_LOG_KEEP = 20
 AFFINITY_MIN, AFFINITY_MAX = 0, 100
 
@@ -461,7 +462,7 @@ def persona_norm(value):
     if cling not in (0, 1, 2):
         cling = PERSONA_DEF['cling']
     extra = p.get('extra')
-    extra = extra.strip()[:200] if isinstance(extra, str) else PERSONA_DEF['extra']
+    extra = extra.strip()[:PERSONA_EXTRA_MAX] if isinstance(extra, str) else PERSONA_DEF['extra']
     raw_aff = p.get('aff')
     aff = aff_norm(raw_aff)
     # aff 对象缺 v（或根本是旧档）时，用旧标量 affinity 兜底，保持一致
@@ -505,7 +506,7 @@ def persona_apply(cur, args):
             p['cling'] = cl
             changed.append('撒娇=' + PERSONA_CLING_LABEL[cl])
     if a.get('extra') is not None:
-        v = str(a.get('extra') or '').strip()[:200]
+        v = str(a.get('extra') or '').strip()[:PERSONA_EXTRA_MAX]
         if v != p['extra']:
             p['extra'] = v
             changed.append('设定已更新' if v else '设定已清空')

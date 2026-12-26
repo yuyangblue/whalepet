@@ -120,7 +120,7 @@ applies_to: 糯米 v266 及以上
 `study_checkin_focus`（`id` 或 `keyword`）开始「打卡专注模式」：正计时、绑定这个打卡习惯；结束后 `study_focus_end`（可带 `feedback` 反馈）再 `study_focus_decide(action="done")` 会给今天打卡（已打过也不重复加天，但会把本轮专注秒数 `focusSec` 和 `feedback` 写进当天 `notes`）；`action="later"` 则只记专注时长不打卡。界面「详情」弹窗可改习惯详情、提醒时间、写今日打卡详情、补卡、查看/修改每一天的历史打卡详情，也可直接「进入专注」。
 
 **错题与疑惑**：`study_mistake_list` / `study_mistake_detail`（`id`）/ `study_mistake_add`（`subject` / `text` / `why` / `kind` / `category` / `tags`）/ `study_mistake_update`（`id` + 要改的字段，保留复习进度）/ `study_mistake_review` / `study_mistake_delete`
-`kind` 区分两类：`mistake`（做错的题，默认）或 `doubt`（没弄懂的疑惑）。两类共用同一本，按 1/3/7/15/30 天间隔复习；`category` 是分类（单选，如 概念/计算/审题/思路/公式/记忆/其他，可自定义，空=未分类），`tags` 是标签数组（最多 8 个、每个 ≤12 字，如 `["极限","易错"]`）。
+`kind` 区分两类：`mistake`（做错的题，默认）或 `doubt`（没弄懂的疑惑）。两类共用同一本，按 1/3/7/15/30 天间隔复习；`category` 是分类（单选，如 概念/计算/审题/思路/公式/记忆/其他，可自定义，空=未分类），`tags` 是标签数组（最多 8 个、每个 ≤12 字，如 `["极限","易错"]`）；`text`/`why` 支持 Markdown（粗体、斜体、行内代码、列表、代码块）。
 `study_mistake_list` 可按 `kind`、`subject`、`category`、`tag`、`q`（关键词）、`due:true` 筛选，返回每条 `kind`/`kindLabel`/`category`/`tags` 和 `counts`（各类数量）；`study_mistake_detail` 返回完整字段与进度（`stage/hits/at/lastAt/updatedAt`）。老数据没有 `kind` 一律按错题、没有分类按「未分类」、没有标签按 `[]`。界面点条目可看详情/编辑/过一遍/删；支持按类型、科目、分类、标签筛选。
 
 **专注**：`study_focus_status` / `start` / `pause` / `resume` / `end` / `cancel` / `recall` / `result_save` / `decide`

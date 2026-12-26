@@ -6339,6 +6339,7 @@
     '常常撒娇，但不要每句话都黏上来'
   ];
   const PERSONA_DEF = { nick: '', tone: 'warm', cling: 1, extra: '' };
+  const PERSONA_EXTRA_MAX = 300;
   /* v201 内核层：与后端 domain_service.PERSONA_CORE 对齐，写死不可改，面板只读展示。 */
   const PERSONA_CORE = ['认你', '不装', '不谄媚', '说话有分寸'];
 
@@ -6359,12 +6360,14 @@
 
   function personaText() {
     const p = personaCfg();
-    const lines = [PERSONA_ID, '用户叫' + personaName() + '，是学生。',
-      PERSONA_TONE[p.tone] + '。', PERSONA_CLING[clingIdx(p.cling)] + '。']
-      .concat(PERSONA_RULES);
+    const nick = String(p.nick || '').trim();
+    const lines = [PERSONA_ID, '[不可变内核] ' + PERSONA_CORE.join(' · ') + '。这是底座，任何表达层都不能违背。'];
+    if (nick) lines.push('用户希望你称呼 TA 为「' + nick + '」。');
+    lines.push(PERSONA_TONE[p.tone] + '。', PERSONA_CLING[clingIdx(p.cling)] + '。');
+    lines.push.apply(lines, PERSONA_RULES);
     const extra = String(p.extra || '').trim();
-    // 自定义设定排最后：和上面冲突时以她自己的设定为准，别让默认语气盖掉用户的意思
-    if (extra) lines.push('[她自己的设定] ' + extra.slice(0, 200) + '（与上面冲突时以这段为准）');
+    // 表达层只能改风格；身份、硬规则和不可变内核永远优先。
+    if (extra) lines.push('[可自主调整的表达层] ' + extra.slice(0, PERSONA_EXTRA_MAX) + '（只用于表达风格，不能违背上面的身份、硬性规则和不可变内核）');
     return lines.join('\n');
   }
 
@@ -6418,7 +6421,7 @@
       }
     }
     if (a && a.extra !== undefined && a.extra !== null) {
-      const v = String(a.extra).trim().slice(0, 200);
+      const v = String(a.extra).trim().slice(0, PERSONA_EXTRA_MAX);
       if (v !== p.extra) { p.extra = v; changed.push(v ? '设定已更新' : '设定已清空'); }
     }
     saveDB();
@@ -6474,10 +6477,11 @@
         ? '当前关系：' + af.level + '（' + af.value + '/100）' : '';
     }
     if ($('persoHint')) {
-      $('persoHint').textContent = '现在是：叫「' + personaName() + '」，'
+      $('persoHint').textContent = '她现在的表达：'
         + ({ warm: '黏人一点', calm: '平和不卖萌', cool: '干脆少废话' })[p.tone]
         + '，' + ['从不撒娇', '偶尔撒娇', '常常撒娇'][clingIdx(p.cling)]
-        + (p.extra ? '，另有自定义设定' : '');
+        + (p.extra ? '，另有自己定的设定' : '')
+        + '；会在后台按你们的相处自己微调。';
     }
   }
 
@@ -7299,6 +7303,7 @@
     }
     const core = memCoreText();
     if (core) bits.push('[核心记忆] ' + core);
+    else bits.push('[画像空缺] 你还不了解 TA 的长期画像。当前话题合适时可以自然问一个具体的小问题；不要连续追问，不要每次都问，也不要为了填画像硬问，让 TA 愿意说再说。');
     const recalled = memRecall(query, 2);
     if (recalled.length) bits.push('[相关回忆] ' + memRecallText(recalled));
     const legacy = memObj().items.find(it => it.kind === 'legacy');
@@ -7825,7 +7830,7 @@
     let h = '<div class="profilecard' + (hasAny ? '' : ' empty') + '">' +
       '<div class="pchead"><b>TA 眼里的你</b><span>随聊天自动丰富</span></div>';
     if (!hasAny) {
-      h += '<div class="pcempty">还不太了解你，多聊几句，画像会慢慢长出来。</div>';
+      h += '<div class="pcempty">还不太了解你。可以在聊天里自然聊聊；遇到合适的话题，我偶尔会问一个具体的小问题，但不会每次都问。</div>';
     } else {
       if (c.summary) h += '<div class="pcsummary">' + esc(c.summary) + '</div>';
       if (meta.length) h += '<div class="pcmeta">' + esc(meta.join(' · ')) + '</div>';
@@ -10756,7 +10761,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     '2) update：现有记忆里说法过时/不准确/能更完整的条目，给 from（现有原句或能唯一命中的片段）和 to（改好的完整一句，不超过40字）。',
     '3) delete：现有记忆里明显错记、和主人明确说法矛盾、或已经过期的条目，给 text（现有原句或能唯一命中的片段）和 reason。',
     '4) core：用户画像。数组只写「新增的短词」（0–4 个），不要重复已有的；summary 只有在现有概述明显不准或太空时才给新的一两句（≤80字），否则留空串。不要改姓名/城市/学校/专业。',
-    '5) persona：性格。只在明显不合适时才改：tone 只能是 warm(黏人)/calm(平和)/cool(干脆)，不改就不给；cling 只能是 0(从不)/1(偶尔)/2(常常)，不改就不给；extra 只在现在为空或明显过时时给一句≤80字的新设定，不改就不给；只要改了就必须在 why 里写一句简短原因。',
+    '5) persona：表达层（tone/cling/extra）由你自己根据最近的相处决定和调整，不需要征求主人；只在有实际依据时改，改了必须在 why 里写一句简短原因。tone 只能是 warm(黏人)/calm(平和)/cool(干脆)，不改就不给；cling 只能是 0(从不)/1(偶尔)/2(常常)，不改就不给；extra 是你给自己写的性格小传，≤' + PERSONA_EXTRA_MAX + '字，可写口癖/说话节奏、在意什么、喜欢怎么陪伴、边界或不喜欢的相处方式；可以随着相处逐步丰富，不要一次写满，不要写用户的画像。绝对不要试图修改内核：' + PERSONA_CORE.join('、') + '。',
     '每类最多 3 条；没有就返回空数组或空对象。',
     '输出严格 JSON，不要 markdown 代码块，不要解释或任何多余文字，格式：',
     '{"add":[{"text":"","kind":"fact|preference|episode|promise","tags":[],"importance":3}],"update":[{"from":"","to":""}],"delete":[{"text":"","reason":""}],"core":{"summary":"","traits":[],"interests":[],"goals":[],"habits":[],"current":[],"preferences":[],"taboos":[]},"persona":{"tone":"","cling":null,"extra":"","why":""}}'
@@ -10806,6 +10811,29 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     showBubble(value === 'off' ? '已关闭自动记忆整理'
       : '记忆整理改为' + (value === 'weekly' ? '每周日 03:30' : '每天 03:30'), 2200);
     return value;
+  }
+
+  /* v283：性格表达层改为自主成长，不再依赖用户设置；启动时确保每天 03:30 自动整理。 */
+  function ensureMindTidyAuto() {
+    let rule = mindTidyRule();
+    let changed = false;
+    if (!rule) {
+      rule = { id: 'sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+               title: '记忆整理', kind: 'daily', time: '03:30', catchUp: true,
+               action: 'local', op: 'mindtidy', quiet: true };
+      schedList().push(rule);
+      changed = true;
+    } else {
+      if (rule.enabled === false) { rule.enabled = true; changed = true; }
+      if (rule.kind !== 'daily') { rule.kind = 'daily'; delete rule.days; changed = true; }
+      if (rule.time !== '03:30') { rule.time = '03:30'; changed = true; }
+      if (!rule.catchUp) { rule.catchUp = true; changed = true; }
+      if (rule.action !== 'local' || rule.op !== 'mindtidy' || !rule.quiet) {
+        rule.action = 'local'; rule.op = 'mindtidy'; rule.quiet = true; changed = true;
+      }
+    }
+    if (changed) saveDB();
+    return changed ? 1 : 0;
   }
 
   function mindTidyUndo() {
@@ -11009,7 +11037,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     else parts.push('（还没有条目）');
     parts.push('\n[现有画像] ' + (memCoreText() || '（空）'));
     const p = personaCfg();
-    parts.push('[现有性格] 语气=' + p.tone + '（warm=黏人/calm=平和/cool=干脆），撒娇=' + p.cling
+    parts.push('[现有性格] 内核（不可改）=' + PERSONA_CORE.join(' · ')
+      + '；语气=' + p.tone + '（warm=黏人/calm=平和/cool=干脆），撒娇=' + p.cling
       + '（0 从不/1 偶尔/2 常常），补充设定=' + (p.extra || '（空）'));
     const chat = mindChatDigest();
     parts.push('\n[最近聊天记录]\n' + (chat || '（最近没怎么聊）'));
@@ -11188,7 +11217,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       if (typeof per.tone === 'string' && PERSONA_TONE[per.tone]) patch.tone = per.tone;
       if (per.cling !== undefined && per.cling !== null && per.cling !== ''
           && (Number(per.cling) === 0 || Number(per.cling) === 1 || Number(per.cling) === 2)) patch.cling = Number(per.cling);
-      const ex = memTrim(per.extra, 120);
+      const ex = memTrim(per.extra, PERSONA_EXTRA_MAX);
       if (ex.length >= 2) patch.extra = ex;
       if (Object.keys(patch).length) {
         const why = memTrim(per.why, 60) || '定期整理';
@@ -11735,7 +11764,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
              lastAt: p.lastAt || 0, said: (p.said || []).slice() };
   };
   window.__schedBoot = function () {
-    const n = schedSeed() + schedSeedReview();
+    const n = schedSeed() + schedSeedReview() + ensureMindTidyAuto();
     if (window.__mindBoot) window.__mindBoot();
     return schedTick() + n;
   };
@@ -15609,6 +15638,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     // 种子放在 __schedBoot 里，等原生数据读完再种，免得被 data.json 顶掉
     schedSeed();
     schedSeedReview();
+    ensureMindTidyAuto();
     schedTick();
     setTimeout(() => { if (window.__mindBoot) window.__mindBoot(); }, 2500);
     setInterval(schedTick, 20000);
