@@ -1,8 +1,8 @@
 {
-  "version": "v197",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/v197/whalepet-v197.zip",
-  "sha256": "26e4608097bbe4b9c509ec9490ad09462c4cd7e7a270fee2d7b978e2a6a48fb2",
-  "size": 20104432,
-  "notes": "三处旧入口收口：专注业务搬Python(focus_live域)、旧日期选择器与流式DOM回退删除、独立窗专注同步及时化；旧桥退役",
-  "released": "2026-12-15"
+  "version": "v281",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/v281/whalepet-v281.zip",
+  "sha256": "a054dd31a4269d5562ae26cff9c2acb0e4d697891ee7f764280775de167d6870",
+  "size": 27235270,
+  "notes": "v281：完成学习平台体验与工程交付收口。本次发布同步包含 v198-v281 累积更新，涵盖专注保存并完成任务、课表周网格、记忆/性格定期整理、聊天思考模式、时光手账、日程校验、一键诊断包、CI 与发布链修复。",
+  "released": "2026-12-26"
 }
