@@ -7,7 +7,7 @@ import { toast, modal, closeModal } from '../ui.js';
   function renderAI() {
     const base = S.apiBase || ('http://127.0.0.1:' + (S.port || 18761));
     let html = `<div class="card"><h2>接口与 AI 接入</h2>
-      <div class="contract-hero"><span class="contract-seal">${ICON('whale')}</span><div><b>鲸鱼娘的魔法契约书</b><span>把本机接口交给值得信赖的 AI 伙伴，一起照看星海手账。</span></div></div>
+      <div class="contract-hero"><span class="contract-seal">${ICON('whale')}</span><div><b>糯米的魔法契约书</b><span>把本机接口交给值得信赖的 AI 伙伴，一起照看星海手账。</span></div></div>
       <p class="muted">学习平台和桌宠共用同一份数据。桌宠的模型可以只做简单提醒和陪伴（读「今日提醒」即可），不用根据笔记生成整份计划；所有功能也都能通过本机 REST / MCP 接口读写。</p>
       <div class="field" style="margin-top:12px"><label>MCP 地址（支持 MCP 的客户端直接挂这个）</label><div class="code">${esc(base)}/mcp</div></div>
       <div class="field"><label>本机 token（请求头 X-Study-Token，重置后旧的立即失效）</label><div class="code">${esc(getToken())}</div></div>

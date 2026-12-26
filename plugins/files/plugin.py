@@ -230,7 +230,7 @@ def setup(ctx):
             "text": {"type": "string", "description": "要写的正文"},
             "append": {"type": "boolean", "description": "true=追加到末尾，false/留空=覆盖"}},
         "required": ["path", "text"]}, fs_write)
-    ctx.register_tool("fs_trash", "把文件或目录挪进鲸鱼娘的回收站（不真删，可找回）", {
+    ctx.register_tool("fs_trash", "把文件或目录挪进糯米的回收站（不真删，可找回）", {
         "type": "object", "properties": {
             "path": {"type": "string", "description": "要丢弃的文件/目录绝对路径"}},
         "required": ["path"]}, fs_trash)

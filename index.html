@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>鲸鱼娘</title>
+<title>糯米</title>
 <link rel="stylesheet" href="style.css?b=314"><link rel="icon" href="assets/icon-whale.png?b=3">
 </head>
 <body>
@@ -42,7 +42,7 @@
     <aside id="cwNav" aria-label="功能导航">
       <div class="cw-brand">
         <span class="cw-av" aria-hidden="true"><img src="assets/icon-whale.png?b=3" alt=""></span>
-        <div><b>鲸鱼娘</b><em>学习 · 记录 · 工具</em></div>
+        <div><b>糯米</b><em>学习 · 记录 · 工具</em></div>
       </div>
       <nav class="cw-list">
         <button class="cw-item on" type="button" data-cw="chat">聊天</button>
@@ -221,7 +221,7 @@
         <div id="moreMenu" class="drawer">
           <!-- 抽屉头：角色小图 + 一张会自己更新的便签（下一节课 / 最近倒数日） -->
           <div class="drz-head">
-            <span class="drz-pet"><img src="assets/theme_0.png" alt="鲸鱼娘"></span>
+            <span class="drz-pet"><img src="assets/theme_0.png" alt="糯米"></span>
             <button class="drz-note" data-sub="course" id="drzNote">
               <i class="drz-clip"></i>
               <span class="drz-note-tag" id="drzNoteTag">便签</span>
@@ -357,7 +357,7 @@
                   </div>
                   <div class="cssteps" aria-hidden="true"><span>① 点左边按钮</span><span>② 在窗口里登录一次</span><span>③ 回来看预览，点保存</span></div>
                   <div class="cslogin-tip" id="csLoginTip">弹出窗口登录一次，之后免登录；会自动查询并读取当前学期。</div>
-                  <div class="hint">也可以在浏览器列表页点「导入鲸鱼娘」，或粘贴 / 选文件。</div>
+                  <div class="hint">也可以在浏览器列表页点「导入糯米」，或粘贴 / 选文件。</div>
                   <div class="csweek">
                     <label class="csfield">第 1 周周一<input id="csWeek1" type="date" placeholder="2026-09-07"></label>
                     <label class="csfield csnow">本周是第<input id="csWeekNow" type="number" min="1" max="30" step="1">周</label>
@@ -446,6 +446,22 @@
               <button class="pp-btn" id="mindSave">保存记事本</button>
               <button class="ghostb" id="mindReload">重新读取</button>
             </div>
+            <div class="mind-tidy">
+              <div class="mind-head">
+                <b>记忆整理</b>
+                <span class="mind-n" id="mindTidyStat">—</span>
+              </div>
+              <div class="mind-row">
+                <button class="pp-btn" id="mindTidyNow" type="button">立即整理</button>
+                <select id="mindTidyFreq" class="mini" title="自动整理频率">
+                  <option value="daily">每天 03:30</option>
+                  <option value="weekly">每周日 03:30</option>
+                  <option value="off">关闭自动整理</option>
+                </select>
+                <button class="ghostb" id="mindTidyUndo" type="button" disabled>撤销本次整理</button>
+              </div>
+              <div id="mindTidyChanges" class="hint mind-tidy-log" style="white-space:pre-wrap">还没有整理记录</div>
+            </div>
             <div class="mind-goals-h"><b>在追的目标</b><span>它会照着这些自己找活干</span></div>
             <div id="mindGoals" class="mind-goals"></div>
             <div class="addrow">
@@ -524,7 +540,7 @@
           <div class="sub" data-sub="update">
             <button class="subback" data-back="1">‹ 返回</button>
             <div class="updhead">
-              <b>鲸鱼娘 <span id="updVer">—</span></b>
+              <b>糯米 <span id="updVer">—</span></b>
               <span class="updwhere" id="updWhere">—</span>
             </div>
             <div class="updrow">
@@ -597,7 +613,7 @@
           <div id="chatHead">
             <span class="ch-av" aria-hidden="true"><img src="assets/icon-whale.png?b=3" alt=""></span>
             <div class="ch-id">
-              <b id="chatWho">鲸鱼娘</b>
+              <b id="chatWho">糯米</b>
               <em class="ch-state"><i id="chDot"></i><span id="chState">在线</span></em>
             </div>
             <div class="ch-acts">
@@ -953,9 +969,9 @@
 <script src="assets/vendor/motions.js?b=3"></script>
 <script src="assets/vendor/expressions.js"></script>
 <script src="pure.js?b=32"></script>
-<script src="webui/chat-view.js?b=33"></script>
+<script src="webui/chat-view.js?b=34"></script>
 <script src="data.js?b=1"></script>
-<script src="app.js?b=335"></script>
+<script src="app.js?b=337"></script>
 </body>
 </html>
 

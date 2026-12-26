@@ -176,7 +176,7 @@
   function friendlyNetworkError(msg) {
     var raw = String(msg == null ? '' : msg);
     if (/10061|积极拒绝|ConnectionRefusedError|Connection refused/i.test(raw)) {
-      return '连接被拒绝（WinError 10061）：通常是本机代理（如 127.0.0.1:7897）没开、网络服务不可用，或桌宠本地后端刚退出。请先启动代理/恢复网络并确认鲸鱼娘仍在运行；请求内容没有丢，可稍后重试。原始错误：' + raw.slice(0, 220);
+      return '连接被拒绝（WinError 10061）：通常是本机代理（如 127.0.0.1:7897）没开、网络服务不可用，或桌宠本地后端刚退出。请先启动代理/恢复网络并确认糯米仍在运行；请求内容没有丢，可稍后重试。原始错误：' + raw.slice(0, 220);
     }
     if (/timed out|timeout/i.test(raw)) {
       return '网络超时：接口或代理响应太慢，稍后重试；若一直出现请检查代理设置。原始错误：' + raw.slice(0, 220);

@@ -4437,8 +4437,8 @@
     const totalMin = days.reduce((s, x) => s + x.min, 0);
     const totalCk = days.reduce((s, x) => s + x.ck, 0);
     const totalTodo = days.reduce((s, x) => s + x.todo, 0);
-    const lines = ['---', 'title: 鲸鱼娘学习周报 ' + a + ' ~ ' + b, 'date: ' + todayKey(),
-      'tags: [鲸鱼娘, 学习周报]', '---', '', '# 学习周报 · ' + a.replace(/-/g, '/') + ' — ' + b.replace(/-/g, '/'), '',
+    const lines = ['---', 'title: 糯米学习周报 ' + a + ' ~ ' + b, 'date: ' + todayKey(),
+      'tags: [糯米, 学习周报]', '---', '', '# 学习周报 · ' + a.replace(/-/g, '/') + ' — ' + b.replace(/-/g, '/'), '',
       '- 专注分钟：' + totalMin, '- 打卡次数：' + totalCk, '- 完成待办：' + totalTodo,
       '- 专注轮次：' + rounds.length, ''];
     days.forEach(x => {
@@ -4452,7 +4452,7 @@
       lines.push('- ' + r.d.slice(5).replace('-', '/') + ' · ' + (r.todo || '自由专注') + ' · ' + (r.min || 0) + ' 分钟'
         + (r.recall ? '：' + r.recall : ''));
     });
-    lines.push('', '> 由鲸鱼娘导出。', '');
+    lines.push('', '> 由糯米导出。', '');
     return lines.join('\n');
   }
   function exportWeekly() {
@@ -4460,7 +4460,7 @@
       const kind = wkMode === 'term' ? 'term' : 'month';
       const md = window.__periodMd(kind, 0, '');
       const d = window.__periodDigest(kind, 0);
-      const name = '鲸鱼娘-' + (kind === 'term' ? '学期复盘' : '月度复盘') + '-' + ymd(new Date()) + '.md';
+      const name = '糯米-' + (kind === 'term' ? '学期复盘' : '月度复盘') + '-' + ymd(new Date()) + '.md';
       const ok = saveTextFile(name, md, 'text/markdown');
       const msg = $('wkMsg');
       if (msg) msg.textContent = ok ? ('导出好了：' + name + '（' + (d.start || '') + ' ~ ' + (d.end || '') + '）') : '导出没成功';
@@ -4469,7 +4469,7 @@
     }
     const mon = weekStartAt(wkOffset);
     const d = new Date(mon); const end = new Date(mon); end.setDate(mon.getDate() + 6);
-    const name = '鲸鱼娘-学习周报-' + ymd(mon) + '-' + ymd(end) + '.md';
+    const name = '糯米-学习周报-' + ymd(mon) + '-' + ymd(end) + '.md';
     const ok = saveTextFile(name, weekMarkdown(wkOffset), 'text/markdown');
     const msg = $('wkMsg');
     if (msg) msg.textContent = ok ? '导出好了：' + name + '（放进 Obsidian 库即可）' : '导出没成功';
@@ -4546,7 +4546,7 @@
     const rows = Array.isArray(chatRows) ? chatRows : chatAll();
     const ats = rows.map(m => String(m.at || '')).filter(Boolean).sort();
     const o = {
-      v: 2, at: new Date().toISOString(), app: '鲸鱼娘',
+      v: 2, at: new Date().toISOString(), app: '糯米',
       week1: DB.week1 || '', courses: DB.courses || [], todos: DB.todos || [],
       dues: DB.dues || [], focus: DB.focus || [], ckTasks: DB.ckTasks || [],
       doneDays: DB.doneDays || {}, rest: DB.rest || {},
@@ -4567,7 +4567,7 @@
     const d = new Date(), stamp = ymd(d);
     const done = rows => {
       const txt = backupText(rows);
-      const ok = saveTextFile('鲸鱼娘-数据备份-' + stamp + '.json', txt, 'application/json');
+      const ok = saveTextFile('糯米-数据备份-' + stamp + '.json', txt, 'application/json');
       const n = rows ? rows.length : chatAll().length;
       const s = '备份好了：课程 ' + (DB.courses || []).length + ' 门 · 待办 '
         + (DB.todos || []).length + ' 条 · 专注 ' + (DB.focus || []).length + ' 轮 · 聊天 ' + n + ' 条';
@@ -5751,7 +5751,7 @@
     const a = api();
     if (!a || typeof a.update_pick !== 'function' || updBusy) return;
     updBusy = true;
-    updMsg('挑一个 鲸鱼娘便携版.zip…');
+    updMsg('挑一个更新包 zip…');
     Promise.resolve(a.update_pick()).then(path => {
       if (!path) { updBusy = false; updMsg('没选文件'); return; }
       updMsg('正在检查这个包…');
@@ -5937,12 +5937,25 @@
       memApplyText(memTa.value, true);
       showBubble('记事本存好了', 1400);
     });
+    const tidyFreq = $('mindTidyFreq');
+    if (tidyFreq) tidyFreq.addEventListener('change', () => mindTidySetFreq(tidyFreq.value));
     if (menu) menu.addEventListener('click', e => {
       const b = e.target.closest('[data-sub]');
       if (b) subShow(b.dataset.sub);
     });
     if (body) body.addEventListener('click', e => {
       if (e.target.closest('[data-back]')) { subShow(''); return; }
+      if (e.target.closest('#mindTidyNow')) {
+        const ok = mindTidy(true);
+        renderMindTidy();
+        showBubble(ok ? '开始整理记忆…' : '现在整理不了，稍后再试', 2000);
+        return;
+      }
+      if (e.target.closest('#mindTidyUndo')) {
+        const r = mindTidyUndo();
+        showBubble(r.ok ? '已撤销本次整理' : ('撤销失败：' + (r.err || '原因不明')), 2600);
+        return;
+      }
       const apBtn = e.target.closest('[data-ap]');
       if (apBtn) { doApprove(apBtn.dataset.ap, apBtn.classList.contains('ap-yes')); return; }
       const tog = e.target.closest('[data-stog]');
@@ -6306,7 +6319,7 @@
      骨架写死：身份 + 情绪标签那四条硬规则——表情联动靠标签，改不得。
      外圈四项可改：称呼 / 语气 / 撒娇程度 / 她自己的设定，存在 DB.persona。
      面板里能手动改，也可以直接在对话里跟她说一句，她自己调（persona_set 工具）。 */
-  const PERSONA_ID = '你是「鲸鱼娘」，住在用户桌面上的小小鲸鱼娘桌宠，不是 AI 助手。';
+  const PERSONA_ID = '你是「糯米」，住在用户桌面上的小小糯米桌宠，不是 AI 助手。';
   const PERSONA_RULES = [
     '硬性要求：',
     '1. 长度不设限：该说清楚就说完，别为了短把话截断。保持口语，可以换行分段，但不要 markdown、不要分点编号、不要旁白和括号解释。',
@@ -6508,7 +6521,7 @@
     });
     if ($('persoReset')) $('persoReset').addEventListener('click', () => {
       personaApply({ nick: '', tone: 'warm', cling: 1, extra: '' });
-      showBubble('回到默认的鲸鱼娘了', 2200);
+      showBubble('回到默认的糯米了', 2200);
     });
     if ($('persoUndo')) $('persoUndo').addEventListener('click', () => {
       try {
@@ -7173,7 +7186,7 @@
     const v = window.__chatView;
     if (!v || !v.available) {
       if (log) log.innerHTML = '<div class="chat-empty"><b>聊天界面没载入</b>'
-        + '<p>重启一次鲸鱼娘；前端资源从包内 webui 目录加载。</p></div>';
+        + '<p>重启一次糯米；前端资源从包内 webui 目录加载。</p></div>';
       return Promise.resolve();
     }
     return v.setState(payload);
@@ -7585,7 +7598,7 @@
   }
 
   const MEM_EXTRACT_PROMPT = [
-    '你在为桌宠「鲸鱼娘」整理长期记忆。',
+    '你在为桌宠「糯米」整理长期记忆。',
     '只提取用户明确说过、以后仍然有用的事实：稳定偏好、禁忌、正在做的事、约定、重要日期。',
     '不要推断，不要编造；不要记录寒暄、一次性情绪、助手自己说的话。',
     '每条必须带 evidence：从用户原话里逐字摘出的短句，不能改写；找不到原句就不要输出这条。',
@@ -8169,7 +8182,7 @@
   function greetPrompt(kind) {
     const d = new Date();
     const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
-    let head = '你是鲸鱼娘，用户的桌宠。';
+    let head = '你是糯米，用户的桌宠。';
     try {
       head = personaBundleText('')
         + memoryPromptSection(kind === 'morning' ? '早安问候 ' : '晚安问候 ', { fallback: true });
@@ -8221,7 +8234,7 @@
     try {
       const ret = a.agent_bg([{ role: 'system', content: greetPrompt(kind) }], chatCfg(), {
         title: kind === 'morning' ? '早安问候' : '晚安问候',
-        notifyTitle: '鲸鱼娘',
+        notifyTitle: '糯米',
         maxMsgs: 1,
         greetKind: kind,
         run_id: 'greet:' + kind + ':' + day,
@@ -8568,7 +8581,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     },
     week_save(a) {
       const r = window.__wkReviewSave(a && a.offset, (a && a.progress) || '', (a && a.advice) || '');
-      return { ok: !!r.ok, summary: r.ok ? '导出好了（' + r.bytes + ' 字），下载里找「鲸鱼娘-周复盘-…md」'
+      return { ok: !!r.ok, summary: r.ok ? '导出好了（' + r.bytes + ' 字），下载里找「糯米-周复盘-…md」'
         : '导出没成功，稍后再试', data: { bytes: r.bytes } };
     },
     month_digest(a) {
@@ -9144,7 +9157,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       try { showBubble(text, hold); } catch (e) { /* ignore */ }
       try { petReact('alert'); } catch (e) { /* ignore */ }
       const sysOn = !!(DB.notify && DB.notify.sysNotify);
-      if (sysOn) { try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) { /* ignore */ } }
+      if (sysOn) { try { notify('糯米', text.slice(0, 90)); } catch (e) { /* ignore */ } }
       return { ok: true, summary: (lv === 'urgent' ? '紧急提醒：' : '提醒了：') + text.slice(0, 24),
                data: { level: lv, sysNotify: sysOn } };
     },
@@ -10735,8 +10748,9 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   /* v280：定期记忆/性格整理（#7）——不用任何工具，只把最近聊天、学习记录和现有记忆/性格
      交给模型，让它像整理手账一样输出一份 JSON 补丁；本地再安全地合并进记忆/画像/性格。 */
   const MIND_TIDY_PROMPT = [
-    '你是桌宠「鲸鱼娘」。现在是夜里没人打扰的时候，你在整理自己的手账：把最近聊天和学习记录里真正值得长期记住的东西，整理进你的长期记忆、画像和性格设定。',
+    '你是桌宠「糯米」。现在是夜里没人打扰的时候，你在整理自己的手账：把最近聊天和学习记录里真正值得长期记住的东西，整理进你的长期记忆、画像和性格设定。',
     '这件事不用任何工具，也不能查新数据——下面给你的材料就是全部依据；没有把握的宁可不写，绝不编造。',
+    '整理画像和性格时要综合下面所有材料，不要只看聊天：长期记忆、现有画像/性格、最近聊天、学习记录、在追目标、本周学习总结。',
     '只做这几类事，其余一律不动：',
     '1) add：聊天或学习记录里明确说过、反复出现、以后还有用的稳定事实、偏好、正在做的事、约定。不要记寒暄、一次性情绪、你自己说的话。',
     '2) update：现有记忆里说法过时/不准确/能更完整的条目，给 from（现有原句或能唯一命中的片段）和 to（改好的完整一句，不超过40字）。',
@@ -10753,6 +10767,105 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   function mindTidyState() {
     if (!DB.mindTidy || typeof DB.mindTidy !== 'object') DB.mindTidy = {};
     return DB.mindTidy;
+  }
+
+  /* ---- v282：记忆整理透明化（实现清单 #9） ---- */
+  function mindTidyRule() {
+    const list = schedList();
+    return list.filter(r => r && (r.op === 'mindtidy' || r.title === '记忆整理'))[0] || null;
+  }
+
+  function mindTidyFreq() {
+    const rule = mindTidyRule();
+    if (!rule || rule.enabled === false) return 'off';
+    return rule.kind === 'weekly' ? 'weekly' : 'daily';
+  }
+
+  function mindTidySetFreq(mode) {
+    const value = mode === 'weekly' ? 'weekly' : (mode === 'off' ? 'off' : 'daily');
+    let rule = mindTidyRule();
+    if (!rule) {
+      rule = { id: 'sc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+               title: '记忆整理', kind: 'daily', time: '03:30', catchUp: true,
+               action: 'local', op: 'mindtidy', quiet: true };
+      schedList().push(rule);
+    }
+    rule.enabled = value !== 'off';
+    if (value !== 'off') {
+      rule.kind = value === 'weekly' ? 'weekly' : 'daily';
+      rule.time = '03:30';
+      rule.catchUp = true;
+      rule.action = 'local';
+      rule.op = 'mindtidy';
+      rule.quiet = true;
+      if (value === 'weekly') rule.days = [7]; else delete rule.days;
+    }
+    saveDB();
+    try { renderTasks(); } catch (e) { /* ignore */ }
+    renderMindTidy();
+    showBubble(value === 'off' ? '已关闭自动记忆整理'
+      : '记忆整理改为' + (value === 'weekly' ? '每周日 03:30' : '每天 03:30'), 2200);
+    return value;
+  }
+
+  function mindTidyUndo() {
+    const st = mindTidyState();
+    const snap = st.undo;
+    if (!snap || st.undone) return { ok: false, err: '没有可撤销的整理' };
+    try {
+      memSyncSeq++;
+      if (snap.mem && typeof snap.mem === 'object') DB.mem = JSON.parse(JSON.stringify(snap.mem));
+      if (typeof snap.memFile === 'string') DB.memFile = snap.memFile;
+      memWriteFile();
+      saveDB();
+      renderMemo();
+      try { renderMind(); } catch (e) { /* ignore */ }
+      if (snap.persona) personaApply(Object.assign({}, snap.persona), false,
+        { why: '撤销记忆整理', silent: true });
+      st.undone = true;
+      st.undoAt = Date.now();
+      saveDB();
+      renderMindTidy();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, err: String((e && e.message) || e).slice(0, 80) };
+    }
+  }
+
+  function renderMindTidy() {
+    const st = mindTidyState();
+    const freq = mindTidyFreq();
+    const sel = $('mindTidyFreq'), stat = $('mindTidyStat');
+    const box = $('mindTidyChanges'), undo = $('mindTidyUndo');
+    if (sel) sel.value = freq;
+    if (stat) {
+      stat.textContent = freq === 'off' ? '自动整理已关闭'
+        : freq === 'weekly' ? '每周日 03:30' : '每天 03:30';
+    }
+    let head = '';
+    if (st.status === 'running') {
+      head = '正在整理…';
+    } else if (st.status === 'error') {
+      head = '上次整理失败：' + (st.err || '未知错误');
+    } else if (st.status === 'done') {
+      const d = st.at ? new Date(st.at) : null;
+      const when = d ? ymd(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) : '';
+      head = '上次整理 ' + when
+        + ' · 新增' + (Number(st.added) || 0)
+        + ' / 合并' + (Number(st.merged) || 0)
+        + ' / 更新' + (Number(st.updated) || 0)
+        + ' / 删除' + (Number(st.deleted) || 0)
+        + ' / 画像' + (Number(st.core) || 0)
+        + ' / 性格' + (Number(st.persona) || 0);
+      if (st.undone) head += '（已撤销）';
+    } else {
+      head = freq === 'off' ? '自动整理已关闭；仍可点「立即整理」' : '还没整理过';
+    }
+    if (box) {
+      const changes = Array.isArray(st.changes) ? st.changes.slice(0, 20) : [];
+      box.textContent = head + (changes.length ? '\n' + changes.join('\n') : '');
+    }
+    if (undo) undo.disabled = !(st.undo && !st.undone);
   }
 
   /* 最近的聊天记录：按天分组，最多 120 条，每条截断，省 token 又不丢上下文 */
@@ -10772,6 +10885,27 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       });
       return order.map(d => '【' + d + '】\n' + groups[d].join('\n')).join('\n\n');
     } catch (e) { return ''; }
+  }
+
+  /* 第13项：把本周学习报告压成一段，供画像整理参考 */
+  function mindWeekDigest(week) {
+    if (!week || week.ok === false) return '';
+    const parts = [];
+    if (week.total_min != null) {
+      parts.push('合计 ' + (Number(week.total_min) || 0) + ' 分钟（上课 ' + (Number(week.class_min) || 0)
+        + ' + 自述自习 ' + (Number(week.study_min) || 0) + ' + 专注 ' + (Number(week.focus_min) || 0) + '）');
+    }
+    const days = Array.isArray(week.days) ? week.days : [];
+    const rows = days.slice()
+      .sort((x, y) => String(x && x.day || '').localeCompare(String(y && y.day || '')))
+      .map(d => {
+        const topics = Array.isArray(d && d.topics) ? d.topics.filter(Boolean).join('、') : '';
+        const note = String((d && d.note) || '');
+        const content = topics + (note ? ((topics ? '：' : '') + note) : '');
+        return content ? String(d.day || '').slice(5) + ' ' + content.slice(0, 60) : '';
+      }).filter(Boolean);
+    if (rows.length) parts.push('每日内容：' + rows.slice(-5).join('；'));
+    return parts.length ? '本周学习总结：' + parts.join('；') : '';
   }
 
   /* 学习记录摘要：待办、专注、打卡、倒数日、课程、复习计划、冲刺与错题 */
@@ -10854,6 +10988,16 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       try { due = PURE.mistakeDue ? PURE.mistakeDue(DB.mistakes || [], todayKey()).length : 0; } catch (e) { due = 0; }
       lines.push('错题本：共 ' + mk + ' 题' + (due ? '，今日该复习 ' + due + ' 题' : ''));
     }
+    const goals = typeof goalList === 'function' ? goalList().filter(g => g && g.status !== 'done') : [];
+    if (goals.length) {
+      lines.push('在追目标：' + goals.slice(0, 8).map(g => {
+        const steps = Array.isArray(g.steps) ? g.steps : [];
+        const prog = steps.length ? '（' + steps.filter(s => s && s.done).length + '/' + steps.length + ' 步）' : '';
+        return String(g.title || '').slice(0, 50) + prog + (g.why ? '｜' + String(g.why).slice(0, 40) : '');
+      }).join('；'));
+    }
+    const weekText = mindWeekDigest(snap.weekReport);
+    if (weekText) lines.push(weekText);
     return lines.join('\n');
   }
 
@@ -10883,6 +11027,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     st.err = String(reason || 'failed').slice(0, 80);
     st.at = Date.now();
     saveDB();
+    try { renderMindTidy(); } catch (e) { /* ignore */ }
     try { const a0 = api(); if (a0 && a0.log) a0.log('[mindTidy] fail: ' + st.err); } catch (e) { /* ignore */ }
   }
 
@@ -10922,8 +11067,11 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     if (!force && st.day === day && (st.status === 'running' || st.status === 'done')) return 0;
     const tries = (st.day === day ? (Number(st.tries) || 0) : 0) + 1;
     mindTidyBusy = true;
-    DB.mindTidy = { day: day, at: Date.now(), status: 'running', err: '', tries: tries };
+    DB.mindTidy = Object.assign({}, st, {
+      day: day, at: Date.now(), status: 'running', err: '', tries: tries
+    });
     saveDB();
+    try { renderMindTidy(); } catch (e) { /* ignore */ }
     try { if (mindTidyTimer) clearTimeout(mindTidyTimer); } catch (e) {}
     mindTidyTimer = setTimeout(function () {
       mindTidyTimer = 0;
@@ -10933,8 +11081,15 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const snapP = typeof a.learn_snapshot === 'function'
       ? Promise.resolve(a.learn_snapshot()).catch(() => null)
       : Promise.resolve(null);
-    Promise.resolve(snapP).then(function (snap) {
+    const weekP = typeof a.study_weekly === 'function'
+      ? Promise.resolve(a.study_weekly(ymd(weekStart()))).catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([snapP, weekP]).then(function (results) {
+      let snap = results && results[0];
+      const week = results && results[1];
       if (!snap || snap.ok === false) { try { snap = learnSnapshot(); } catch (e) { snap = null; } }
+      snap = snap && typeof snap === 'object' ? snap : {};
+      if (week && week.ok !== false) snap.weekReport = week;
       let sys = '';
       try { sys = MIND_TIDY_PROMPT + '\n\n' + mindTidyMaterial(day, snap); }
       catch (e) { mindTidyFail((e && e.message) || 'build-error'); return; }
@@ -10950,12 +11105,21 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const st0 = mindTidyState();
     const payload = memParseJSON(text);
     if (!payload || typeof payload !== 'object') {
-      DB.mindTidy = { day: st0.day || todayKey(), at: Date.now(), status: 'error', err: 'bad-json', tries: st0.tries || 0 };
+      DB.mindTidy = Object.assign({}, st0, {
+        day: st0.day || todayKey(), at: Date.now(), status: 'error', err: 'bad-json', tries: st0.tries || 0
+      });
       saveDB();
+      try { renderMindTidy(); } catch (e) { /* ignore */ }
       try { const a0 = api(); if (a0 && a0.log) a0.log('[mindTidy] bad-json: ' + String(text || '').slice(0, 140)); } catch (e) { /* ignore */ }
       return { ok: false, reason: 'bad-json' };
     }
     const out = { ok: true, added: 0, merged: 0, updated: 0, deleted: 0, skipped: 0, core: 0, persona: 0 };
+    const undo = {
+      mem: JSON.parse(JSON.stringify(DB.mem || {})),
+      memFile: DB.memFile,
+      persona: Object.assign({}, personaCfg())
+    };
+    const changes = [];
     memSyncSeq++;
     const adds = Array.isArray(payload.add) ? payload.add : (Array.isArray(payload.items) ? payload.items : []);
     adds.slice(0, 5).forEach(x => {
@@ -10968,6 +11132,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         dup.weight = Math.max(Number(dup.weight) || 3, Number(v.weight) || 3);
         dup.confidence = Math.max(Number(dup.confidence) || 0.6, v.confidence);
         out.merged++;
+        changes.push('合并记忆：' + memKey(dup.text).slice(0, 60));
         return;
       }
       const it = memAddItem(v.text, 'tidy');
@@ -10983,13 +11148,17 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         DB.memFile = memNormText(DB.memFile).replace(/\s+$/, '') + '\n- ' + line + '\n';
       }
       out.added++;
+      changes.push('新增记忆：' + line.slice(0, 60));
     });
     const ups = Array.isArray(payload.update) ? payload.update : [];
     ups.slice(0, 5).forEach(x => {
       const from = memKey(x && x.from).slice(0, 80), to = memKey(x && x.to).slice(0, 80);
       if (from.length < 2 || to.length < 2 || from === to) { out.skipped++; return; }
       const r = memUpdateItem(from, to);
-      if (r && r.ok) out.updated++; else out.skipped++;
+      if (r && r.ok) {
+        out.updated++;
+        changes.push('更新记忆：' + from.slice(0, 36) + ' → ' + r.text.slice(0, 48));
+      } else out.skipped++;
     });
     const dels = Array.isArray(payload.delete) ? payload.delete : [];
     dels.slice(0, 5).forEach(x => {
@@ -10998,7 +11167,11 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       const hit = memFindItem(kw, '');
       // 只删能唯一命中的；非原句的模糊片段至少要 4 个字，免得误删
       if (!hit.item || (memKey(hit.item.text) !== kw && kw.length < 4)) { out.skipped++; return; }
-      if (memDeleteItem(hit.item)) out.deleted++; else out.skipped++;
+      const deletedText = hit.item.text;
+      if (memDeleteItem(hit.item)) {
+        out.deleted++;
+        changes.push('删除记忆：' + deletedText.slice(0, 60));
+      } else out.skipped++;
     });
     if (payload.core && typeof payload.core === 'object') {
       const c = payload.core, safe = {};
@@ -11007,6 +11180,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
         if (Array.isArray(c[k])) safe[k] = c[k];
       });
       out.core = memCoreApply({ core: safe }, '', true);
+      if (out.core) changes.push('更新画像：' + out.core + ' 项');
     }
     const per = payload.persona && typeof payload.persona === 'object' ? payload.persona : null;
     if (per) {
@@ -11019,7 +11193,10 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       if (Object.keys(patch).length) {
         const why = memTrim(per.why, 60) || '定期整理';
         const changed = personaApply(patch, false, { why: '整理记忆：' + why, silent: true });
-        if (changed && changed.length) out.persona = changed.length;
+        if (changed && changed.length) {
+          out.persona = changed.length;
+          changes.push('调整性格：' + changed.join('、'));
+        }
       }
     }
     memWriteFile();
@@ -11027,10 +11204,15 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     renderMemo();
     try { renderMind(); } catch (e) { /* ignore */ }
     memMark(true, '', { added: out.added, merged: out.merged, skipped: out.skipped, core: out.core });
+    if (!changes.length) changes.push('这次没有需要修改的内容');
+    const changedTotal = out.added + out.merged + out.updated + out.deleted
+      + Number(out.core || 0) + Number(out.persona || 0);
     DB.mindTidy = { day: st0.day || todayKey(), at: Date.now(), status: 'done', err: '',
                     tries: st0.tries || 0, added: out.added, merged: out.merged,
-                    updated: out.updated, deleted: out.deleted, core: out.core, persona: out.persona };
+                    updated: out.updated, deleted: out.deleted, core: out.core, persona: out.persona,
+                    changes: changes.slice(0, 30), undo: changedTotal ? undo : null, undone: false };
     saveDB();
+    try { renderMindTidy(); } catch (e) { /* ignore */ }
     return out;
   }
 
@@ -11174,7 +11356,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     pushMsg('pet', text);
     chatRender();
     try { showBubble(text, 7000); } catch (e) {}
-    try { notify('鲸鱼娘', text.slice(0, 90)); } catch (e) {}
+    try { notify('糯米', text.slice(0, 90)); } catch (e) {}
     return true;
   }
   function pendingStudyAsk() {
@@ -11417,7 +11599,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       saveDB();
       if (seen === DB.updNew.version) return;    // 同一版只打扰一次
       showBubble('有新版 ' + (d.version || '') + ' 了，去「更多 › 更新」点一键更新', 9000);
-      notify('鲸鱼娘', '有新版 ' + (d.version || '') + '，打开「更多 › 更新」点一键更新');
+      notify('糯米', '有新版 ' + (d.version || '') + '，打开「更多 › 更新」点一键更新');
     }).catch(() => 0);
     return 1;
   }
@@ -11538,6 +11720,14 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   window.__mindTidyNow = function () { return mindTidy(true); };
   window.__mindTidyApply = function (text) { return mindTidyApply(String(text || '')); };
   window.__mindTidyState = function () { return Object.assign({}, mindTidyState()); };
+  window.__mindTidyChanges = function () {
+    const st = mindTidyState();
+    return { status: st.status || '', at: st.at || 0, freq: mindTidyFreq(),
+             changes: Array.isArray(st.changes) ? st.changes.slice() : [],
+             canUndo: !!(st.undo && !st.undone), undone: !!st.undone };
+  };
+  window.__mindTidyUndo = function () { return mindTidyUndo(); };
+  window.__mindTidyFreq = function (mode) { return mindTidySetFreq(mode); };
   window.__proState = function () {
     const p = proDay();
     const mode = companionCfg().mode;
@@ -11635,7 +11825,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       showBubble(plain.replace(/\n{2,}/g, '\n'), 7000);
       const greetKind = meta && meta.greetKind;
       petReact(greetKind === 'morning' ? 'happy' : (greetKind === 'night' ? 'nod' : 'alert'));
-      notify((meta && meta.notifyTitle) || (meta && meta.title) || '鲸鱼娘', plain.slice(0, 60));
+      notify((meta && meta.notifyTitle) || (meta && meta.title) || '糯米', plain.slice(0, 60));
     }
     bumpAffinity(1, 'sched');
   };
@@ -11758,7 +11948,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
   window.__wkReviewSave = function (off, progress, advice) {
     const d = window.__wkDigest(off);
     const md = window.__wkReviewMd(off, progress, advice);
-    const ok = saveTextFile('鲸鱼娘-周复盘-' + String(d.weekStart || todayKey()) + '.md', md, 'text/markdown');
+    const ok = saveTextFile('糯米-周复盘-' + String(d.weekStart || todayKey()) + '.md', md, 'text/markdown');
     return { ok: ok, bytes: md.length, md: md };
   };
 
@@ -11864,7 +12054,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
      现在主副本是 %APPDATA%\WhalePet\memory.md 和 goals.json：
      人能直接用记事本打开、加一行、删一行，下次启动它读回来接着用。 */
   function memHead() {
-    return ['# 鲸鱼娘的记事本', '',
+    return ['# 糯米的记事本', '',
             '> 这个文件它自己会读也会写。想让它记住什么，直接加一行「- 内容」就行。', '',
             '## 记住的事', ''].join('\n');  }
   function memKey(text) {
@@ -12084,6 +12274,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const ta = $('mindMem'), box = $('mindGoals'), cnt = $('mindMemN');
     if (ta && document.activeElement !== ta) ta.value = memNormText(DB.memFile);
     if (cnt) cnt.textContent = memLines(DB.memFile).length + ' 条';
+    renderMindTidy();
     const em0 = $('moreMindS');
     if (em0) em0.textContent = goalList().filter(g => g.status !== 'done').length + ' 个目标';
     if (!box) return;
@@ -12403,7 +12594,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
       chatRender();
       const bubble = String(p.bubble || p.toast || text);
       showBubble(bubble, Number(p.ms) > 0 ? Number(p.ms) : Math.max(7000, Math.min(30000, 2200 + text.length * 55)));
-      try { notify(String(p.title || '鲸鱼娘'), String(p.toast || text).slice(0, 120)); } catch (e) { /* ignore */ }
+      try { notify(String(p.title || '糯米'), String(p.toast || text).slice(0, 120)); } catch (e) { /* ignore */ }
       return 1;
     }
     if (p.kind === 'sticker' && p.sticker) {
@@ -12544,7 +12735,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
              : tag + ' · ' + (name ? name + '：' + text : text));
     showBubble(bubble, 4000);
     // 系统通知受开关控制，默认关；普通消息不进 Windows 通知
-    if (nc.sysNotify) { try { notify('鲸鱼娘', name ? name + '：' + text : text); } catch (e) { /* ignore */ } }
+    if (nc.sysNotify) { try { notify('糯米', name ? name + '：' + text : text); } catch (e) { /* ignore */ } }
   }
   window.__missedSummary = missedSummary;
   window.__notifyState = function () {
@@ -12793,7 +12984,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     return keepAfterReset((DB.chatOld || []).concat(getChat()), reset).filter(m => m && m.text);
   }
   function chatRoleLabel(m) {
-    return m.role === 'user' ? '我' : (m.role === 'err' ? '系统' : '鲸鱼娘');
+    return m.role === 'user' ? '我' : (m.role === 'err' ? '系统' : '糯米');
   }
   function chatHistRows(q) {
     const key = String(q || '').trim().toLowerCase();
@@ -12883,8 +13074,8 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const list = (all || []).slice().sort((a, b) => String(a.at || '') < String(b.at || '') ? -1 : 1);
     const now = new Date();
     const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
-    const lines = ['---', 'title: 鲸鱼娘聊天记录', 'date: ' + stamp, 'tags: [鲸鱼娘, 聊天记录]', '---', '',
-      '# 鲸鱼娘 · 聊天记录', '', '导出时间：' + stamp, ''];
+    const lines = ['---', 'title: 糯米聊天记录', 'date: ' + stamp, 'tags: [糯米, 聊天记录]', '---', '',
+      '# 糯米 · 聊天记录', '', '导出时间：' + stamp, ''];
     let day = '';
     list.forEach(m => {
       const at = String(m.at || '');
@@ -12914,7 +13105,7 @@ memory_update: '改了一条记事本', wardrobe_list: '翻了翻衣柜', pet_dr
     const stamp = todayKey();
     /* 导出给全库：屏幕上只摆了一页，导出的不该只有一页 */
     const go = all => {
-      const ok = saveTextFile('鲸鱼娘-聊天记录-' + stamp + '.md', chatMdFrom(all || chatAll()), 'text/markdown');
+      const ok = saveTextFile('糯米-聊天记录-' + stamp + '.md', chatMdFrom(all || chatAll()), 'text/markdown');
       showBubble(ok ? '导出好了，放到 Obsidian 库里就能看' : '导出没成功，稍后再试', 2400);
       return ok;
     };

@@ -599,6 +599,150 @@ def cursor_path_for_ctx(ctx):
     return Path(appdata) / "WhalePet" / "qq_summary_cursors.json"
 
 
+def archive_path_for_ctx(ctx):
+    settings_path = getattr(getattr(ctx, "host", None), "settings_path", None)
+    if settings_path:
+        return Path(settings_path).parent / "qq_messages.jsonl"
+    appdata = os.environ.get("APPDATA") or str(Path.home())
+    return Path(appdata) / "WhalePet" / "qq_messages.jsonl"
+
+
+class QQMessageArchive:
+    """QQ 实时消息本地留档（append-only JSONL，最多保留最近 2000 条）。
+
+    只归档插件运行后实际收到的新消息，不读取 QQ 本地加密库。
+    """
+
+    VERSION = 1
+    MAX_RECORDS = 2000
+
+    def __init__(self, path, max_records=MAX_RECORDS):
+        self.path = Path(path)
+        self.max_records = max(1, int(max_records or self.MAX_RECORDS))
+        self.lock = threading.RLock()
+        self.records = []
+        self.load()
+
+    def load(self):
+        with self.lock:
+            try:
+                lines = self.path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return
+            except Exception:  # noqa: BLE001
+                return
+            records = []
+            for line in lines[-self.max_records:]:
+                try:
+                    rec = json.loads(line)
+                except Exception:  # noqa: BLE001
+                    continue
+                item = self._normalize(rec)
+                if item:
+                    records.append(item)
+            self.records = records[-self.max_records:]
+
+    @staticmethod
+    def _kind(kind):
+        return "group" if str(kind or "").lower() == "group" else "private"
+
+    def _normalize(self, rec):
+        if not isinstance(rec, dict):
+            return None
+        kind = self._kind(rec.get("kind"))
+        peer_id = str(rec.get("peerId") or "").strip()
+        text = str(rec.get("text") or "").strip()[:400]
+        media = []
+        for item in (rec.get("media") or [])[:6]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not url.startswith(("http://", "https://")) or len(url) > 2000:
+                continue
+            media.append({
+                "url": url,
+                "type": str(item.get("type") or "image"),
+                "sticker": bool(item.get("sticker")),
+                "summary": str(item.get("summary") or "")[:40],
+            })
+        if not peer_id or (not text and not media):
+            return None
+        try:
+            ts = float(rec.get("time") or 0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        return {
+            "time": ts,
+            "kind": kind,
+            "peerId": peer_id,
+            "peerName": str(rec.get("peerName") or peer_id)[:80],
+            "senderId": str(rec.get("senderId") or "")[:40],
+            "senderName": str(rec.get("senderName") or "?")[:80],
+            "msgId": str(rec.get("msgId") or "")[:80],
+            "text": text,
+            "media": media,
+        }
+
+    def append(self, rec):
+        item = self._normalize(rec)
+        if not item:
+            return False
+        with self.lock:
+            # 同一消息重投/重试不重复写。
+            if item.get("msgId"):
+                for old in reversed(self.records[-20:]):
+                    if (old.get("kind") == item["kind"] and old.get("peerId") == item["peerId"]
+                            and old.get("msgId") == item["msgId"]):
+                        return False
+            self.records.append(item)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if len(self.records) > self.max_records:
+                self.records = self.records[-self.max_records:]
+                self._rewrite_locked()
+            else:
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+        return True
+
+    def _rewrite_locked(self):
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            for item in self.records:
+                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+        os.replace(tmp, self.path)
+
+    def count(self):
+        with self.lock:
+            return len(self.records)
+
+    def recent(self, kind, peer_id, limit=15):
+        kind = self._kind(kind)
+        peer_id = str(peer_id or "").strip()
+        limit = max(1, min(200, int(limit or 15)))
+        with self.lock:
+            rows = [dict(x) for x in self.records
+                    if x.get("kind") == kind and x.get("peerId") == peer_id]
+        return rows[-limit:]
+
+    def latest_media(self):
+        with self.lock:
+            for rec in reversed(self.records):
+                for item in reversed(rec.get("media") or []):
+                    if item.get("url"):
+                        out = dict(item)
+                        out["kind"] = rec.get("kind")
+                        out["peerId"] = rec.get("peerId")
+                        out["senderName"] = rec.get("senderName")
+                        out["time"] = rec.get("time")
+                        return out
+        return None
+
+    @staticmethod
+    def format_lines(records):
+        return ["[%s] %s：%s" % (
+            format_qq_time(r.get("time")),
+            str(r.get("senderName") or r.get("peerName") or "?"),
+            str(r.get("text") or "")[:200]) for r in (records or [])]
 def gtk(skey):
     """QQ 空间接口要的 g_tk：skey/p_skey 的经典 hash。"""
     h = 5381
@@ -1126,6 +1270,8 @@ def setup(ctx):
     mute_stat = {}
     # v230：“上次成功总结到哪”的本地水位；与 QQ 官方已读状态完全分离。
     summary_store = QQSummaryCursorStore(cursor_path_for_ctx(ctx))
+    # v282：QQ 实时消息本地留档；只存插件运行后收到的新消息，用于历史接口为空时回退。
+    message_archive = QQMessageArchive(archive_path_for_ctx(ctx))
     # v234：最近在 QQ 里见到的图片 URL（存表情包时没给 source 就用它）和最近会话（发 QQ 表情包时没给 to 就用它）
     recent_images = []
     last_chat = {}
@@ -1266,6 +1412,20 @@ def setup(ctx):
             refresh_group_names()
         gname = group_cache["map"].get(gid, "") if is_group else ""
         label = source_label(mt, gid, uid, sender, gname)
+        try:
+            message_archive.append({
+                "time": qq_msg_time(body) or time.time(),
+                "kind": "group" if is_group else "private",
+                "peerId": gid if is_group else uid,
+                "peerName": gname or label,
+                "senderId": uid,
+                "senderName": str(sender.get("card") or sender.get("nickname") or uid),
+                "msgId": qq_msg_id(body),
+                "text": text,
+                "media": _media_items_of(body),
+            })
+        except Exception:      # noqa: BLE001
+            pass
         ro = bool(conf().get("readOnly", True))
         # 只读模式下 autoReply 强制关，不在值守里接回话
         allow_reply = bool(conf().get("autoReply", False)) and not ro
@@ -1415,12 +1575,24 @@ def setup(ctx):
         except Exception:
             n = 15
         ok, msgs = fetch_history(kind, cid, n)
+        local_lines = QQMessageArchive.format_lines(message_archive.recent(kind, cid, n))
         if not ok:
-            return {"ok": False, "summary": "拉不到历史：%s" % msgs}
+            if local_lines:
+                return {"ok": True, "summary": "协议端历史读不到：%s\n本地实时留档最近 %d 条：\n%s"
+                        % (msgs, len(local_lines), "\n".join(local_lines))}
+            return {"ok": False, "summary": (
+                "拉不到历史：%s\n排查：1) 确认 LLBot 已登录且连接正常；"
+                "2) 私聊先在 QQ 客户端打开该会话；3) 更早历史由协议端读取，读不到时插件会从当前起本地留档。"
+                % msgs)}
         rows = ["%s：%s" % (m.get("name") or "?", str(m.get("text") or "")[:120])
                 for m in msgs[-n:]]
         if not rows:
-            return {"ok": True, "summary": "%s 里没有可读的文字消息" % cid}
+            if local_lines:
+                return {"ok": True, "summary": "%s 协议端暂无历史；以下是本地实时留档最近 %d 条：\n%s\n"
+                        "（本地留档从插件开始接收消息后生效）"
+                        % (cid, len(local_lines), "\n".join(local_lines))}
+            return {"ok": True, "summary": "%s 里暂时没有可读文字消息。若协议端历史为空，"
+                    "请先在 QQ 客户端打开该会话；插件会从当前起本地留档新消息。" % cid}
         return {"ok": True, "summary": "%s 最近 %d 条：\n%s" % (cid, len(rows), "\n".join(rows))}
 
     def tool_summary_new(args):
@@ -1856,20 +2028,30 @@ def setup(ctx):
     def tool_sticker_add(args):
         hub = _sticker_hub()
         src = str(args.get("source") or args.get("url") or args.get("path") or "").strip()
+        src_note = ""
+        latest_media = None
         if not src:
             with recent_lock:
                 src = recent_images[-1] if recent_images else ""
             if not src:
-                return {"ok": False, "summary": "最近没在 QQ 里看到图片；给 source（图片链接/本地路径）或等群里有人发图再存"}
+                latest_media = message_archive.latest_media()
+                if latest_media and latest_media.get("url"):
+                    src = latest_media.get("url")
+                    src_note = "（来自本地 QQ 实时留档）"
+            if not src:
+                return {"ok": False, "summary": "最近没在 QQ 里看到可保存的图片；给 source（图片链接/本地路径），"
+                        "或等群里有人发图；插件会从当前起本地留档实时图片。"}
         meta = {k: args.get(k) for k in ("name", "mood", "tags", "caption", "scene", "category")}
+        if latest_media and not meta.get("name") and latest_media.get("summary"):
+            meta["name"] = latest_media.get("summary")
         try:
             buf, filename = hub.load_image_source(src)
             res = hub.upload_sticker_bytes(buf, filename, meta, _sticker_conf())
         except hub.StickerError as e:
             return {"ok": False, "summary": str(e)}
         item = res.get("item") or {}
-        return {"ok": True, "summary": res.get("message") or ("存进表情包库了：" + str(item.get("name") or "")),
-                "data": {"sticker": item, "duplicate": bool(res.get("duplicate"))}}
+        return {"ok": True, "summary": (res.get("message") or ("存进表情包库了：" + str(item.get("name") or ""))) + src_note,
+                "data": {"sticker": item, "duplicate": bool(res.get("duplicate")), "source": src}}
 
     # 只读模式：不注册发送工具，模型侧连这个工具都看不到
     if not ro:
@@ -1901,7 +2083,7 @@ def setup(ctx):
     ctx.register_tool("qq_groups", "拉 QQ 群列表（群名、群号、人数）", {
         "type": "object", "properties": {"limit": {"type": "integer", "description": "最多几个，默认 60"}},
         "required": []}, tool_groups)
-    ctx.register_tool("qq_history", "拉某个好友或群最近的历史消息；这是普通翻看，不会移动“上次总结”水位", {
+    ctx.register_tool("qq_history", "拉某个好友或群最近的历史消息；协议端历史为空或失败时回退到本地实时留档（插件运行后收到的新消息）；不会移动“上次总结”水位", {
         "type": "object", "properties": {
             "kind": {"type": "string", "enum": ["private", "group"], "description": "私聊还是群"},
             "id": {"type": "string", "description": "QQ 号或群号"},
@@ -1948,8 +2130,8 @@ def setup(ctx):
         }, "required": []}, tool_mute)
     ctx.register_tool("qq_sticker_add", (
         "把一张图存进本机 LLBot 表情包库（以后聊天和 QQ 都能发）。"
-        "用户说「把这张/刚才群里的图存成表情包」时用；source 不填就自动取最近 QQ 里出现的那张图。"
-        "也可以传图片链接或本地路径。"),
+        "用户说「把这张/刚才群里的图存成表情包」时用；source 不填先取最近 QQ 图片，"
+        "内存没有则取本地实时留档的最后一张。也可以传图片链接或本地路径。"),
         {"type": "object", "properties": {
             "source": {"type": "string", "description": "图片链接/本地路径/dataUrl；不填=最近 QQ 图片"},
             "name": {"type": "string", "description": "给表情包起的短名，可空"},

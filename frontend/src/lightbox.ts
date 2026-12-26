@@ -102,7 +102,7 @@ function saveCurrent() {
   const a = document.createElement('a')
   a.href = imgEl.src
   const ext = (imgEl.src.match(/^data:image\/(\w+)/)?.[1] || 'png').replace('jpeg', 'jpg')
-  a.download = `鲸鱼娘图片_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`
+  a.download = `糯米图片_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`
   a.target = '_blank'
   document.body.appendChild(a)
   a.click()

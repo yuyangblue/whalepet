@@ -653,7 +653,7 @@ def _expand_vision_messages(messages, max_images=VISION_MAX_IMAGES, max_turns=VI
     return _vision_expand_impl(messages, _vision_image_data_url, max_images, max_turns)
 
 
-APP_VERSION = 'v281'
+APP_VERSION = 'v282'
 _QUITTING = False       # 正在退出：WebView2 的 ProcessFailed 回调要安静，别再去 Reload
 AGENT_MAX_STEPS = 8
 PLUGIN_HOST = None
@@ -1511,7 +1511,7 @@ def save_state(d):
     except Exception:
         pass
 
-TITLE = '鲸鱼娘'
+TITLE = '糯米'
 _WINDOW = None
 _HWND = 0
 _LOGIN_WINDOW = None
@@ -2914,7 +2914,7 @@ class Api:
         def _mk():
             try:
                 cw = webview.create_window(
-                    '鲸鱼娘 · 聊天', url=url, js_api=self,
+                    TITLE + ' · 聊天', url=url, js_api=self,
                     width=bw, height=bh, min_size=(420, 520),
                     x=bx, y=by,
                     frameless=False, easy_drag=False, resizable=True, on_top=False,
@@ -3884,7 +3884,7 @@ class Api:
             if name == 'mistake_delete':
                 return '删除错题：%s' % str(inner.get('keyword') or '')[:40]
             if name == 'persona_set':
-                return '改一下鲸鱼娘的说话方式'
+                return '改一下' + TITLE + '的说话方式'
             if name == 'week_save':
                 return '保存这周的周报'
             if name == 'inbox_ack':
@@ -6013,10 +6013,10 @@ class Api:
             return {'ok': False, 'err': str(e)[:160]}
 
     def study_shortcut(self, create=True):
-        '''v247：在桌面创建/删除「鲸鱼娘 · 学习平台」快捷方式（指向 --study 模式）。'''
+        '''v247：在桌面创建/删除「糯米 · 学习平台」快捷方式（指向 --study 模式）。'''
+
         try:
-            desktop = Path(os.path.join(os.environ.get('USERPROFILE') or '', 'Desktop'))
-            lnk = desktop / '鲸鱼娘 · 学习平台.lnk'
+            lnk = desktop / ('%s · 学习平台.lnk' % TITLE)
             if not create:
                 if lnk.exists():
                     lnk.unlink()
@@ -8543,7 +8543,7 @@ def run_tray(app_api, win):
         pystray.MenuItem('切换置顶', toggle),
         pystray.MenuItem('开机自启', toggle_autostart, checked=(lambda item: autostart_enabled())),
         pystray.MenuItem('退出', quit_))
-    app_api._tray = pystray.Icon('whalepet', image, '鲸鱼娘', menu)
+    app_api._tray = pystray.Icon('whalepet', image, TITLE, menu)
     app_api._tray.run()
 
 def main():
@@ -8592,7 +8592,7 @@ def main():
     x0 = int(int(st.get('x', px(1180))) / SCALE)
     y0 = int(int(st.get('y', px(220))) / SCALE)
     _dbg(f'create_window: logical {w0!s}x{h0!s} @ {x0!s},{y0!s}')
-    win = webview.create_window('鲸鱼娘', url='http://127.0.0.1:%d/index.html?v=%d' % (port, int(time.time())), js_api=app_api, width=w0, height=h0, x=x0, y=y0, frameless=True, easy_drag=False, transparent=True, shadow=False, background_color='#000000', on_top=True, resizable=True, min_size=(MINI_W, MINI_H))
+    win = webview.create_window(TITLE, url='http://127.0.0.1:%d/index.html?v=%d' % (port, int(time.time())), js_api=app_api, width=w0, height=h0, x=x0, y=y0, frameless=True, easy_drag=False, transparent=True, shadow=False, background_color='#000000', on_top=True, resizable=True, min_size=(MINI_W, MINI_H))
     app_api._window = win
     _WINDOW = win
     app_api._state = st

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""鲸鱼娘 · 全量数据导出（v4 计划 F3）
+"""糯米 · 全量数据导出（v4 计划 F3）
 
 只走标准库（zipfile / sqlite3 / json），不依赖前端、不联网。把聊天原文、
 学习域记录、记忆文件打包成一个 zip，便于备份或迁移到另一台机器。
@@ -49,7 +49,7 @@ LEARN_DOMAINS = (
     'mistakes', 'schedules', 'goals', 'memory', 'done_days', 'persona',
 )
 
-ROLE_LABEL = {'user': '我', 'assistant': '鲸鱼娘', 'bot': '鲸鱼娘'}
+ROLE_LABEL = {'user': '我', 'assistant': '糯米', 'bot': '糯米'}
 
 
 # ---------- 脱敏 ----------

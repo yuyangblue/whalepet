@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""鲸鱼娘 · 独立学习平台（v247，阶段 2）
+"""糯米 · 独立学习平台（v247，阶段 2）
 
 一个独立的桌面窗口（可由桌宠按钮拉起、也可桌面快捷方式单独打开，
 桌宠不在时也能独立运行）。与桌宠共用同一份 domain.db：
@@ -72,7 +72,7 @@ def main():
     # v250：入口必须把本机 token 带进 URL，否则 study.js 请求 /api/study/* 会被 401 拦下提示「需要本机 token」
     url = 'http://127.0.0.1:%d/study.html?token=%s&v=%d' % (port, hub.token, int(time.time()))
 
-    win = webview.create_window('鲸鱼娘 · 学习平台', url=url, width=1160, height=780,
+    win = webview.create_window('糯米 · 学习平台', url=url, width=1160, height=780,
                                 min_size=(860, 620), resizable=True, frameless=False,
                                 background_color='#f5f8ff', text_select=True)
     _dbg = lambda m: None

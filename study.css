@@ -1,4 +1,4 @@
-/* 鲸鱼娘 · 星海手账 v267
+/* 糯米 · 星海手账 v267
    奶油纸 + 深海蓝 + 珊瑚粉 + 奶油黄 + 薄荷绿；设计 token 在 theme.css。 */
 
 /* ================= 背景与气泡 ================= */
@@ -167,7 +167,7 @@ body{height:100vh;overflow:hidden;background:var(--paper) var(--paper-noise);col
 .stat[data-go]:active{transform:translateY(-1px) rotate(0) scale(.985)}
 /* ================= 视图与卡片 ================= */
 .view{position:relative;padding:14px 30px 50px;min-height:0}
-.view:empty::before{content:"正在翻开鲸鱼娘的手账…";display:block;padding:50px 20px;text-align:center;font-family:var(--font-display);font-size:16px;color:var(--ink-2);
+.view:empty::before{content:"正在翻开糯米的手账…";display:block;padding:50px 20px;text-align:center;font-family:var(--font-display);font-size:16px;color:var(--ink-2);
   background:linear-gradient(90deg,transparent,rgba(168,216,240,.28),transparent) 0 0/200% 100%;animation:paper-shine 1.6s linear infinite;border-radius:18px}
 .page{--page-accent:#4E74BC;--page-accent-2:#385CA3;--page-soft:var(--sky-soft)}
 .page-calendar{--page-accent:#4E8FC4;--page-accent-2:#3776AA;--page-soft:#E8F5FC}

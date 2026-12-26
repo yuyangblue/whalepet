@@ -119,7 +119,7 @@ def _read_json_redacted(path: Path) -> dict | None:
 
 
 def _unique_path(directory: Path, stamp: str) -> Path:
-    base = directory / ('鲸鱼娘诊断_%s' % stamp)
+    base = directory / ('糯米诊断_%s' % stamp)
     candidate = base.with_suffix('.zip')
     index = 2
     while candidate.exists():
@@ -189,7 +189,7 @@ def build_diagnostics(app_dir: Path, install_dir: Path | None = None,
 
     add_text(
         'README.txt',
-        '鲸鱼娘诊断包\n'
+        '糯米诊断包\n'
         '包含：版本/系统信息、日志尾部、数据库表计数、脱敏后的插件与状态配置。\n'
         '不包含：聊天正文、数据库业务内容、API Key、token、AK/SK。\n'
         '提交问题前请再检查一遍，确认没有你不希望公开的内容。\n')
