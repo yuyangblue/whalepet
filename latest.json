@@ -1,8 +1,8 @@
 {
-  "version": "v281",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/v281/whalepet-v281.zip",
-  "sha256": "a054dd31a4269d5562ae26cff9c2acb0e4d697891ee7f764280775de167d6870",
-  "size": 27235270,
-  "notes": "v281：完成学习平台体验与工程交付收口。本次发布同步包含 v198-v281 累积更新，涵盖专注保存并完成任务、课表周网格、记忆/性格定期整理、聊天思考模式、时光手账、日程校验、一键诊断包、CI 与发布链修复。",
+  "version": "v282",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/v282/whalepet-v282.zip",
+  "sha256": "1fb7a51302e72ae582f599fce309fdcdf99c1c6f91e8e88cdc203cbbae928b0c",
+  "size": 27260648,
+  "notes": "v282：展示名统一为糯米；新增记忆整理透明化（立即整理、变更可见、撤销、频率/关闭）；画像整理参考目标与本周学习总结；QQ 实时消息本地留档、历史回退与表情包保存增强。",
   "released": "2026-12-26"
 }
