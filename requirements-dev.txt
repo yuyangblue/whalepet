@@ -1,3 +1,4 @@
 # 开发与 CI 测试依赖（Tauri 版 Python sidecar 仅依赖标准库）
 pytest>=8.0
 Pillow>=10.0
+pycryptodome>=3.20
