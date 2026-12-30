@@ -4,16 +4,33 @@
 <script>
 (function(){
   var baseReady = (function(){
-    try{
-      if(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke){
-        return window.__TAURI__.core.invoke('sidecar_status').then(function(st){
+    if(!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)){
+      return Promise.resolve({port:0,token:''});
+    }
+    var attempt = function(left){
+      return Promise.resolve()
+        .then(function(){ return window.__TAURI__.core.invoke('sidecar_status'); })
+        .then(function(st){
           var port=(st&&st.ok&&st.port)||0, token=(st&&st.token)||'';
-          try{ if(token) localStorage.setItem('study-token',token); }catch(e){}
-          return {port:port, token:token};
-        }).catch(function(){ return {port:0,token:''}; });
-      }
-    }catch(e){}
-    return Promise.resolve({port:0,token:''});
+          if(port && token){
+            try{ localStorage.setItem('study-token',token); }catch(e){}
+            return {port:port, token:token};
+          }
+          if(left>0){
+            return new Promise(function(resolve){ setTimeout(resolve,300); })
+              .then(function(){ return attempt(left-1); });
+          }
+          return {port:0,token:''};
+        })
+        .catch(function(){
+          if(left>0){
+            return new Promise(function(resolve){ setTimeout(resolve,300); })
+              .then(function(){ return attempt(left-1); });
+          }
+          return {port:0,token:''};
+        });
+    };
+    return attempt(12);
   })();
   var _fetch = window.fetch ? window.fetch.bind(window) : null;
   if(_fetch){

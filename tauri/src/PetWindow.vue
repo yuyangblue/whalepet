@@ -263,8 +263,8 @@ function fitLive2D() {
   const height = host?.clientHeight || 0;
   if (width <= 0 || height <= 0) return;
   pixiApp.renderer.resize(width, height);
-  // 按实际绘制边界对齐舞台底边并略微下探，让时间/输入栏紧贴角色。
-  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 1.04;
+  // 按实际绘制边界贴在舞台底边上方，避免时间/输入栏遮住角色面部。
+  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 0.94;
   liveModel.scale.set(scale);
   let x = (width - baseModelWidth * scale) / 2;
   let y = height - baseModelHeight * scale;
@@ -272,7 +272,7 @@ function fitLive2D() {
     const bounds = liveModel.getBounds();
     if (bounds && bounds.width > 0 && bounds.height > 0) {
       x += (width - bounds.width) / 2 - bounds.x;
-      y += height + 10 - (bounds.y + bounds.height);
+      y += height - 6 - (bounds.y + bounds.height);
     }
   } catch {
     // 取不到实际边界时退回画布边界对齐。

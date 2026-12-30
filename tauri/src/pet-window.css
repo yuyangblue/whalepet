@@ -182,14 +182,14 @@ body {
   position: relative;
   z-index: 2;
   flex: none;
-  height: 32px;
-  margin-top: -14px;
+  height: 34px;
+  margin-top: -4px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 0 10px 2px;
+  padding: 0 10px 3px;
 }
 
 .pet-clock {

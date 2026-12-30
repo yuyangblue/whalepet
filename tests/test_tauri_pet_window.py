@@ -113,7 +113,7 @@ def test_tauri_default_opens_pet_and_feet_hug_model():
     css = (TAURI / "src" / "pet-window.css").read_text(encoding="utf-8")
     assert "height - baseModelHeight * scale" in view
     assert "bounds.y + bounds.height" in view
-    assert "margin-top: -14px" in css
+    assert "margin-top: -4px" in css
     assert "pet-feet" in css
     rust = (TAURI / "src-tauri" / "src" / "main.rs").read_text(encoding="utf-8")
     assert 'windows_subsystem = "windows"' in rust

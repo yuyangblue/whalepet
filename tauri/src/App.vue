@@ -38,7 +38,11 @@ function openMail(n: { kind?: string; text: string }) {
 async function connectBackend() {
   backendFailed.value = false;
   try {
-    const status = await sidecarStatus();
+    let status = await sidecarStatus();
+    if (!status.ok || !status.port) {
+      await restartSidecar();
+      status = await sidecarStatus();
+    }
     if (!status.ok || !status.port) throw new Error(status.err || '后端未启动');
     await getJson<{ ok: boolean }>('/api/study/health');
     backend.value = `Python 已连接 · ${status.port}`;
