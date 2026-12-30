@@ -953,6 +953,21 @@ fn main() {
                     runtime.last_error = Some(error);
                 }
             }
+            // 兼容旧桌面快捷方式：--study 直接打开学习平台，--main 直接打开主面板。
+            let args: Vec<String> = std::env::args().collect();
+            let target = if args.iter().any(|a| a == "--study") {
+                Some("study")
+            } else if args.iter().any(|a| a == "--main") {
+                Some("main")
+            } else {
+                None
+            };
+            if let Some(label) = target {
+                if let Some(win) = app.get_webview_window(label) {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

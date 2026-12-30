@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/%E7%B3%AF%E7%B1%B3_0.1.0_x64-setup.exe",
-  "sha256": "e5d442ada8133aaad624e25d53b3eaa9dc7dcb5fa49f836660de1f4b825496fb",
-  "size": 14330088,
-  "notes": "Tauri 版切流：一键更新、教务自动导入、P2 搜索/笔记工具、分层代码整理"
+  "sha256": "78011d41acb6c2e99e68f6fdf2c7ceb146c9eaa19eddc5c725ecc8babb1c4b2b",
+  "size": 14337597,
+  "notes": "Tauri 版切流：一键更新、教务自动导入、P2 搜索/笔记工具、分层代码整理、--study 兼容旧快捷方式"
 }
