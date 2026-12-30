@@ -182,14 +182,14 @@ body {
   position: relative;
   z-index: 2;
   flex: none;
-  height: 36px;
-  margin-top: -8px;
+  height: 32px;
+  margin-top: -14px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 0 10px 4px;
+  padding: 0 10px 2px;
 }
 
 .pet-clock {
@@ -211,7 +211,7 @@ body {
 .pet-say input {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border: 1px solid rgba(215, 190, 156, .9);
   border-radius: 999px;
   background: rgba(255, 252, 243, .94);

@@ -263,13 +263,21 @@ function fitLive2D() {
   const height = host?.clientHeight || 0;
   if (width <= 0 || height <= 0) return;
   pixiApp.renderer.resize(width, height);
-  // 贴住舞台底边，让时间/输入栏紧挨角色，不再悬空留白。
-  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 0.98;
+  // 按实际绘制边界对齐舞台底边并略微下探，让时间/输入栏紧贴角色。
+  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 1.04;
   liveModel.scale.set(scale);
-  liveModel.position.set(
-    (width - baseModelWidth * scale) / 2,
-    height - baseModelHeight * scale,
-  );
+  let x = (width - baseModelWidth * scale) / 2;
+  let y = height - baseModelHeight * scale;
+  try {
+    const bounds = liveModel.getBounds();
+    if (bounds && bounds.width > 0 && bounds.height > 0) {
+      x += (width - bounds.width) / 2 - bounds.x;
+      y += height + 10 - (bounds.y + bounds.height);
+    }
+  } catch {
+    // 取不到实际边界时退回画布边界对齐。
+  }
+  liveModel.position.set(x, y);
 }
 
 function measureHitMask() {

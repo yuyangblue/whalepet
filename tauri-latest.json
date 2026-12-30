@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "78011d41acb6c2e99e68f6fdf2c7ceb146c9eaa19eddc5c725ecc8babb1c4b2b",
-  "size": 14337597,
-  "notes": "Tauri 版切流：一键更新、教务自动导入、P2 搜索/笔记工具、分层代码整理、--study 兼容旧快捷方式"
+  "sha256": "70e9f18cbea205088efee5c4d7931b9cc84fb652beb19e0ed0f4ba57ffe041c3",
+  "size": 14346714,
+  "notes": "修复主程序控制台黑框、桌宠时间与输入栏更贴近角色；保留教务自动导入、一键更新与分层代码"
 }
