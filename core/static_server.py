@@ -87,7 +87,8 @@ def start_local_server(base_dir, logger=None, preferred_port=18761, api_handler=
             allowed = (
                 origin.startswith('http://127.0.0.1:')
                 or origin.startswith('http://localhost:')
-                or origin in ('tauri://localhost', 'https://tauri.localhost', 'null')
+                or origin in ('tauri://localhost', 'http://tauri.localhost',
+                              'https://tauri.localhost', 'null')
                 or not origin
             )
             if allowed and origin:

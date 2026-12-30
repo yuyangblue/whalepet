@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "e87a0b5ab5b3c910054a2ae8ebbb4e86f83ed9f291ad7e477681e4f296f11560",
-  "size": 14337915,
-  "notes": "修复主程序控制台黑框、桌宠底栏间距与后端启动自愈；保留教务自动导入、一键更新与分层代码"
+  "sha256": "9574a529e0c4b73051740695865ccf5e39e634e59181b403d41cd8b6f07d0024",
+  "size": 14344969,
+  "notes": "修复 Tauri 来源 CORS 导致页面无数据、桌宠底栏遮挡角色与后端启动自愈"
 }

@@ -263,19 +263,18 @@ function fitLive2D() {
   const height = host?.clientHeight || 0;
   if (width <= 0 || height <= 0) return;
   pixiApp.renderer.resize(width, height);
-  // 按实际绘制边界贴在舞台底边上方，避免时间/输入栏遮住角色面部。
-  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 0.94;
+  const scale = Math.min(width / baseModelWidth, height / baseModelHeight) * 0.98;
   liveModel.scale.set(scale);
   let x = (width - baseModelWidth * scale) / 2;
   let y = height - baseModelHeight * scale;
-  try {
-    const bounds = liveModel.getBounds();
-    if (bounds && bounds.width > 0 && bounds.height > 0) {
-      x += (width - bounds.width) / 2 - bounds.x;
-      y += height - 6 - (bounds.y + bounds.height);
-    }
-  } catch {
-    // 取不到实际边界时退回画布边界对齐。
+  // 用实际不透明像素的包围盒对齐：脚底停在输入栏上方约 2px，避免透明留白或遮挡角色。
+  const bbox = hitMask?.bbox;
+  if (bbox && bbox.w > 0 && bbox.h > 0) {
+    const unit = Math.max(baseModelWidth, baseModelHeight);
+    const footY = (bbox.y + bbox.h) * unit;
+    const centerX = (bbox.x + bbox.w / 2) * unit;
+    x = width / 2 - centerX * scale;
+    y = height - 3 - footY * scale;
   }
   liveModel.position.set(x, y);
 }
@@ -395,6 +394,7 @@ async function initLive2D() {
     baseModelHeight = model.height || model.internalModel?.height || 1;
     fitLive2D();
     measureHitMask();
+    fitLive2D();
     try {
       model.motion('idle');
     } catch {
@@ -589,6 +589,7 @@ async function applyLayout() {
     await nextTick();
     fitLive2D();
     measureHitMask();
+    fitLive2D();
     publishHitRects();
   } finally {
     layoutBusy.value = false;

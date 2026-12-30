@@ -69,6 +69,11 @@ def test_readonly_token_get_allowed_post_forbidden_and_cors_scoped(tmp_path):
     assert b'Access-Control-Allow-Origin: *' not in ok
     assert seen[-1] == ('GET', 'full-token')
 
+    tauri = _raw(port, (b'GET /api/study/ping HTTP/1.0\r\nHost: 127.0.0.1\r\n'
+                        b'X-Study-Token: full-token\r\nOrigin: http://tauri.localhost\r\n\r\n'))
+    assert b'Access-Control-Allow-Origin: http://tauri.localhost' in tauri
+    assert b'Access-Control-Allow-Origin: *' not in tauri
+
     denied = _raw(port, (b'POST /api/study/apply HTTP/1.0\r\nHost: 127.0.0.1\r\n'
                          b'X-Study-Token: ro-token\r\nContent-Length: 2\r\n\r\n{}'))
     assert b'403' in denied.split(b'\r\n', 1)[0]
