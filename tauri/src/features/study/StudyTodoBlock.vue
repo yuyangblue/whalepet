@@ -418,3 +418,77 @@ defineExpose({ reload: load });
     </details>
   </section>
 </template>
+
+<style scoped>
+.todo-write-list > li {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.todo-write-list .todo-main-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.todo-write-list .todo-main-row .todo-write-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.todo-write-list .todo-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.todo-write-list .todo-row-actions small {
+  margin-right: auto;
+}
+
+.todo-write-list .todo-entries {
+  padding-top: 6px;
+  border-top: 1px dashed #eadbc3;
+}
+
+.todo-entries ul {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-entries li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+.todo-sort-row {
+  margin: 8px 0 2px;
+}
+
+.todo-sort-row .muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+.todo-sort-row select {
+  padding: 5px 10px;
+  border: 1px solid #d9c7a8;
+  border-radius: 8px;
+  background: #fffdf7;
+  color: #584936;
+  font-size: 12px;
+}
+</style>

@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "a8676fc091128bac162dc8202060df5d20008a7a2fa15288fc1d980e9940d3ef",
-  "size": 14345557,
-  "notes": "修复多窗口并发启动 sidecar 导致前端连到失效端口、CORS 无数据与桌宠底栏遮挡"
+  "sha256": "829f3e149a8283f419ed8cce6750d8123068a7205441b2101eb0ce6f2ae57408",
+  "size": 14342719,
+  "notes": "修复主窗各页面头部挤压、侧栏横向滚动条、待办/记忆/QQ 行布局与小蓝单首页统计卡"
 }

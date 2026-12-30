@@ -192,7 +192,13 @@ header > p:last-child {
   gap: 20px;
 }
 
+.study-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .study-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -222,7 +228,7 @@ header > p:last-child {
 
 .study-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
@@ -580,18 +586,49 @@ header > p:last-child {
 }
 
 .chat-head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
+}
+
+.chat-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-head > div:first-child > p:last-child {
+  margin-bottom: 12px;
 }
 
 .chat-tools {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-top: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  max-width: 58%;
+}
+
+.chat-tools > * {
+  flex: none;
   white-space: nowrap;
+}
+
+.plugins-head > div:first-child,
+.pet-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plugins-actions,
+.pet-actions {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .chat-total {
@@ -1754,4 +1791,27 @@ header > p:last-child {
   .pet-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* 统一细滚动条：去掉 Windows 默认粗灰条与箭头，避免挤压卡片和列表内容 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(120, 100, 70, .28);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 100, 70, .45);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }

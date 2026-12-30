@@ -134,7 +134,7 @@ onMounted(load);
         <div class="panel-title">
           <div><h2>记忆条目</h2><p>共 {{ items.length }} 条长期记忆。</p></div>
         </div>
-        <ul v-if="items.length" class="todo-write-list">
+        <ul v-if="items.length" class="todo-write-list memory-list">
           <li v-for="(it, i) in items" :key="String(it.id ?? i)">
             <span class="reminder-type">{{ str(it.kind) || 'fact' }}</span>
             <span class="todo-write-text">{{ str(it.text) }}</span>
@@ -160,3 +160,33 @@ onMounted(load);
     </template>
   </article>
 </template>
+
+<style scoped>
+.memory-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.memory-list .reminder-type {
+  flex: none;
+  white-space: nowrap;
+}
+
+.memory-list .todo-write-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.memory-list small {
+  flex: none;
+  white-space: nowrap;
+}
+
+.memory-list .mini-btn {
+  flex: none;
+  padding: 4px 12px;
+  font-size: 11px;
+}
+</style>

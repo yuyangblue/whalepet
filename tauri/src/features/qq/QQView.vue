@@ -247,7 +247,12 @@ onMounted(() => load(true));
         <div v-for="group in groups" :key="group.name" class="qq-group">
           <h2>{{ group.name }}</h2>
           <div class="qq-fields">
-            <div v-for="entry in group.items" :key="entry.key" class="qq-field">
+            <div
+              v-for="entry in group.items"
+              :key="entry.key"
+              class="qq-field"
+              :class="{ 'qq-field-check': isBool(entry) }"
+            >
               <label>{{ entry.label }}</label>
               <input
                 v-if="entry.secret"
@@ -290,10 +295,30 @@ onMounted(() => load(true));
   align-items: flex-start;
   gap: 12px;
 }
+.qq-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .qq-head-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
+  padding-top: 2px;
+}
+.qq-head-actions button {
+  white-space: nowrap;
+  padding: 8px 13px;
+  border: 1px solid #d9c7a8;
+  border-radius: 9px;
+  background: #fff7e9;
+  color: #8b6345;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.qq-head-actions button:disabled {
+  opacity: .55;
+  cursor: default;
 }
 .qq-status {
   font-size: 12px;
@@ -416,6 +441,26 @@ onMounted(() => load(true));
   font-size: 10.5px;
   color: #9a8667;
   line-height: 1.4;
+}
+.qq-field-check {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+.qq-field-check label {
+  order: 2;
+}
+.qq-field-check input[type='checkbox'] {
+  order: 1;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #3b5ea8;
+}
+.qq-field-check small {
+  order: 3;
+  grid-column: 1 / -1;
 }
 .qq-save {
   display: flex;

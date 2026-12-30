@@ -136,44 +136,37 @@ const nextClass = computed<{ name: string; meta: string } | null>(() => {
 function todoWhen(t: StudyTodo): string {
   if (t.date) {
     const dd = dayDiffLocal(t.date);
-    return dd < 0 ? `逾期 ${-dd} 天` : dd === 0 ? '今天' : dd === 1 ? '明天' : '';
+    return dd < 0 ? `逾期 ${-dd} 天` : dd === 0 ? '今天' : dd === 1 ? '明天' : t.date.slice(5);
   }
   if (t.at) {
     const dd = dayDiffLocal(t.at.slice(0, 10));
-    return (dd < 0 ? '逾期 ' : dd === 0 ? '今天 ' : dd === 1 ? '明天 ' : '') + t.at.slice(11, 16);
+    const hm = t.at.slice(11, 16);
+    const day = dd < 0 ? `逾期 ${-dd} 天 ` : dd === 0 ? '今天 ' : dd === 1 ? '明天 ' : `${t.at.slice(5, 10)} `;
+    return day + hm;
   }
   return '';
 }
-const todayTodoOpen = computed(() => sideTodos.value.filter((t) => !t.done).length);
+const openTodoCount = computed(() => sideTodos.value.filter((t) => !t.done).length);
 const asideTodoTop = computed(() => {
-  const today = localDay();
-  const open = sideTodos.value.filter((t) => {
-    if (t.done) return false;
-    if (t.date) return t.date <= today;
-    if (t.at) return t.at.slice(0, 10) <= today;
-    return true;
-  });
   const overdueSet = new Set(sideOverdue.value);
-  const sorted = [...open].sort((a, b) => {
-    const ka = a.at || (a.date ? a.date + 'T23:59' : '9999');
-    const kb = b.at || (b.date ? b.date + 'T23:59' : '9999');
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
-  });
-  const top: Array<{ id: string; text: string; when: string; overdue: boolean }> = [];
-  const seen = new Set<string>();
-  sorted.forEach((t) => {
-    if (overdueSet.has(t.id) && !seen.has(t.id)) {
-      seen.add(t.id);
-      top.push({ id: t.id, text: t.text, when: todoWhen(t), overdue: true });
-    }
-  });
-  sorted.forEach((t) => {
-    if (top.length < 4 && !seen.has(t.id)) {
-      seen.add(t.id);
-      top.push({ id: t.id, text: t.text, when: todoWhen(t), overdue: overdueSet.has(t.id) });
-    }
-  });
-  return top.slice(0, 4);
+  return sideTodos.value
+    .filter((t) => !t.done)
+    .slice()
+    .sort((a, b) => {
+      const ka = a.at || (a.date ? a.date + 'T23:59' : '9999');
+      const kb = b.at || (b.date ? b.date + 'T23:59' : '9999');
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    })
+    .slice(0, 4)
+    .map((t) => {
+      const when = todoWhen(t);
+      return {
+        id: t.id,
+        text: t.text,
+        when,
+        overdue: overdueSet.has(t.id) || when.startsWith('逾期'),
+      };
+    });
 });
 async function loadAside() {
   try {
@@ -617,7 +610,7 @@ onMounted(() => {
       </div>
 
       <div class="aside-label">
-        今日待办<span v-if="todayTodoOpen > 0"> · {{ todayTodoOpen }}</span>
+        待办<span v-if="openTodoCount > 0"> · {{ openTodoCount }}</span>
       </div>
       <div class="aside-todos">
         <button
@@ -630,9 +623,9 @@ onMounted(() => {
           @click="openStudy"
         >
           <strong>{{ t.text }}</strong>
-          <span>{{ t.overdue ? '已逾期' : t.when }}</span>
+          <span>{{ t.when || (t.overdue ? '已逾期' : '待办') }}</span>
         </button>
-        <p v-if="!asideTodoTop.length" class="aside-empty">今天没有待办</p>
+        <p v-if="!asideTodoTop.length" class="aside-empty">暂时没有待办</p>
       </div>
 
       <button type="button" class="aside-all" @click="openStudy">查看完整学习平台 ›</button>
