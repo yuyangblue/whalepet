@@ -8,6 +8,8 @@ const active = ref<FeatureId>('chat');
 const version = ref('连接中…');
 const backend = ref('Python 连接中…');
 const backendFailed = ref(false);
+const backendEpoch = ref(0);
+let backendDown = true;
 const current = computed(() => FEATURES.find((item) => item.id === active.value) || FEATURES[0]);
 const FEATURE_COLORS: Record<string, string> = { chat: '#A8D8F0', study: '#F6D98B', memory: '#CDBDF2', plugins: '#A8E0D0', qq: '#8FD3E8', pet: '#F2A0AE' };
 function featColor(id: string): string {
@@ -38,17 +40,18 @@ function openMail(n: { kind?: string; text: string }) {
 async function connectBackend() {
   backendFailed.value = false;
   try {
-    let status = await sidecarStatus();
-    if (!status.ok || !status.port) {
-      await restartSidecar();
-      status = await sidecarStatus();
-    }
+    const status = await sidecarStatus();
     if (!status.ok || !status.port) throw new Error(status.err || '后端未启动');
     await getJson<{ ok: boolean }>('/api/study/health');
     backend.value = `Python 已连接 · ${status.port}`;
+    if (backendDown) {
+      backendDown = false;
+      backendEpoch.value += 1;
+    }
   } catch {
     backend.value = 'Python 未连接';
     backendFailed.value = true;
+    backendDown = true;
   }
 }
 
@@ -156,7 +159,7 @@ onUnmounted(() => {
       </footer>
     </aside>
     <section class="workspace">
-      <component :is="current.component" :key="current.id" />
+      <component :is="current.component" :key="`${current.id}-${backendEpoch}`" />
     </section>
   </main>
 </template>

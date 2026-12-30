@@ -146,6 +146,8 @@ struct SidecarRuntime {
 struct SidecarState {
     config: Mutex<SidecarConfig>,
     runtime: Mutex<SidecarRuntime>,
+    // 串行化 sidecar 启动/重启，避免 setup 与前端状态查询并发拉起多个后端。
+    start_lock: Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -173,6 +175,7 @@ impl SidecarState {
         Self {
             config: Mutex::new(config),
             runtime: Mutex::new(SidecarRuntime::default()),
+            start_lock: Mutex::new(()),
         }
     }
 }
@@ -347,9 +350,52 @@ fn status_json(state: &SidecarState) -> Value {
     })
 }
 
+fn ensure_sidecar(state: &SidecarState) -> Value {
+    let current = status_json(state);
+    if current.get("ok") == Some(&json!(true)) {
+        return current;
+    }
+    // 窗口可能早于 setup 完成就发起查询；串行启动，后到的调用直接复用已就绪的后端。
+    let _guard = state
+        .start_lock
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let current = status_json(state);
+    if current.get("ok") == Some(&json!(true)) {
+        return current;
+    }
+    let config = state
+        .config
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    match start_sidecar(&config) {
+        Ok(running) => {
+            clear_sidecar_error(&config);
+            let info = running.info.clone();
+            let mut runtime = state
+                .runtime
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            runtime.running = Some(running);
+            runtime.last_error = None;
+            json!({"ok": true, "port": info.port, "token": info.token})
+        }
+        Err(error) => {
+            record_sidecar_error(&config, &error);
+            let mut runtime = state
+                .runtime
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            runtime.last_error = Some(error.clone());
+            json!({"ok": false, "err": error})
+        }
+    }
+}
+
 #[tauri::command]
 fn sidecar_status(state: State<'_, SidecarState>) -> Value {
-    status_json(&state)
+    ensure_sidecar(&state)
 }
 
 const PET_BASE_WIDTH: f64 = 220.0;
@@ -851,6 +897,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[tauri::command]
 fn sidecar_restart(state: State<'_, SidecarState>) -> Value {
+    let _guard = state
+        .start_lock
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let config = state
         .config
         .lock()
@@ -936,25 +986,7 @@ fn main() {
             if let Err(error) = setup_tray(app) {
                 eprintln!("tray init failed: {error}");
             }
-            match start_sidecar(&config) {
-                Ok(running) => {
-                    clear_sidecar_error(&config);
-                    let mut runtime = state
-                        .runtime
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    runtime.running = Some(running);
-                    runtime.last_error = None;
-                }
-                Err(error) => {
-                    record_sidecar_error(&config, &error);
-                    let mut runtime = state
-                        .runtime
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    runtime.last_error = Some(error);
-                }
-            }
+            let _ = ensure_sidecar(&state);
             // 兼容旧桌面快捷方式：--study 直接打开学习平台，--main 直接打开主面板。
             let args: Vec<String> = std::env::args().collect();
             let target = if args.iter().any(|a| a == "--study") {

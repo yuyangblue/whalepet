@@ -3,41 +3,48 @@
 <head>
 <script>
 (function(){
-  var baseReady = (function(){
+  var basePromise = null;
+  function probe(left){
     if(!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)){
       return Promise.resolve({port:0,token:''});
     }
-    var attempt = function(left){
-      return Promise.resolve()
-        .then(function(){ return window.__TAURI__.core.invoke('sidecar_status'); })
-        .then(function(st){
-          var port=(st&&st.ok&&st.port)||0, token=(st&&st.token)||'';
-          if(port && token){
-            try{ localStorage.setItem('study-token',token); }catch(e){}
-            return {port:port, token:token};
-          }
-          if(left>0){
-            return new Promise(function(resolve){ setTimeout(resolve,300); })
-              .then(function(){ return attempt(left-1); });
-          }
-          return {port:0,token:''};
-        })
-        .catch(function(){
-          if(left>0){
-            return new Promise(function(resolve){ setTimeout(resolve,300); })
-              .then(function(){ return attempt(left-1); });
-          }
-          return {port:0,token:''};
-        });
-    };
-    return attempt(12);
-  })();
+    return Promise.resolve()
+      .then(function(){ return window.__TAURI__.core.invoke('sidecar_status'); })
+      .then(function(st){
+        var port=(st&&st.ok&&st.port)||0, token=(st&&st.token)||'';
+        if(port && token){
+          try{ localStorage.setItem('study-token',token); }catch(e){}
+          return {port:port, token:token};
+        }
+        if(left>0){
+          return new Promise(function(resolve){ setTimeout(resolve,300); })
+            .then(function(){ return probe(left-1); });
+        }
+        return {port:0,token:''};
+      })
+      .catch(function(){
+        if(left>0){
+          return new Promise(function(resolve){ setTimeout(resolve,300); })
+            .then(function(){ return probe(left-1); });
+        }
+        return {port:0,token:''};
+      });
+  }
+  function getBase(){
+    if(basePromise) return basePromise;
+    basePromise = probe(20).then(function(cfg){
+      // 失败时清空缓存，后续请求会重新探测端口与 token。
+      if(!cfg.port || !cfg.token){ basePromise = null; }
+      return cfg;
+    });
+    return basePromise;
+  }
   var _fetch = window.fetch ? window.fetch.bind(window) : null;
   if(_fetch){
     window.fetch = function(input, init){
       var url=(typeof input==='string')?input:(input&&input.url)||'';
       if(url.indexOf('/api/')===0){
-        return baseReady.then(function(cfg){
+        return getBase().then(function(cfg){
           if(!cfg.port){ return _fetch(input, init); }
           var full='http://127.0.0.1:'+cfg.port+url;
           init=init||{};

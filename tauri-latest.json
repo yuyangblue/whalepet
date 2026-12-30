@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "9574a529e0c4b73051740695865ccf5e39e634e59181b403d41cd8b6f07d0024",
-  "size": 14344969,
-  "notes": "修复 Tauri 来源 CORS 导致页面无数据、桌宠底栏遮挡角色与后端启动自愈"
+  "sha256": "a8676fc091128bac162dc8202060df5d20008a7a2fa15288fc1d980e9940d3ef",
+  "size": 14345557,
+  "notes": "修复多窗口并发启动 sidecar 导致前端连到失效端口、CORS 无数据与桌宠底栏遮挡"
 }
