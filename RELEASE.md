@@ -36,14 +36,18 @@ npm run tauri build
 
 ## 3. 上传 GitHub Release
 
+GitHub Release 资产名**只支持 ASCII**：中文文件名会被接口静默剥离（例如 `糯米_0.1.0_x64-setup.exe` 变成 `_0.1.0_x64-setup.exe`），导致更新清单 URL 失效。上传前先把安装包复制成纯 ASCII 名称，例如 `whalepet_0.1.0_x64-setup.exe`。
+
 ```powershell
-gh release create 0.1.0 "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.exe" `
+Copy-Item "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.exe" `
+  "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.1.0_x64-setup.exe"
+gh release create 0.1.0 "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.1.0_x64-setup.exe" `
   --repo yuyangblue/whalepet `
   --title "0.1.0" `
   --notes "本次版本更新说明"
 ```
 
-上传后确认 Release tag、资产文件名与下载地址可访问。
+上传后确认 Release tag、资产文件名与下载地址可访问，且下载文件 SHA-256 与本地安装包一致。
 
 ---
 
@@ -62,14 +66,14 @@ Get-FileHash "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.
 {
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/糯米_0.1.0_x64-setup.exe",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
   "sha256": "<真实 SHA-256>",
   "size": <真实字节数>,
   "notes": "本次版本更新说明"
 }
 ```
 
-地址需 URL 编码中文文件名；提交并推送清单后再发版。
+`url` 必须与实际上传的 ASCII 资产名一致；提交并推送清单后再发版。
 
 ---
 
