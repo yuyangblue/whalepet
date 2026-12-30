@@ -1,0 +1,225 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
+import { fetchStudyState } from '../study/api';
+import CourseMini from './CourseMini.vue';
+import DueMini from './DueMini.vue';
+
+const sub = ref('');
+const tip = ref('');
+const restOn = ref(localStorage.getItem('whalepet.rest') === '1');
+
+interface Week {
+  focus: number;
+  rounds: number;
+  todoDone: number;
+  todoOpen: number;
+  ckDone: number;
+  ckTotal: number;
+  plans: number;
+}
+const week = ref<Week>({ focus: 0, rounds: 0, todoDone: 0, todoOpen: 0, ckDone: 0, ckTotal: 0, plans: 0 });
+
+interface Note { text: string; at: string; }
+const notes = ref<Note[]>([]);
+const noteInput = ref('');
+
+function flash(m: string) {
+  tip.value = m;
+  window.setTimeout(() => { if (tip.value === m) tip.value = ''; }, 2200);
+}
+
+function openSub(s: string) {
+  sub.value = s;
+  if (s === 'weekly') void loadWeek();
+  if (s === 'note') loadNotes();
+}
+function back() {
+  sub.value = '';
+}
+
+async function go(cmd: string, args?: Record<string, unknown>) {
+  try {
+    await invoke(cmd, args);
+    await invoke('hide_compact_panel');
+  } catch {
+    flash('打开失败');
+  }
+}
+
+// 「设置」在小蓝单更多里统一跳到学习平台的「设置」页
+async function openSettings() {
+  try {
+    await invoke('open_study_settings');
+    await invoke('hide_compact_panel');
+  } catch {
+    // 旧内核没有该命令时退回打开学习平台首页
+    await go('open_study');
+  }
+}
+
+async function loadWeek() {
+  try {
+    const state = ((await fetchStudyState()).state || {}) as Record<string, unknown>;
+    const wr = Array.isArray(state.weekRounds) ? (state.weekRounds as Array<Record<string, unknown>>) : [];
+    const todos = Array.isArray(state.todos) ? (state.todos as Array<Record<string, unknown>>) : [];
+    const cks = Array.isArray(state.checkinTasks) ? (state.checkinTasks as Array<Record<string, unknown>>) : [];
+    const rp = state.reviewPlans as Record<string, unknown> | undefined;
+    const items = rp && Array.isArray(rp.items) ? (rp.items as unknown[]) : Array.isArray(rp) ? (rp as unknown[]) : [];
+    week.value = {
+      focus: wr.reduce((s, r) => s + Number(r.min || 0), 0),
+      rounds: wr.length,
+      todoDone: todos.filter((t) => t.done).length,
+      todoOpen: todos.filter((t) => !t.done).length,
+      ckDone: cks.filter((c) => c.done).length,
+      ckTotal: cks.length,
+      plans: items.length,
+    };
+  } catch {
+    flash('读取周报失败');
+  }
+}
+
+function loadNotes() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('whalepet.notes') || '[]');
+    notes.value = Array.isArray(raw) ? raw : [];
+  } catch {
+    notes.value = [];
+  }
+}
+function saveNotes() {
+  localStorage.setItem('whalepet.notes', JSON.stringify(notes.value.slice(0, 200)));
+}
+function addNote() {
+  const t = noteInput.value.trim();
+  if (!t) return;
+  const at = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  notes.value.unshift({ text: t, at: `${at.getMonth() + 1}-${p(at.getDate())} ${p(at.getHours())}:${p(at.getMinutes())}` });
+  noteInput.value = '';
+  saveNotes();
+}
+function delNote(i: number) {
+  notes.value.splice(i, 1);
+  saveNotes();
+}
+
+function toggleRest() {
+  restOn.value = !restOn.value;
+  localStorage.setItem('whalepet.rest', restOn.value ? '1' : '0');
+  flash(restOn.value ? '休息提醒：开' : '休息提醒：关');
+}
+function updateTip() { flash('当前版本 0.1.0 · 已是最新'); }
+
+onMounted(() => {});
+</script>
+
+<template>
+  <div class="morepage">
+    <template v-if="!sub">
+      <div class="more-cards">
+        <button type="button" class="more-card c-course" @click="openSub('course')">
+          <b>课表</b><small>按周查看</small>
+        </button>
+        <button type="button" class="more-card c-due" @click="openSub('due')">
+          <b>倒数日</b><small>Days</small>
+        </button>
+        <button type="button" class="more-card c-week" @click="openSub('weekly')">
+          <b>周报</b><small>本周概览</small>
+        </button>
+      </div>
+      <div class="more-list">
+        <button type="button" @click="openSettings"><s class="dot d1"></s><span>设置</span><em>学习平台 ›</em></button>
+        <button type="button" @click="openSub('note')"><s class="dot d2"></s><span>随手记</span><em>写一条</em></button>
+        <button type="button" @click="go('open_study')"><s class="dot d1"></s><span>记忆与目标</span><em>学习平台 ›</em></button>
+        <button type="button" @click="go('open_study')"><s class="dot d1"></s><span>学习平台</span><em>打开</em></button>
+        <button type="button" @click="toggleRest"><s class="dot d2"></s><span>休息提醒</span><em>{{ restOn ? '开' : '关' }}</em></button>
+        <button type="button" @click="updateTip"><s class="dot d1"></s><span>更新</span><em>0.1.0</em></button>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="more-head">
+        <button type="button" class="more-back" @click="back">‹ 返回</button>
+        <b>{{ sub === 'course' ? '课表' : sub === 'due' ? '倒数日' : sub === 'weekly' ? '本周周报' : '随手记' }}</b>
+      </div>
+      <div class="more-body">
+        <CourseMini v-if="sub === 'course'" />
+        <DueMini v-else-if="sub === 'due'" />
+        <div v-else-if="sub === 'weekly'" class="week-panel">
+          <div class="week-grid">
+            <div><b>{{ week.focus }}</b><span>本周专注(分)</span></div>
+            <div><b>{{ week.rounds }}</b><span>专注轮次</span></div>
+            <div><b>{{ week.todoDone }}/{{ week.todoDone + week.todoOpen }}</b><span>待办完成</span></div>
+            <div><b>{{ week.ckTotal ? week.ckDone + '/' + week.ckTotal : '—' }}</b><span>今日打卡</span></div>
+            <div><b>{{ week.plans }}</b><span>学习计划</span></div>
+          </div>
+          <p class="week-tip">数据来自学习平台本周记录；更详细的周报、导出与备份在学习平台「小计划/周报」。</p>
+          <button type="button" class="week-open" @click="go('open_study')">打开学习平台</button>
+        </div>
+        <div v-else-if="sub === 'note'" class="note-panel">
+          <div class="note-editor">
+            <input v-model="noteInput" maxlength="140" placeholder="今天有什么想记的…" @keyup.enter="addNote" />
+            <button type="button" @click="addNote">＋</button>
+          </div>
+          <ul v-if="notes.length" class="note-list">
+            <li v-for="(n, i) in notes" :key="i">
+              <span>{{ n.text }}<small>{{ n.at }}</small></span>
+              <button type="button" @click="delNote(i)">×</button>
+            </li>
+          </ul>
+          <p v-else class="empty">还没有随手记，记一条吧。</p>
+        </div>
+      </div>
+    </template>
+    <p v-if="tip" class="more-tip">{{ tip }}</p>
+  </div>
+</template>
+
+<style scoped>
+.morepage { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+.more-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.more-card {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 10px;
+  border-radius: 12px; cursor: pointer; font: inherit; color: #2f5e70; border: 1.5px solid rgba(40,106,132,.14);
+  box-shadow: 0 4px 10px rgba(59,94,168,.08); text-align: left;
+}
+.more-card b { font-size: 14px; color: #2c498b; }
+.more-card small { font-size: 10.5px; color: #7a88a6; }
+.c-course { background: linear-gradient(135deg,#e7f5fc,#fff); }
+.c-due { background: linear-gradient(135deg,#f0eaff,#fff); }
+.c-week { background: linear-gradient(135deg,#fff3d2,#fff); }
+.more-list { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
+.more-list button {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px;
+  background: rgba(255,255,255,.7); border: 1px solid rgba(40,106,132,.12); cursor: pointer; font: inherit; color: #3c4e75;
+}
+.more-list button:hover { background: #eaf3f7; }
+.more-list .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.more-list .dot.d1 { background: #a8d8f0; } .more-list .dot.d2 { background: #cdbdf2; } .more-list .dot.d3 { background: #a8e0d0; }
+.more-list span { flex: 1; text-align: left; font-size: 12.5px; }
+.more-list em { font-style: normal; font-size: 10.5px; color: #8491b1; }
+.more-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.more-head b { font-size: 13px; color: #2c498b; }
+.more-back { border: 1px solid rgba(40,106,132,.16); border-radius: 8px; background: rgba(255,255,255,.7); color: #507184; cursor: pointer; font: inherit; font-size: 11px; padding: 4px 10px; }
+.more-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.week-panel { display: flex; flex-direction: column; gap: 10px; }
+.week-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.week-grid > div { background: #fff; border: 1px solid rgba(59,94,168,.12); border-radius: 10px; padding: 10px; text-align: center; }
+.week-grid b { display: block; font-size: 20px; color: #2c498b; }
+.week-grid span { font-size: 11px; color: #7a88a6; }
+.week-tip { font-size: 11px; color: #8491b1; line-height: 1.5; }
+.week-open { border: 0; border-radius: 999px; padding: 8px; background: linear-gradient(135deg,#6e8ad4,#3b5ea8); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.note-panel { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.note-editor { display: flex; gap: 6px; }
+.note-editor input { flex: 1; min-width: 0; border: 1px solid rgba(40,106,132,.2); border-radius: 999px; padding: 8px 12px; font: inherit; font-size: 12px; color: #2f5e70; background: #fff; outline: none; }
+.note-editor button { border: 0; width: 34px; border-radius: 999px; background: linear-gradient(135deg,#6e8ad4,#3b5ea8); color: #fff; font-size: 16px; cursor: pointer; }
+.note-list { list-style: none; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 0; }
+.note-list li { display: flex; align-items: flex-start; gap: 6px; background: #fffdf0; border: 1px solid rgba(59,94,168,.12); border-radius: 9px; padding: 7px 9px; font-size: 12px; color: #3c4e75; }
+.note-list li span { flex: 1; }
+.note-list li small { display: block; font-size: 9.5px; color: #aab3c8; margin-top: 2px; }
+.note-list li button { border: 0; background: transparent; color: #d3d3db; font-size: 13px; cursor: pointer; }
+.more-list .empty, .note-panel .empty { font-size: 11px; color: #8491b1; text-align: center; padding: 16px 0; }
+.more-tip { position: absolute; left: 12px; right: 12px; bottom: 4px; font-size: 11px; color: #3b5e8c; background: rgba(110,138,212,.12); border-radius: 8px; padding: 5px 9px; text-align: center; }
+</style>

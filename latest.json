@@ -1,8 +1,0 @@
-{
-  "version": "v286",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/v286/whalepet-v286.zip",
-  "sha256": "328ec8fed809cbf52db6c784bd2552f30bad70abf3d5944e0c4a1e2ddfe58081",
-  "size": 27262008,
-  "notes": "v286：人格内核不可变、表达层自主成长（300字性格小传）；画像为空时可自然了解但不机械追问；错题/疑惑支持 Markdown、标签分类与更大标题；自动整理默认开启并修复 TLS 兼容；包含 v283-v286 累积更新。",
-  "released": "2026-12-26"
-}

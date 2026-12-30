@@ -1,0 +1,76 @@
+/* 小蓝单 · 日历页样式：复用旧 style.css 日历段（浅蓝纸感），作用域限定 .calpage。 */
+.calpage {
+  --ink: #22335c;
+  --ink2: #3c4e75;
+  --mute: #64748f;
+  --line: rgba(34, 51, 92, 0.1);
+  --blue: #3b5ea8;
+  --blue-d: #2b477e;
+  --pink: #e58a9c;
+  --soft: #e9effa;
+  color: var(--ink);
+  font-size: 12px;
+  height: 100%;
+  overflow-y: auto;
+}
+.calpage .calbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.calpage .calbar b { font-size: 12.5px; font-weight: 500; letter-spacing: 0.02em; }
+.calpage .nav {
+  width: 22px; height: 22px; border: 0; background: transparent; color: var(--mute);
+  font-size: 15px; cursor: pointer; border-radius: 6px; line-height: 1; font-family: inherit;
+}
+.calpage .nav:hover { background: var(--soft); color: var(--blue-d); }
+.calpage .calwd { display: grid; grid-template-columns: repeat(7, 1fr); font-size: 9.5px; color: var(--mute); text-align: center; margin-bottom: 2px; }
+.calpage #calGrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
+.calpage .day {
+  height: 26px; display: flex; align-items: center; justify-content: center;
+  border-radius: 7px; font-size: 11px; color: var(--ink2); position: relative; cursor: default;
+}
+.calpage .day.cur { cursor: pointer; }
+.calpage .day.dim { color: #c9c9d2; }
+.calpage .day.today { background: var(--blue); color: #fff; font-weight: 600; }
+.calpage .day.sel { outline: 2px solid var(--blue); }
+.calpage .day.has { background: rgba(229, 138, 156, 0.28); color: #a44b5b; font-weight: 600; }
+.calpage .day.today.has { background: #d96f84; color: #fff; }
+.calpage .day.cur:hover:not(.today) { background: var(--soft); }
+.calpage .day.checked::before, .calpage .day.missed::before {
+  content: ""; position: absolute; left: 3px; bottom: 3px; width: 4px; height: 4px; border-radius: 50%;
+}
+.calpage .day.checked::before { background: #4cb7a0; }
+.calpage .day.missed::before { background: transparent; border: 1px solid var(--pink); }
+.calpage .day.today.checked::before, .calpage .day.today.missed::before { background: #fff; border-color: #fff; }
+.calpage .day.festival::after {
+  content: ""; position: absolute; bottom: 2px; left: 50%; margin-left: -2px;
+  width: 4px; height: 4px; border-radius: 50%; background: var(--pink);
+}
+.calpage .day.today.festival::after { background: #fff; }
+.calpage #calTip { margin-top: 7px; font-size: 10.5px; color: var(--mute); text-align: center; min-height: 16px; }
+.calpage .calDayInfo { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.calpage .diHead { font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 6px; }
+.calpage .diLunar { font-size: 10px; color: var(--mute); margin: -2px 0 6px; }
+.calpage .diList { display: flex; flex-direction: column; gap: 3px; }
+.calpage .it { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink2); }
+.calpage .it.done span:not(.ck) { text-decoration: line-through; opacity: 0.55; }
+.calpage .it .ck {
+  flex: 0 0 auto; width: 13px; height: 13px; border-radius: 50%;
+  border: 1.5px solid #c4b7a4; cursor: pointer;
+}
+.calpage .it .ck.on { background: #43a98c; border-color: #43a98c; }
+.calpage .it .x { margin-left: auto; border: 0; background: transparent; color: #d3d3db; font-size: 13px; cursor: pointer; padding: 0 2px; }
+.calpage .it .x:hover { color: var(--pink); }
+.calpage .empty { font-size: 11px; color: var(--mute); text-align: center; padding: 6px 0; }
+.calpage .diChecks { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.calpage .dichk {
+  border: 1px solid var(--line); background: #fff; color: var(--mute);
+  border-radius: 8px; padding: 2px 7px; font-size: 9.5px; cursor: pointer; font-family: inherit;
+}
+.calpage .dichk.on { border-color: #4cb7a0; color: #2f9c82; background: rgba(76, 183, 160, 0.1); }
+.calpage .diAdd { display: flex; gap: 6px; margin-top: 6px; }
+.calpage .diAdd input {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; font-family: inherit; font-size: 11px; color: var(--ink); background: #fff;
+}
+.calpage .diAdd button {
+  border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  font-family: inherit; font-size: 12px; background: var(--blue); color: #fff;
+}

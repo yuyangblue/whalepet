@@ -3,6 +3,7 @@
 import json
 
 from conftest import make_op
+from domain import study_hub
 
 
 def test_review_plan_add_update_done_delete_and_idempotent(domain_service):
@@ -53,7 +54,6 @@ def test_review_plan_validation(domain_service):
 
 
 def test_study_hub_token_export_import_and_mcp(domain_service, tmp_path):
-    import study_hub
     hub = study_hub.StudyHub(domain_service, tmp_path)
     assert hub.token and hub.token == study_hub.read_token(tmp_path)
 
@@ -98,7 +98,6 @@ def test_study_hub_token_export_import_and_mcp(domain_service, tmp_path):
 
 
 def test_full_state_has_all_six_modules_and_checkin_delete(domain_service, tmp_path):
-    import study_hub
     from datetime import date
     tk = date.today().isoformat()
     hub = study_hub.StudyHub(domain_service, tmp_path)
@@ -133,7 +132,6 @@ def test_full_state_has_all_six_modules_and_checkin_delete(domain_service, tmp_p
 
 
 def test_study_hub_apply_and_import_plan(domain_service, tmp_path):
-    import study_hub
     hub = study_hub.StudyHub(domain_service, tmp_path)
     h = {"X-Study-Token": hub.token}
     op = {"kind": "review_add", "op_id": "ext:test:1", "subject": "化学",
@@ -154,21 +152,3 @@ def test_study_hub_apply_and_import_plan(domain_service, tmp_path):
     assert status == 200 and out["ok"] is True
     assert len(out["todos"]) == 1 and out["todos"][0]["ok"] is True
     assert any(r.get("subject") == "生物" for r in domain_service._list("review_plans"))
-
-
-def test_study_platform_entry_passes_token():
-    """v251：独立学习平台打开窗口时 URL 必须带 token，否则页面请求会被 401 拦下。"""
-    from pathlib import Path
-    src = (Path(__file__).resolve().parents[1] / "study_platform.py").read_text(encoding="utf-8")
-    assert "/study.html?token=%s" % "" in src or "study.html?token=" in src
-    js = (Path(__file__).resolve().parents[1] / "study.js").read_text(encoding="utf-8")
-    assert "askToken" in js and "study-token" in js
-
-
-def test_study_platform_enables_text_select():
-    """v257：学习平台窗口必须开启 text_select，否则 pywebview 注入 user-select:none 整页选不了复制不了。"""
-    from pathlib import Path
-    src = (Path(__file__).resolve().parents[1] / "study_platform.py").read_text(encoding="utf-8")
-    assert "text_select=True" in src
-    css = (Path(__file__).resolve().parents[1] / "study.css").read_text(encoding="utf-8")
-    assert "user-select:text!important" in css

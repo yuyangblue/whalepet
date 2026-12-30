@@ -5,6 +5,7 @@ import time
 from datetime import date
 
 from conftest import make_op
+from domain import study_hub
 
 
 def test_plan_stages_and_records_persist_through_update_and_shift(domain_service):
@@ -174,7 +175,6 @@ def test_focus_countup_pause_resume_stop_without_feedback(domain_service):
 
 
 def test_mcp_and_rest_expose_stage_and_countup_fields(domain_service, tmp_path):
-    import study_hub
     tools = {t["name"]: t for t in study_hub.MCP_TOOLS}
     for n in ("study_review_stage_add", "study_review_stage_toggle", "study_review_stage_delete"):
         assert n in tools
@@ -227,14 +227,3 @@ def test_mcp_and_rest_expose_stage_and_countup_fields(domain_service, tmp_path):
     fdata = json.loads(body)
     assert code == 200 and fdata["ok"] and "focusRounds" in fdata
     assert any(r["planId"] == pid for r in fdata["focusRounds"])
-
-
-def test_builtin_ai_review_plan_is_readonly():
-    import main
-    tools = {t["function"]["name"]: t["function"] for t in main.AGENT_TOOLS}
-    assert "review_list" in tools
-    for n in ("review_add", "review_done", "review_plan_ai",
-              "review_stage_add", "review_stage_toggle", "review_stage_delete"):
-        assert n not in tools, n
-        assert n not in main.Api.LEARN_TOOLS, n
-        assert n not in main.Api.LEARN_CONFIRM, n

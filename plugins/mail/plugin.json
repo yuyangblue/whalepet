@@ -1,0 +1,57 @@
+{
+  "id": "mail",
+  "name": "邮箱提醒",
+  "version": "1.0",
+  "kind": "im",
+  "defaultOn": false,
+  "desc": "接入你的武大邮箱（IMAP 只读）。每天早（当天第一次打开糯米）、中午、晚上各看一次新邮件，让糯米判断是不是广告、有没有用，只在糯米气泡提醒（不发 Windows 系统通知）。授权码用本机 DPAPI 加密保存，不写进 data.json。首次只建立基线，不会把历史邮件弹出来；之后只提醒新到的邮件。",
+  "config": [
+    {
+      "key": "address",
+      "label": "武大邮箱地址",
+      "default": "",
+      "hint": "完整邮箱，例如 xxxx@whu.edu.cn"
+    },
+    {
+      "key": "imapHost",
+      "label": "IMAP 服务器",
+      "default": "imap.whu.edu.cn"
+    },
+    {
+      "key": "imapPort",
+      "label": "端口（SSL）",
+      "type": "number",
+      "default": 993
+    },
+    {
+      "key": "noonTime",
+      "label": "中午检查时间",
+      "default": "12:00",
+      "hint": "24 小时制 HH:MM。早上那次在当天第一次打开糯米时自动检查。"
+    },
+    {
+      "key": "eveningTime",
+      "label": "晚上检查时间",
+      "default": "19:00",
+      "hint": "24 小时制 HH:MM。"
+    },
+    {
+      "key": "judge",
+      "label": "让糯米判断是否广告 / 有没有用",
+      "type": "bool",
+      "default": true,
+      "hint": "开启后会把发件人、主题和正文摘要交给当前聊天模型判断（正文只在内存里处理、不保存）。没配模型时只显示原始来信信息。"
+    },
+    {
+      "key": "enable",
+      "label": "开启新邮件提醒",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "permissions": [
+    "tool",
+    "net",
+    "notify"
+  ]
+}

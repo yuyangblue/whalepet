@@ -7,8 +7,8 @@ import sqlite3
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from core import diagnostics
 
-import diagnostics
 
 BASE = Path(__file__).resolve().parents[1]
 
@@ -96,10 +96,9 @@ def test_build_diagnostics_works_with_missing_files(tmp_path):
 
 
 def test_diagnostics_ui_and_api_wiring():
-    main_src = (BASE / 'main.py').read_text(encoding='utf-8')
-    app_src = (BASE / 'app.js').read_text(encoding='utf-8')
-    html_src = (BASE / 'index.html').read_text(encoding='utf-8')
-    assert 'import diagnostics' in main_src
-    assert 'def export_diagnostics' in main_src
-    assert 'function exportDiagnostics' in app_src
-    assert 'wkDiagnostics' in app_src and 'wkDiagnostics' in html_src
+    hub_src = (BASE / 'app' / 'settings_hub.py').read_text(encoding='utf-8')
+    ui_src = (BASE / 'tauri' / 'public' / 'study-settings.js').read_text(encoding='utf-8')
+    assert 'import diagnostics' in hub_src
+    assert '/api/settings/diagnostics' in hub_src
+    assert '/api/settings/diagnostics' in ui_src
+    assert '生成诊断包' in ui_src

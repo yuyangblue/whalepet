@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/default-schema.json",
+  "identifier": "default",
+  "description": "default capabilities",
+  "local": true,
+  "windows": ["main", "pet", "panel"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

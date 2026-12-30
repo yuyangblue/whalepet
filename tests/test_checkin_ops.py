@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from conftest import make_op
-from domain_service import today_key
-
+from domain.domain_service import today_key
 
 def test_checkin_mark_same_day_idempotent(domain_service):
     added = domain_service.apply(make_op("checkin_add", name="背单词"))

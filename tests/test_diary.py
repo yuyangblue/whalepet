@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from conftest import make_op
-from domain_service import DomainService, today_key
-
+from domain.domain_service import DomainService, today_key
 
 def _active_memory(service):
     return [x for x in service._list("memory") if not x.get("deleted")]

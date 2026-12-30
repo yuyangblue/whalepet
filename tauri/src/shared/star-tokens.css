@@ -1,0 +1,38 @@
+/* 星海手账 · 共享设计令牌（从学习平台 theme.css 提炼，供主窗聊天界面复用） */
+:root {
+  --paper: #fbf6ec; --paper-2: #fffdf8; --paper-3: #fff8eb; --paper-deep: #f3e7d3;
+  --ink: #22335c; --ink-2: #59688f; --ink-3: #8491b1;
+  --deep: #3b5ea8; --deep-2: #2c498b; --sky: #a8d8f0; --sky-soft: #e7f5fc;
+  --coral: #f2a0ae; --coral-deep: #d96d85; --coral-soft: #fce4e9;
+  --cream: #f6d98b; --cream-soft: #fff3d2;
+  --mint: #a8e0d0; --mint-deep: #3e9e78; --mint-soft: #e1f7f1;
+  --lilac: #cdbdf2; --lilac-soft: #f0eaff;
+  --ok: #3e9e78; --warn: #d8952f; --danger: #c9503e;
+  --line: rgba(59, 94, 168, 0.18); --line-2: rgba(59, 94, 168, 0.11); --line-strong: rgba(59, 94, 168, 0.32);
+  --shadow-paper: 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 10px 26px rgba(59, 94, 168, 0.12), 0 2px 4px rgba(59, 94, 168, 0.06);
+  --shadow-sticker: 0 2px 0 rgba(255, 255, 255, 0.9) inset, 0 8px 18px rgba(59, 94, 168, 0.14), 0 2px 3px rgba(59, 94, 168, 0.08);
+  --radius-xl: 26px; --radius-lg: 20px; --radius: 16px; --radius-sm: 12px; --radius-pill: 999px;
+  --font-display: "LXGW WenKai", "LXGW WenKai Screen", "KaiTi", "STKaiti", "Kaiti SC", "Microsoft YaHei UI", sans-serif;
+  --font-body: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.23 0 0 0 0 0.20 0 0 0 0 0.12 0 0 0 0.045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+body {
+  background: var(--paper) var(--paper-noise);
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+
+/* 夜间星海手账 */
+[data-theme="dark"] {
+  --paper: #111c37; --paper-2: #1a2849; --paper-3: #1e2e54; --paper-deep: #25365f;
+  --ink: #f7eedc; --ink-2: #bcc8e4; --ink-3: #8392b7;
+  --deep: #7ca5ee; --deep-2: #9dbdf8; --sky: #8ecdf3; --sky-soft: #1d3758;
+  --coral: #f0a2b5; --coral-deep: #f4b5c4; --coral-soft: #4a2a40;
+  --cream: #f2d487; --cream-soft: #3e3622;
+  --mint: #8fd7c5; --mint-deep: #7cd8b9; --mint-soft: #1c3d3c;
+  --lilac: #b9a4ea; --lilac-soft: #332b54;
+  --line: rgba(242, 212, 135, 0.22); --line-2: rgba(242, 212, 135, 0.13); --line-strong: rgba(242, 212, 135, 0.42);
+  --shadow-paper: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 12px 28px rgba(2, 8, 26, 0.45), 0 2px 5px rgba(2, 8, 26, 0.35);
+  --shadow-sticker: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 20px rgba(2, 8, 26, 0.42), 0 2px 4px rgba(2, 8, 26, 0.3);
+}

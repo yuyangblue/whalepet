@@ -3,7 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 
-PLUGINS = Path(__file__).resolve().parents[1] / "plugins.py"
+PLUGINS = Path(__file__).resolve().parents[1] / "integrations" / "plugins.py"
 spec = importlib.util.spec_from_file_location("plugin_host_under_test", PLUGINS)
 plugins_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugins_mod)

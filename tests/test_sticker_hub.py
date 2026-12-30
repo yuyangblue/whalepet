@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-import sticker_hub as hub
+from integrations import sticker_hub as hub
 
 
 def _png_bytes(w=4, h=4):

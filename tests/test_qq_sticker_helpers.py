@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import types
 from pathlib import Path
+from core import approval_policy
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "qq" / "plugin.py"
@@ -142,10 +143,12 @@ def test_received_qq_sticker_is_labeled_and_auto_saved(tmp_path, monkeypatch):
 
 
 def test_sticker_tools_are_gated_by_confirm_policy():
-    from agent_tool_router import PLUGIN_CONFIRM
 
+    # 插件工具（尤其外发/添加表情）不能进入免确认白名单，也不允许长期记忆授权。
     for name in ("qq_sticker_send", "px_qq_sticker_send", "qq_sticker_add", "px_qq_sticker_add"):
-        assert name in PLUGIN_CONFIRM
+        assert name not in approval_policy.REMEMBERABLE, name
+        info = approval_policy.info('plugin_tool', {'name': name})
+        assert info['auto'] is False and info['rememberable'] is False, (name, info)
 
 
 def test_manifest_has_sticker_config_and_new_version():

@@ -5,10 +5,10 @@ import json
 import time
 from datetime import date
 
-from domain_service import DomainService
-from domain_store import DomainStore
-import study_hub
+from domain.domain_service import DomainService
 
+from domain.domain_store import DomainStore
+from domain import study_hub
 PNG_1X1 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAF"
            "gQIAH8Q2WQAAAABJRU5ErkJggg==")
 

@@ -1,30 +1,22 @@
-# 构建产物与事故恢复工作区，不进版本库
+# 构建产物与中间缓存，不进版本库（由 build_sidecar.py / npm / cargo 重新生成）
 dist/
 build/
-_extract/
+sidecar-dist/
+tauri/dist/
+tauri/node_modules/
+tauri/src-tauri/sidecar/
+tauri/src-tauri/target/
 __pycache__/
 *.pyc
-*.zip
-_backup_v79/
-release/
-
-# Vue 前端依赖
-frontend/node_modules/
-
-# v195：旧整包构建归档（合计约 1.3GB）与本地日志，不进版本库（文件保留在磁盘）
-dist_v*_hold/
+.pytest_cache/
 *.log
-
-# v196：已退出打包与加载的旧编译内核，仅本地留档
-_core/
+.skills/
 
 # 运行期数据与本地凭据，绝不入库
 plugin_data/
 codearts.json
 chatkey.bin
+tests/_tmp_appdata*/
 
 # 第三方 vendored 依赖：运行时由 requirements.txt 安装
 plugins/checkin/Crypto/
-
-# 测试产生的临时应用数据
-tests/_tmp_appdata*/

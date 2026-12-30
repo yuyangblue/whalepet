@@ -28,8 +28,7 @@ def make_op(kind: str, **payload):
 
 @pytest.fixture()
 def domain_store(tmp_path):
-    from domain_store import DomainStore
-
+    from domain.domain_store import DomainStore
     db = tmp_path / "domain.db"
     data = tmp_path / "data.json"
     store = DomainStore(db, data_path=data)
@@ -43,8 +42,7 @@ def memory_files():
 
 @pytest.fixture()
 def domain_service(domain_store, memory_files):
-    from domain_service import DomainService
-
+    from domain.domain_service import DomainService
     def write_memory(text):
         memory_files.append(text)
 

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """v240：表情包/图片元数据必须跟着聊天原文落库，回看历史不能只剩空气泡。"""
 import json
+from chat import chat_store
 
-import chat_store
 
 
 def test_sticker_and_image_survive_history(tmp_path):

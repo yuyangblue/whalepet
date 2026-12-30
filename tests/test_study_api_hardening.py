@@ -5,10 +5,10 @@ import sqlite3
 from datetime import date, timedelta
 
 from conftest import make_op
+from domain import study_hub
 
 
 def _hub(domain_service, tmp_path):
-    import study_hub
     return study_hub.StudyHub(domain_service, tmp_path)
 
 
@@ -47,7 +47,6 @@ def test_review_date_required_real_date_and_reminder_at(domain_service):
     assert dn["ok"] and dn["data"]["item"]["done"] is True and dn["data"]["item"]["doneAt"]
 
     # MCP schema 也要有 at，且 date 必填
-    import study_hub
     tools = {t["name"]: t for t in study_hub.MCP_TOOLS}
     assert "at" in tools["study_review_add"]["inputSchema"]["properties"]
     assert "date" in tools["study_review_add"]["inputSchema"]["required"]
@@ -99,8 +98,8 @@ def test_review_shift_overdue_and_range(domain_service):
 
 
 def test_course_persists_across_reopen_and_update_delete_by_id(domain_store, memory_files):
-    from domain_service import DomainService
-    from domain_store import DomainStore
+    from domain.domain_service import DomainService
+    from domain.domain_store import DomainStore
     svc = DomainService(domain_store, mem_writer=memory_files.append)
     r = svc.apply(make_op("course_add", name="离散数学", day=2, start="10:00", end="11:40", place="教五"))
     assert r["ok"], r
@@ -192,7 +191,6 @@ def test_checkin_rename_and_daylog_add_alias(domain_service):
 
 def test_mcp_tool_catalog_and_categories(domain_service, tmp_path):
     hub = _hub(domain_service, tmp_path)
-    import study_hub
     names = {t["name"] for t in study_hub.MCP_TOOLS}
     assert len(names) >= 30
     for n in ("study_checkin_add", "study_checkin_mark", "study_checkin_rename", "study_checkin_delete",

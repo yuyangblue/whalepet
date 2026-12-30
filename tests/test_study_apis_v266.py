@@ -2,10 +2,10 @@
 """v266：错题标签/分类/详情/编辑、全模块 REST 便捷接口、今日提醒、打卡专注模式。"""
 import json
 from datetime import date, timedelta
+from domain import domain_service
+from domain import domain_store
+from domain import study_hub
 
-import domain_service
-import domain_store
-import study_hub
 
 _seq = [0]
 

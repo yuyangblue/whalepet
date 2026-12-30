@@ -3,11 +3,12 @@
 import json
 from datetime import date
 
-from domain_service import DomainService
-from domain_store import DomainStore
-import study_hub
-from study_hub import _week_of_day
+from domain.domain_service import DomainService
 
+from domain.domain_store import DomainStore
+from domain.study_hub import _week_of_day
+from domain import study_hub
+from app import study_platform
 
 def _svc(tmp_path, shared):
     store = DomainStore(tmp_path / "domain.db", data_path=tmp_path / "data.json")
@@ -84,7 +85,6 @@ def test_mcp_course_add_raw_week(tmp_path):
 
 
 def test_study_platform_reads_shared_data_for_week1(tmp_path):
-    import study_platform
     data = {"week1": "2026-09-07", "whuTerm": "2026-2027-1", "courses": []}
     (tmp_path / "data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     got = study_platform.read_shared_data(tmp_path)

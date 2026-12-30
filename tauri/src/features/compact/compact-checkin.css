@@ -1,0 +1,95 @@
+/* 小蓝单 · 打卡页样式：复用旧 style.css 的打卡段（浅蓝海蓝纸感），作用域限制在 .ckpage 内，
+   避免影响面板其它区块。class/id 沿用旧版以便视觉一致。 */
+.ckpage {
+  --ink: #22335c;
+  --ink2: #3c4e75;
+  --mute: #64748f;
+  --line: rgba(34, 51, 92, 0.1);
+  --blue: #3b5ea8;
+  --pink: #e58a9c;
+  --soft: #e9effa;
+  color: var(--ink);
+  font-size: 12px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.ckpage #ckBond {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 9px;
+  padding: 8px 10px;
+  background: linear-gradient(135deg, rgba(255, 236, 242, 0.85), rgba(240, 246, 255, 0.85));
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 11px;
+}
+.ckpage #bondHeart {
+  font-size: 17px;
+  line-height: 1;
+  color: #c9c9d2;
+  flex: 0 0 auto;
+  transition: color 0.35s, transform 0.35s;
+}
+.ckpage #bondHeart.warm { color: #e58a9c; }
+.ckpage #bondHeart.hot { color: #d9627c; transform: scale(1.12); }
+.ckpage .bondMain { flex: 1 1 auto; min-width: 0; }
+.ckpage .bondLine { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+.ckpage .bondLine b { font-size: 11px; color: var(--ink); font-weight: 600; }
+.ckpage .bondLine span { font-size: 9px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ckpage .bondBar { height: 5px; border-radius: 3px; background: rgba(120, 150, 190, 0.16); overflow: hidden; }
+.ckpage .bondBar i {
+  display: block; height: 100%; border-radius: 3px; width: 0;
+  background: linear-gradient(90deg, #f2a7b8, #e58a9c 60%, #d9627c);
+  transition: width 0.45s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.ckpage #moodChip {
+  display: flex; align-items: center; gap: 4px; margin-top: 4px;
+  font-size: 9px; color: var(--mute); line-height: 1.3;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.ckpage #moodChip i { flex: 0 0 auto; width: 5px; height: 5px; border-radius: 50%; background: #b9c6d6; }
+.ckpage #moodChip i.warm { background: #e58a9c; }
+.ckpage #moodChip i.cool { background: #7fa8c9; }
+.ckpage #moodChip i.low { background: #9aa3b2; }
+
+.ckpage #ckHero { text-align: center; margin: 2px 0 10px; }
+.ckpage #ckToday {
+  width: 100%; border: 0; border-radius: 12px; padding: 10px 8px; cursor: pointer;
+  font-family: inherit; font-size: 13px; font-weight: 600; color: #fff;
+  background: linear-gradient(135deg, #6e8ad4, #4666b0); transition: filter 0.18s, transform 0.18s;
+}
+.ckpage #ckToday:hover { filter: brightness(1.06); transform: translateY(-1px); }
+.ckpage #ckToday.done { background: linear-gradient(135deg, #5cc0a4, #43a98c); }
+.ckpage .cknums { display: flex; justify-content: space-around; margin-top: 11px; }
+.ckpage .cknums div { display: flex; flex-direction: column; align-items: center; }
+.ckpage .cknums b { font-size: 21px; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ckpage .cknums span { font-size: 9.5px; color: var(--mute); margin-top: 2px; }
+
+.ckpage #ckTasks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.ckpage .empty { font-size: 11px; color: var(--mute); text-align: center; padding: 10px 0; }
+.ckpage .cktask { border: 1px solid var(--line); border-radius: 11px; padding: 7px 9px; background: rgba(255, 255, 255, 0.72); }
+.ckpage .ckrow { display: flex; align-items: center; gap: 5px; }
+.ckpage .ckrow b { flex: 1; font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ckpage .ckrow .mini-stat { font-size: 9px; color: var(--mute); white-space: nowrap; }
+.ckpage .ckrow .x { border: 0; background: transparent; color: #d3d3db; font-size: 12px; cursor: pointer; font-family: inherit; padding: 0 2px; }
+.ckpage .ckrow .x:hover { color: var(--pink); }
+.ckpage .ckstrip { display: flex; gap: 2px; margin: 5px 0; }
+.ckpage .ckstrip .dot { flex: 1; height: 5px; border-radius: 3px; background: rgba(40, 40, 50, 0.08); cursor: pointer; }
+.ckpage .ckstrip .dot.on { background: #4cb7a0; }
+.ckpage .ckstrip .dot.miss { background: rgba(229, 138, 156, 0.55); }
+.ckpage .ckstrip .dot.today { outline: 1px solid var(--blue); }
+.ckpage .ckbtn {
+  width: 100%; border: 0; border-radius: 8px; padding: 5px; cursor: pointer;
+  font-family: inherit; font-size: 10.5px; background: var(--blue); color: #fff;
+}
+.ckpage .ckbtn.done { background: #43a98c; }
+.ckpage .addrow { display: flex; gap: 6px; margin-top: 8px; }
+.ckpage .addrow input {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; font-family: inherit; font-size: 11px; color: var(--ink); background: #fff;
+}
+.ckpage .addrow button {
+  border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  font-family: inherit; font-size: 12px; background: var(--blue); color: #fff;
+}

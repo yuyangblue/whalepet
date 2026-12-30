@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """v265：错题本扩充为「错题 + 疑惑」，MCP/REST/快照与筛选兼容老数据。"""
 import json
+from domain import domain_service
+from domain import domain_store
+from domain import study_hub
 
-import domain_service
-import domain_store
-import study_hub
 
 
 def _make(tmp_path):

@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """v262：待办完成/恢复、日期与提醒时间编辑。"""
-from domain_service import DomainService
-from domain_store import DomainStore
-import study_hub
-
+from domain.domain_service import DomainService
+from domain.domain_store import DomainStore
+from domain import study_hub
 
 def _svc(tmp_path):
     store = DomainStore(tmp_path / "domain.db", data_path=tmp_path / "data.json")

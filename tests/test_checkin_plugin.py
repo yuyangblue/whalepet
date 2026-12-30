@@ -7,8 +7,7 @@ import types
 from datetime import datetime
 from pathlib import Path
 
-from plugins import PluginHost
-
+from integrations.plugins import PluginHost
 PET = Path(__file__).resolve().parents[1]
 PLUGIN_SRC = PET / "plugins"
 

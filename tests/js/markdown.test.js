@@ -3,7 +3,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 
-const mdUrl = pathToFileURL(path.join(__dirname, '../../study/md.js')).href;
+const mdUrl = pathToFileURL(path.join(__dirname, '../../tauri/public/study/md.js')).href;
 
 test('Markdown 渲染：粗体/代码/列表可用，原始 HTML 被转义', async () => {
   const { mdInline, mdBlock } = await import(mdUrl);

@@ -1,0 +1,105 @@
+/* 小蓝单 · 待办页样式：复用旧 style.css 待办段（浅蓝纸感），作用域限定 .todopage。 */
+.todopage {
+  --ink: #22335c;
+  --ink2: #3c4e75;
+  --mute: #64748f;
+  --line: rgba(34, 51, 92, 0.1);
+  --blue: #3b5ea8;
+  --blue-d: #2b477e;
+  --pink: #e58a9c;
+  --soft: #e9effa;
+  color: var(--ink);
+  font-size: 12px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.todopage .td-list { flex: 1; overflow-y: auto; min-height: 0; }
+.todopage .todo { display: flex; align-items: flex-start; gap: 8px; padding: 7px; border-radius: 9px; }
+.todopage .todo:hover { background: var(--soft); }
+.todopage .ck {
+  width: 15px; height: 15px; border: 1.5px solid #cfcfd9; border-radius: 5px; flex: 0 0 auto;
+  margin-top: 2px; cursor: pointer; position: relative; transition: all 0.18s;
+}
+.todopage .ck:hover { border-color: var(--blue); }
+.todopage .ck.on { background: var(--blue); border-color: var(--blue); }
+.todopage .ck.on::after {
+  content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px;
+  border: solid #fff; border-width: 0 1.7px 1.7px 0; transform: rotate(42deg);
+}
+.todopage .todo .tx { flex: 1; font-size: 12px; line-height: 1.45; word-break: break-word; }
+.todopage .todo.done .tx { color: #b6b6c0; text-decoration: line-through; }
+.todopage .todo .tm { display: block; font-size: 9.5px; color: var(--mute); margin-top: 2px; }
+.todopage .todo .x {
+  border: 0; background: transparent; color: #d3d3db; font-size: 13px; cursor: pointer;
+  font-family: inherit; padding: 0 2px;
+}
+.todopage .todo .x:hover { color: var(--pink); }
+.todopage .addrow { display: flex; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.todopage .addrow input[type="text"] {
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.75); border-radius: 8px;
+  padding: 6px 8px; font-size: 11.5px; font-family: inherit; color: var(--ink); outline: none; flex: 1; min-width: 0;
+}
+.todopage .addrow input[type="date"] {
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.75); border-radius: 8px;
+  padding: 6px; font-size: 10.5px; font-family: inherit; color: var(--ink); flex: 0 0 128px;
+}
+.todopage .mini {
+  width: 34px; border: 0; border-radius: 8px; background: var(--blue); color: #fff;
+  font-size: 15px; cursor: pointer; font-family: inherit; flex: 0 0 auto;
+}
+.todopage .mini:hover { background: var(--blue-d); }
+.todopage .empty { font-size: 11px; color: var(--mute); text-align: center; padding: 16px 0; }
+.todopage .td-clear { margin-top: 6px; text-align: center; }
+.todopage .ghostb {
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.7); color: var(--mute);
+  border-radius: 8px; padding: 4px 10px; font-size: 10.5px; cursor: pointer; font-family: inherit;
+}
+.todopage .ghostb:hover { color: var(--pink); border-color: var(--pink); }
+.todopage .todo-expand {
+  margin-left: 6px; flex: 0 0 auto; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.7); color: var(--mute); border-radius: 7px;
+  padding: 1px 6px; font-size: 9.5px; cursor: pointer; font-family: inherit;
+}
+.todopage .subtask-panel { padding: 2px 8px 6px 30px; }
+.todopage .subtask-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink2); padding: 2px 0; }
+.todopage .subtask-row.done .sub-tx { text-decoration: line-through; opacity: 0.55; }
+.todopage .sub-ck { width: 12px; height: 12px; border: 1.5px solid #c4b7a4; border-radius: 50%; cursor: pointer; flex: 0 0 auto; }
+.todopage .sub-ck.on { background: #43a98c; border-color: #43a98c; }
+.todopage .sub-x { margin-left: auto; border: 0; background: transparent; color: #d3d3db; font-size: 12px; cursor: pointer; padding: 0 2px; }
+.todopage .subtask-form { display: flex; gap: 5px; margin-top: 4px; }
+.todopage .subtask-form input {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 7px;
+  padding: 4px 7px; font-family: inherit; font-size: 11px; color: var(--ink);
+}
+.todopage .subtask-form button {
+  border: 0; border-radius: 7px; padding: 4px 10px; background: var(--blue); color: #fff;
+  font-family: inherit; font-size: 11px; cursor: pointer;
+}
+
+.todopage .td-open {
+  border: 1px dashed rgba(40, 106, 132, .3);
+  background: rgba(255, 255, 255, .6);
+  color: #507184; border-radius: 8px; padding: 5px 10px; font: inherit;
+  font-size: 11px; cursor: pointer; margin-bottom: 6px;
+}
+.todopage .td-open:hover { background: #eaf3f7; }
+.todopage .todo-edit {
+  margin-left: 4px; flex: 0 0 auto; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .7); color: var(--mute); border-radius: 7px;
+  padding: 1px 6px; font-size: 9.5px; cursor: pointer; font-family: inherit;
+}
+.todopage .edit-in {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 7px;
+  padding: 5px 7px; font: inherit; font-size: 12px; color: var(--ink);
+}
+.todopage .edit-d, .todopage .edit-t {
+  width: 118px; border: 1px solid var(--line); border-radius: 7px;
+  padding: 3px 5px; font: inherit; font-size: 10.5px; color: var(--ink); flex: 0 0 auto;
+}
+.todopage .edit-t { width: 84px; }
+.todopage .mini2 {
+  border: 0; border-radius: 7px; padding: 5px 9px; background: var(--blue);
+  color: #fff; font: inherit; font-size: 11px; cursor: pointer; flex: 0 0 auto;
+}

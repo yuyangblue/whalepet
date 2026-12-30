@@ -1,6 +1,6 @@
-# 鲸鱼娘 / pet 发布操作单
+# 糯米 Tauri 版发布操作单
 
-> 目标：任一发布版本都能追溯到源码版本、真实构建产物、SHA-256 和 `latest.json`。
+> 目标：任一发布版本都能追溯到源码版本、真实构建产物、SHA-256 和 `tauri-latest.json`。
 >
 > 原则：**先构建和测试，再上传产物，最后更新发布清单**；任何一步失败都停止，不生成“看似成功”的清单。
 
@@ -8,93 +8,83 @@
 
 ## 1. 发布前检查
 
-1. 修改 `main.py` 的 `APP_VERSION`（唯一版本源），例如 `v281`。
-2. 更新 `C:\Users\29469\开发\实现清单3.md` 中对应完成项。
-3. 在项目根运行三件套：
+1. 更新 `tauri/src-tauri/tauri.conf.json` 与 `tauri/package.json` 版本号，确认 `settings_hub.SettingsHub(..., version=...)` 展示版本一致。
+2. 在项目根运行三件套：
 
 ```powershell
-python -m pytest
+uv run --python 3.13 --with pytest python -m pytest
 node --test "tests/js/**/*.test.js"
-cd frontend
-npm ci
-npm run typecheck
-cd ..
+cd tauri
+npm run build
 ```
 
-4. 检查工作区，确保没有误带入密钥、`plugin_data/`、构建产物等文件。
+3. 检查工作区，确保没有误带入密钥、`plugin_data/`、构建产物等文件。
 
 ---
 
 ## 2. 构建与校验
 
 ```powershell
-python build_release.py --notes "本次版本更新说明" --released 2026-12-26 --out <交付目录>
+uv run --python 3.13 --with pyinstaller==6.22.3 python build_sidecar.py --copy-to-tauri
+cd tauri
+npm run tauri build
 ```
 
-构建脚本会校验：
-
-- `dist/鲸鱼娘/version.json` 与 `APP_VERSION` 一致
-- zip 内 `鲸鱼娘/version.json` 与 `APP_VERSION` 一致
-- `dist/鲸鱼娘/鲸鱼娘.exe` 存在
-- zip 存在，并打印真实 size / SHA-256
-- `latest.json` 结构合法
-
-如果提供 `--notes`，会在 `dist/latest.json` 生成发布清单草稿；**此时不要直接提交到仓库**，因为 GitHub Release 和下载地址尚未创建。
+`build_sidecar.py` 会自动冒烟自检（就绪握手、`/api/study/health`、插件清单、桌宠动作清单）并打印 sidecar SHA-256；安装包产物在 `tauri/src-tauri/target/release/bundle/nsis/`。
 
 ---
 
 ## 3. 上传 GitHub Release
 
 ```powershell
-gh release create v281 "dist/鲸鱼娘便携版_v281.zip" `
+gh release create 0.1.0 "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.exe" `
   --repo yuyangblue/whalepet `
-  --title "v281" `
+  --title "0.1.0" `
   --notes "本次版本更新说明"
 ```
 
-上传后必须确认：
-
-- Release tag 与 `APP_VERSION` 完全一致
-- 资产文件名与本地 zip 名称完全一致
-- 下载地址可访问
+上传后确认 Release tag、资产文件名与下载地址可访问。
 
 ---
 
-## 4. 生成并提交 latest.json
+## 4. 生成并提交 tauri-latest.json
 
-优先直接使用 `build_release.py` 生成的 `dist/latest.json`；若需要重新生成，使用真实 zip：
+用真实安装包计算 SHA-256 与 size，禁止手工填写这两个字段：
 
 ```powershell
-python tools/make_latest.py --zip "dist/鲸鱼娘便携版_v281.zip" `
-  --notes "本次版本更新说明" --released 2026-12-26
+Get-FileHash "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.exe" -Algorithm SHA256
+(Get-Item "tauri/src-tauri/target/release/bundle/nsis/糯米_0.1.0_x64-setup.exe").Length
 ```
 
-脚本会根据真实 zip 自动计算 URL、size、SHA-256。禁止手工填写这三个字段。
+仓库根 `tauri-latest.json` 示例：
 
-确认 `latest.json`：
+```json
+{
+  "tauriVersion": "0.1.0",
+  "version": "0.1.0",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/糯米_0.1.0_x64-setup.exe",
+  "sha256": "<真实 SHA-256>",
+  "size": <真实字节数>,
+  "notes": "本次版本更新说明"
+}
+```
 
-- `version` 与 `APP_VERSION` 一致
-- `url` 指向已上传的 Release 资产
-- `sha256` 与本地 zip 一致
-- `size` 与本地 zip 一致
-- `released` 是真实日期
-
-提交 `latest.json` 后推送仓库。
+地址需 URL 编码中文文件名；提交并推送清单后再发版。
 
 ---
 
 ## 5. 升级验证
 
-1. 在旧版本客户端点击检查更新。
-2. 确认能检测到新版本，且版本号、说明、大小正确。
-3. 下载并校验 SHA-256。
-4. 完成覆盖升级，重启应用。
-5. 确认 `app_info` 版本正确，`domain.db`、聊天记录、配置和插件状态均保留。
+1. 在旧版本客户端设置页「应用更新」点击检查更新。
+2. 确认版本号、说明、大小正确。
+3. 点击一键更新，确认下载与 SHA-256 校验通过。
+4. 等待主进程退出、sidecar 回收、robocopy 覆盖并自动重启。
+5. 确认 `domain.db`、聊天记录、配置和插件状态均保留。
 
 ---
 
 ## 6. 回滚
 
-- 保留上一个可用 `latest.json` 和对应 Release 资产。
-- 若新版本异常，先把 `latest.json` 恢复到上一个稳定版本，再推送。
+- 保留上一个可用 `tauri-latest.json` 和对应 Release 资产。
+- 若新版本异常，先把 `tauri-latest.json` 恢复到上一个稳定版本，再推送。
 - 不删除旧 Release 资产，保证回滚地址仍可下载。

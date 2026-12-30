@@ -1,0 +1,233 @@
+html,
+body,
+#pet-app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+body {
+  color: #3c3329;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  user-select: none;
+}
+
+.pet-window {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: transparent;
+}
+
+.pet-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 0;
+  cursor: grab;
+}
+
+.pet-stage:active {
+  cursor: grabbing;
+}
+
+.pet-bubble {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  display: grid;
+  gap: 1px;
+  max-width: 88%;
+  padding: 7px 11px;
+  border: 1px solid rgba(220, 198, 165, .9);
+  border-radius: 12px;
+  background: rgba(255, 252, 243, .92);
+  box-shadow: 0 5px 15px -12px #6d4e2a;
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-align: center;
+}
+
+.pet-bubble strong {
+  color: #7f4f3e;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pet-bubble small {
+  color: #9a8667;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.pet-model {
+  position: absolute;
+  inset: 0;
+}
+
+.pet-whale {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: min(78%, 170px);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 50%;
+  background: #fffaf0;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 13px rgba(63, 43, 19, .28));
+  transform: translateX(-50%);
+  -webkit-user-drag: none;
+}
+
+.pet-live2d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .22s ease;
+}
+
+.pet-live2d.ready {
+  opacity: 1;
+}
+
+.pet-live-error {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  left: 4px;
+  color: #a1594c;
+  font-size: 9px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.pet-tools {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 2px 4px;
+  opacity: .18;
+  transition: opacity .16s ease;
+}
+
+.pet-window:hover .pet-tools {
+  opacity: 1;
+}
+
+.pet-tools button {
+  padding: 4px 7px;
+  border: 1px solid rgba(215, 190, 156, .82);
+  border-radius: 8px;
+  background: rgba(255, 250, 239, .9);
+  color: #7e6549;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.pet-tools button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.pet-tools .pet-quit {
+  color: #a1594c;
+}
+
+.pet-tools button:first-child,
+.pet-tools button:nth-child(2) {
+  min-width: 24px;
+  padding-right: 5px;
+  padding-left: 5px;
+}
+
+.pet-window.collapsed .pet-bubble {
+  display: none;
+}
+
+.pet-collapsed-bar {
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  left: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.pet-collapsed-bar button {
+  padding: 3px 8px;
+  border: 1px solid rgba(215, 190, 156, .82);
+  border-radius: 8px;
+  background: rgba(255, 250, 239, .9);
+  color: #7e6549;
+  cursor: pointer;
+  font-size: 9px;
+}
+
+.pet-collapsed-bar button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+/* 桌宠下方的时间 + 纯输入栏：紧贴角色底边 */
+.pet-feet {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 36px;
+  margin-top: -8px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 10px 4px;
+}
+
+.pet-clock {
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .5px;
+  color: #3c3329;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .7);
+}
+
+.pet-say {
+  flex: 1;
+  min-width: 0;
+}
+
+.pet-say input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border: 1px solid rgba(215, 190, 156, .9);
+  border-radius: 999px;
+  background: rgba(255, 252, 243, .94);
+  color: #4a3f2f;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  outline: none;
+}
+
+.pet-say input::placeholder {
+  color: #b5a98f;
+}
+
+.pet-say input:focus {
+  border-color: #e0a9b6;
+  background: #fff;
+}
+

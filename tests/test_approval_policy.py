@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import approval_policy as ap
+from core import approval_policy as ap
 
 
 def test_safe_mode_only_remembers_exact_low_risk_keys(tmp_path):

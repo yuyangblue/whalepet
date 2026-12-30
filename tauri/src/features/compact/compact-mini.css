@@ -1,0 +1,35 @@
+/* 小蓝单「更多」子页通用紧凑列表样式（课表/倒数日/错题共用）。 */
+.mini-page {
+  --ink: #22335c;
+  --ink2: #3c4e75;
+  --mute: #64748f;
+  --line: rgba(34, 51, 92, 0.1);
+  --blue: #3b5ea8;
+  --pink: #e58a9c;
+  --soft: #e9effa;
+  color: var(--ink2);
+  font-size: 12px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mini-page .mini-list { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.mini-page .mini-empty { font-size: 11px; color: var(--mute); text-align: center; padding: 16px 0; }
+.mini-page .mini-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; }
+.mini-page .mini-row:hover { background: var(--soft); }
+.mini-page .mini-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mini-page .mini-meta { font-size: 10px; color: var(--mute); white-space: nowrap; }
+.mini-page .mini-x { border: 0; background: transparent; color: #d3d3db; font-size: 13px; cursor: pointer; padding: 0 2px; }
+.mini-page .mini-x:hover { color: var(--pink); }
+.mini-page .mini-tag { font-size: 9px; color: var(--mute); border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; }
+.mini-page .mini-btn { border: 1px solid var(--line); background: rgba(255, 255, 255, 0.7); color: var(--ink2); border-radius: 7px; padding: 2px 8px; font-size: 10px; cursor: pointer; font-family: inherit; }
+.mini-page .mini-btn:hover { border-color: var(--blue); color: var(--blue); }
+.mini-page .mini-add { display: flex; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.mini-page .mini-add input {
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.75); border-radius: 8px;
+  padding: 6px 8px; font-size: 11px; font-family: inherit; color: var(--ink); min-width: 0;
+}
+.mini-page .mini-add input.r { flex: 1; }
+.mini-page .mini-add select { border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 11px; font-family: inherit; color: var(--ink); }
+.mini-page .mini-add button { border: 0; border-radius: 8px; padding: 0 12px; background: var(--blue); color: #fff; font-size: 14px; cursor: pointer; }

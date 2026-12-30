@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 from datetime import date
 
-from domain_service import parse_day, valid_todo_date, week_bounds, week_of_only_date
-
+from domain.domain_service import parse_day, valid_todo_date, week_bounds, week_of_only_date
 
 def test_parse_and_validate_day():
     assert parse_day("2026-12-18") == date(2026, 12, 18)

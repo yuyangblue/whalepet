@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from conftest import make_op
-from domain_service import DomainService, mem_add_item
-
+from domain.domain_service import DomainService, mem_add_item
 
 def test_memory_defaults_and_merge_max_strength():
     items = []

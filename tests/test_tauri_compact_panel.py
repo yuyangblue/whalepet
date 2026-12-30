@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TAURI = ROOT / "tauri"
+
+
+def _rust() -> str:
+    return (TAURI / "src-tauri" / "src" / "main.rs").read_text(encoding="utf-8")
+
+
+def test_compact_panel_window_and_frontend_entry():
+    config = json.loads(
+        (TAURI / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    windows = {window["label"]: window for window in config["app"]["windows"]}
+    panel = windows["panel"]
+
+    assert panel["url"] == "panel.html"
+    assert panel["transparent"] is True
+    assert panel["decorations"] is False
+    assert panel["alwaysOnTop"] is True
+    assert panel["skipTaskbar"] is True
+    assert panel["resizable"] is False
+    assert panel["visible"] is False
+
+    vite = (TAURI / "vite.config.ts").read_text(encoding="utf-8")
+    assert "panel: 'panel.html'" in vite
+    assert (TAURI / "panel.html").is_file()
+    assert (TAURI / "src" / "panel.ts").is_file()
+    assert (TAURI / "src" / "CompactPanel.vue").is_file()
+
+
+def test_compact_panel_rust_commands_and_capability():
+    rust = _rust()
+    capabilities = json.loads(
+        (TAURI / "src-tauri" / "capabilities" / "default.json").read_text(encoding="utf-8"))
+
+    for cmd in ("hide_compact_panel", "open_main_feature", "play_pet_motion", "toggle_compact_panel"):
+        assert f"fn {cmd}" in rust, cmd
+        assert f"{cmd}," in rust, f"{cmd} 未注册到 invoke_handler"
+
+    assert "panel" in capabilities["windows"]
+    assert "打开小蓝单" in rust
+    assert "toggle_compact_panel_impl(app)" in rust
+
+
+def test_compact_panel_uses_pet_usage_and_navigation_events():
+    panel = (TAURI / "src" / "CompactPanel.vue").read_text(encoding="utf-8")
+    app = (TAURI / "src" / "App.vue").read_text(encoding="utf-8")
+    pet = (TAURI / "src" / "PetWindow.vue").read_text(encoding="utf-8")
+
+    assert "fetchPetUsage" in panel and "fetchPetStatus" in panel
+    assert "open_study" in panel and "hide_compact_panel" in panel
+    assert "play_pet_motion" in panel
+
+    assert "navigate-feature" in app and "listen" in app
+    assert "navigate-feature" in _rust()
+
+    assert "play-motion" in pet and "toggle_compact_panel" in pet
+
+
+def test_compact_chat_can_expand_to_main_chat():
+    chat = (TAURI / "src" / "features" / "compact" / "CompactChat.vue").read_text(encoding="utf-8")
+    assert "openFullChat" in chat
+    assert "open_main_feature" in chat and "feature: 'chat'" in chat
+    assert "hide_compact_panel" in chat
+    assert "放大聊天平台" in chat
+
+
+def test_compact_panel_wardrobe_ui_and_events():
+    panel = (TAURI / "src" / "CompactPanel.vue").read_text(encoding="utf-8")
+    pet = (TAURI / "src" / "PetWindow.vue").read_text(encoding="utf-8")
+    api = (TAURI / "src" / "features" / "pet" / "api.ts").read_text(encoding="utf-8")
+    wardrobe = (TAURI / "src" / "features" / "pet" / "wardrobe.ts").read_text(encoding="utf-8")
+    page = (TAURI / "pet.html").read_text(encoding="utf-8")
+
+    assert "fetchWardrobe" in api and "saveWardrobe" in api
+    assert "/api/pet/wardrobe" in api
+    assert "WEAR_PARTS" in wardrobe and "THEME_DOTS" in wardrobe and "THEMES" in wardrobe
+    assert "toggleWardrobe" in panel and "pickWear" in panel and "pickTheme" in panel
+    assert "wardrobe-updated" in panel
+    assert "applyWardrobeFrame" in pet and "applyThemeFilter" in pet
+    assert "wardrobe-updated" in pet
+    assert "/live2d/vendor/expressions.js" in page
+    assert (TAURI / "public" / "live2d" / "vendor" / "expressions.js").is_file()
+    assert (TAURI / "public" / "theme_0.png").is_file()
