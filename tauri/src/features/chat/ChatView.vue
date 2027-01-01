@@ -64,6 +64,14 @@ async function openStudy() {
   }
 }
 
+async function openTimetable() {
+  try {
+    await invoke('open_study_view', { view: 'plan' });
+  } catch {
+    await openStudy();
+  }
+}
+
 async function loadModel() {
   try {
     const data = await getJson<{ ok: boolean; model?: string }>('/api/settings/model');
@@ -572,7 +580,7 @@ onMounted(() => {
         <small>{{ todayLabel }}</small>
       </div>
 
-      <div class="aside-card aside-course">
+      <button type="button" class="aside-card aside-course" title="打开完整课表" @click="openTimetable">
         <template v-if="nextClass">
           <b>{{ nextClass.name }}</b>
           <span>下一节 · {{ nextClass.meta }}</span>
@@ -581,7 +589,8 @@ onMounted(() => {
           <b>没有课</b>
           <span>接下来 7 天</span>
         </template>
-      </div>
+        <em class="aside-course-more">完整课表 ›</em>
+      </button>
 
       <div class="aside-label">
         待办<span v-if="openTodoCount > 0"> · {{ openTodoCount }}</span>
@@ -668,6 +677,29 @@ onMounted(() => {
   gap: 2px;
   background: linear-gradient(135deg, var(--sky-soft, #eaf1ff), #fff);
   border: 1.5px solid var(--line-2, #dbe6f5);
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+button.aside-card {
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+button.aside-card:hover {
+  border-color: var(--deep, #6e8ad4);
+  box-shadow: 0 6px 14px -10px rgba(59, 94, 168, .5);
+}
+button.aside-card:focus-visible {
+  outline: 2px solid rgba(110, 138, 212, .55);
+  outline-offset: 1px;
+}
+.aside-course-more {
+  align-self: flex-end;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--deep, #5b78c7);
+  white-space: nowrap;
 }
 .aside-card b {
   font-size: 14px;

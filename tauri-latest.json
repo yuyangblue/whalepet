@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "7319844e7ad981b4619985034cfb54386ad29d30edcc247d4bc2abe3c315f175",
-  "size": 15418439,
-  "notes": "QQ 页「打开 LLBot」支持直接打开桌面快捷方式(.lnk)；QQ 空间自动用 LLBot 登录态取 Cookie（显示空间可用状态），Cookie 留空即可；自动检测优先识别桌面 LLBot 快捷方式"
+  "sha256": "616b0394bbd9cfc82b15e4f6f09a3e66270753198b1bf7c078735279a0529c37",
+  "size": 15415731,
+  "notes": "更多页「今天的下一节课」可点击打开学习平台完整课表（课表与目标页）；聊天页今日安排也支持点击看完整课表；学习窗补全事件权限，设置/课表跳转直达；QQ 页打开 LLBot 支持桌面快捷方式(.lnk)与空间自动 Cookie 状态"
 }

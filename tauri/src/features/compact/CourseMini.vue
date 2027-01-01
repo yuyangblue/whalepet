@@ -117,10 +117,18 @@ async function removeCourse(item: Record<string, unknown>) {
 }
 async function goStudy() {
   try {
-    await invoke('open_study');
+    await invoke('open_study_view', { view: 'plan' });
+  } catch {
+    try {
+      await invoke('open_study');
+    } catch {
+      return;
+    }
+  }
+  try {
     await invoke('hide_compact_panel');
   } catch {
-    // 打开失败静默
+    // 面板已隐藏则忽略
   }
 }
 
@@ -158,7 +166,7 @@ defineExpose({ reload: load });
     <div v-if="tbaCourses.length" class="cm-tba">
       待安排：{{ tbaCourses.slice(0, 6).map((c) => String(c.name ?? '')).join('、') }}{{ tbaCourses.length > 6 ? ' 等' : '' }}
     </div>
-    <button type="button" class="cm-add" @click="goStudy">在完整学习平台里加课</button>
+    <button type="button" class="cm-add" @click="goStudy">在完整课表里查看 / 加课 ›</button>
   </div>
 </template>
 

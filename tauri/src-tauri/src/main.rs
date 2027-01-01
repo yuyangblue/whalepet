@@ -589,6 +589,22 @@ fn open_study_settings(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_study_view(app: tauri::AppHandle, view: String) -> Result<(), String> {
+    const ALLOWED: [&str; 9] = [
+        "review", "calendar", "todo", "checkin", "history", "mistake", "focus", "plan", "ai",
+    ];
+    if !ALLOWED.contains(&view.as_str()) {
+        return Err(format!("未知的学习平台页面：{}", view));
+    }
+    if let Some(window) = app.get_webview_window("study") {
+        window.show().map_err(|error| error.to_string())?;
+        window.set_focus().map_err(|error| error.to_string())?;
+        let _ = window.emit_to(window.label(), "open-study-view", view);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_jwgl_login(app: tauri::AppHandle, url: String) -> Result<String, String> {
     let safe = url.starts_with("https://jwgl.whu.edu.cn/");
     let target = if safe {
@@ -1013,6 +1029,7 @@ fn main() {
             open_main_feature,
             open_study,
             open_study_settings,
+            open_study_view,
             open_jwgl_login,
             jwgl_eval,
             close_jwgl_login,

@@ -461,6 +461,7 @@
     try {
       if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
         window.__TAURI__.event.listen('open-study-settings', function () { show(); });
+        window.__TAURI__.event.listen('open-study-view', function () { hide(); });
       }
     } catch (e) { /* ignore */ }
   }

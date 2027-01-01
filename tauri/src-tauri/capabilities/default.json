@@ -3,6 +3,6 @@
   "identifier": "default",
   "description": "default capabilities",
   "local": true,
-  "windows": ["main", "pet", "panel"],
+  "windows": ["main", "pet", "panel", "study"],
   "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

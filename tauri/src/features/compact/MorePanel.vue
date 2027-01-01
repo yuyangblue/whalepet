@@ -145,6 +145,25 @@ async function openSettings() {
   }
 }
 
+// 点「今天的下一节课」卡片：打开学习平台的完整课表（课表与目标页）
+async function openTimetable() {
+  try {
+    await invoke('open_study_view', { view: 'plan' });
+  } catch {
+    try {
+      await invoke('open_study');
+    } catch {
+      flash('打开完整课表失败');
+      return;
+    }
+  }
+  try {
+    await invoke('hide_compact_panel');
+  } catch {
+    // 面板已隐藏则忽略
+  }
+}
+
 async function loadWeek() {
   try {
     const state = ((await fetchStudyState()).state || {}) as Record<string, unknown>;
@@ -211,7 +230,7 @@ onUnmounted(() => {
 <template>
   <div class="morepage">
     <template v-if="!sub">
-      <div v-if="nextClass" class="next-class" :class="nextClass.state">
+      <button type="button" v-if="nextClass" class="next-class" :class="nextClass.state" title="打开完整课表" @click="openTimetable">
         <div class="nc-top">
           <span class="nc-label">今天的下一节课</span>
           <span v-if="nextClass.name" class="nc-hint" :class="{ live: nextClass.state === 'ongoing' }">{{ nextClass.hint }}</span>
@@ -222,10 +241,11 @@ onUnmounted(() => {
             <span>🕒 {{ nextClass.time }}</span>
             <span v-if="nextClass.place">📍 {{ nextClass.place }}</span>
             <span v-else class="nc-noplace">地点未填</span>
+            <span class="nc-more">完整课表 ›</span>
           </div>
         </template>
-        <p v-else class="nc-empty">{{ nextClass.hint }}</p>
-      </div>
+        <p v-else class="nc-empty"><span>{{ nextClass.hint }}</span><span class="nc-more">完整课表 ›</span></p>
+      </button>
       <div class="more-cards">
         <button type="button" class="more-card c-course" @click="openSub('course')">
           <b>课表</b><small>按周查看</small>
@@ -288,13 +308,17 @@ onUnmounted(() => {
 <style scoped>
 .morepage { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
 .next-class {
-  display: flex; flex-direction: column; gap: 3px; flex: none;
+  display: flex; flex-direction: column; gap: 3px; flex: none; width: 100%;
   margin-bottom: 8px; padding: 9px 11px; border-radius: 13px;
   border: 1.5px solid rgba(110, 138, 212, .22);
   background: linear-gradient(135deg, #eaf3ff 0%, #f7fbff 55%, #fffdf7 100%);
   box-shadow: 0 5px 14px -10px rgba(59, 94, 168, .45);
-  cursor: default;
+  font: inherit; text-align: left; color: inherit; cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .1s ease;
 }
+.next-class:hover { border-color: rgba(110, 138, 212, .5); box-shadow: 0 8px 18px -10px rgba(59, 94, 168, .55); }
+.next-class:active { transform: scale(.992); }
+.next-class:focus-visible { outline: 2px solid rgba(110, 138, 212, .6); outline-offset: 1px; }
 .next-class.ongoing { border-color: rgba(229, 138, 156, .42); background: linear-gradient(135deg, #fff0f3 0%, #fdf7ff 60%, #fff); }
 .next-class.done, .next-class.none { background: linear-gradient(135deg, #f3f6fa, #fbfcfe); border-color: rgba(40, 106, 132, .12); }
 .nc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -306,7 +330,9 @@ onUnmounted(() => {
 .nc-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: #507184; }
 .nc-meta span { white-space: nowrap; }
 .nc-meta .nc-noplace { color: #9aa3b8; }
-.nc-empty { margin: 2px 0 0; font-size: 12px; color: #7a88a6; }
+.nc-meta .nc-more { margin-left: auto; color: #5b78c7; font-size: 10px; white-space: nowrap; }
+.nc-empty { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 2px 0 0; font-size: 12px; color: #7a88a6; }
+.nc-empty .nc-more { color: #5b78c7; font-size: 10px; white-space: nowrap; }
 .more-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
 .more-card {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 10px;

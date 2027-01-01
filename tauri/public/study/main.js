@@ -26,6 +26,14 @@ registerView('ai', renderAI);
 configureApi({ toast, askToken, onRender: render });
 
 $$('#nav .nav-i').forEach(b => b.onclick = () => switchView(b.dataset.v));
+try {
+  if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+    window.__TAURI__.event.listen('open-study-view', ev => {
+      const v = ev && ev.payload;
+      if (v && v !== 'settings') switchView(String(v));
+    });
+  }
+} catch (e) { /* ignore */ }
 const statsEl = $('#stats');
 if (statsEl) {
   const goCard = el => {
