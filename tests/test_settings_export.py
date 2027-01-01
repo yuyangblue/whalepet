@@ -53,18 +53,26 @@ def test_export_and_diagnostics_zip_created_with_redaction(tmp_path):
         assert "db/domain.json" in zf.namelist()
 
 
-def test_reveal_only_allows_export_dirs(tmp_path):
+def test_reveal_only_allows_export_dirs(tmp_path, monkeypatch):
     hub, app, _ds, _cs = _hub(tmp_path)
     good = app / "exports" / "demo.zip"
     good.parent.mkdir(parents=True, exist_ok=True)
     good.write_bytes(b"PK")
+    # 测试里不能真的拉起资源管理器，否则每次跑 pytest 都会弹窗选中 demo.zip
+    opened = []
+    monkeypatch.setattr(
+        "app.settings_hub.subprocess.Popen",
+        lambda args, *a, **k: opened.append(list(args)),
+    )
     assert _call(hub, "POST", "/api/settings/export/reveal", {"path": str(good)})[1]["ok"]
+    assert len(opened) == 1 and opened[0][0] == "explorer" and "demo.zip" in opened[0][1]
 
     bad = app / "data.json"
     bad.write_text("{}", encoding="utf-8")
     assert not _call(hub, "POST", "/api/settings/export/reveal", {"path": str(bad)})[1]["ok"]
     assert not _call(hub, "POST", "/api/settings/export/reveal",
                      {"path": str(app / "exports" / "missing.zip")})[1]["ok"]
+    assert len(opened) == 1
     assert _call(hub, "GET", "/api/settings/export")[0] == 405
 
 
