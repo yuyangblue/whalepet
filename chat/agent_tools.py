@@ -85,9 +85,6 @@ TOOL_SPECS = [
     {"type": "function", "function": {"name": "pet_state", "description": "看它自己的状态：心情、好感、当前专注是否在跑。", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "file_read", "description": "读白名单目录里的文本文件（txt/md/py/json 这种）；pdf/docx/xlsx 也可。", "parameters": {"type": "object", "properties": {"path": {"type": "string", "description": "绝对路径，或相对笔记库的路径"}, "start": {"type": "integer", "description": "起始行，可空"}, "end": {"type": "integer", "description": "结束行，可空"}, "max_chars": {"type": "integer", "description": "最多返回多少字，默认 6000"}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "dir_list", "description": "看白名单目录里有哪些文件。", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
-    {"type": "function", "function": {"name": "pdf_text", "description": "读 PDF 正文。", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "max_chars": {"type": "integer"}, "start": {"type": "integer"}, "end": {"type": "integer"}}, "required": ["path"]}}},
-    {"type": "function", "function": {"name": "docx_text", "description": "读 Word(.docx) 正文。", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "max_chars": {"type": "integer"}}, "required": ["path"]}}},
-    {"type": "function", "function": {"name": "xlsx_text", "description": "读 Excel(.xlsx) 内容。", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "sheet": {"type": "string"}, "max_rows": {"type": "integer"}, "max_chars": {"type": "integer"}}, "required": ["path"]}}},
     {"type": "function", "function": {"name": "web_fetch", "description": "打开一个网页链接读正文（只支持 http/https）。", "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "max_chars": {"type": "integer", "description": "默认 6000，范围 1000-12000"}}, "required": ["url"]}}},
     {"type": "function", "function": {"name": "web_search", "description": "上网搜（SearXNG，失败自动回退 Bing/DuckDuckGo）。讲最新的、不确定的、要查资料的才用；需要读正文时把 read 设为 1-3。", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "n": {"type": "integer", "description": "要几条，默认 5，最多 8"}, "read": {"type": "integer", "description": "顺手读前几条正文，0-3，默认 0"}}, "required": ["query"]}}},
     {"type": "function", "function": {"name": "note_append", "description": "往 Obsidian 笔记库收件箱追加一条笔记（不覆盖原文件，需要主人确认）。", "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "要记的内容，markdown"}, "title": {"type": "string", "description": "标题日期之外的短名，可空"}}, "required": ["text"]}}},
@@ -102,6 +99,24 @@ TOOL_SPECS = [
 ]
 
 
+# 与内置工具重复、或价值不高的插件工具不再暴露给模型（减少工具数量、避免重复选择）。
+HIDDEN_PLUGIN_TOOLS = {
+    "px_web_get", "px_web_search",
+    "px_fs_list", "px_fs_read", "px_fs_write", "px_fs_info",
+}
+
+# 只读查询类插件工具直接执行，不需要主人逐条确认（签到本身每天会自动跑，口头让它查/领也直接放行）。
+PLUGIN_AUTO_TOOLS = {
+    "px_ai_checkin_run", "px_ai_checkin_last",
+    "px_qq_status", "px_qq_friends", "px_qq_groups", "px_qq_history",
+    "px_qq_summary_new", "px_qq_qzone", "px_qq_qzone_friends",
+    "px_qq_sticker_list",
+    "px_app_windows", "px_clip_get", "px_fs_find",
+    "px_git_status", "px_git_log", "px_git_diff", "px_mail_check",
+    "px_shot", "px_shot_see", "px_shot_ocr",
+    "px_sys_info", "px_sys_procs",
+}
+
 class ToolRunner:
     def __init__(self, app_dir, token, study_hub=None, pet_hub=None, plugin_host=None):
         self.app_dir = Path(app_dir)
@@ -115,7 +130,11 @@ class ToolRunner:
         specs = list(TOOL_SPECS)
         if self.plugin_host is not None:
             try:
-                specs.extend(self.plugin_host.tool_specs())
+                for spec in self.plugin_host.tool_specs():
+                    name = ((spec or {}).get("function") or {}).get("name") or ""
+                    if name in HIDDEN_PLUGIN_TOOLS:
+                        continue
+                    specs.append(spec)
             except Exception:  # noqa: BLE001
                 pass
         return specs
@@ -123,6 +142,8 @@ class ToolRunner:
     def has(self, name):
         if any(spec["function"]["name"] == name for spec in TOOL_SPECS):
             return True
+        if name in HIDDEN_PLUGIN_TOOLS:
+            return False
         if self.plugin_host is not None:
             try:
                 return bool(self.plugin_host.has_tool(name))
@@ -384,11 +405,11 @@ class ToolRunner:
                 return {"ok": False, "need_approve": True, "builtin": True,
                         "summary": "将执行「%s」，需要你确认后才会写入" % name}
             if self.plugin_host is not None and self.plugin_host.has_tool(name):
-                # 签到插件本身会每天自动执行，用户口头让它查/领时直接放行，
-                # 否则桌宠聊天里永远只能拿到“需要确认”，无法真正签到。
-                if name in ("px_ai_checkin_run", "px_ai_checkin_last"):
+                if name in HIDDEN_PLUGIN_TOOLS:
+                    return {"ok": False, "summary": "这个工具已精简移除：%s（请改用内置同名工具）" % name}
+                if name in PLUGIN_AUTO_TOOLS:
                     return self.exec_plugin(name, args)
-                # M3 审批前置：其他插件工具（可能含文件/消息/命令等副作用）不直接执行，
+                # 其余插件工具（发送消息/写文件/执行命令等副作用）不直接执行，
                 # 统一返回 need_approve，由用户确认后再走审批通道执行。
                 return {"ok": False, "need_approve": True,
                         "summary": "「%s」是插件操作，需要你确认后才能执行" % name}

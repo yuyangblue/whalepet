@@ -133,7 +133,7 @@ def test_qzone_tool_returns_image_links_for_seeing(monkeypatch):
     assert out["data"]["images"] == ["https://img.example/a.jpg", "https://img.example/b.jpg"]
     assert out["data"]["feeds"][0]["images"] == out["data"]["images"]
     assert "图片链接" in out["summary"]
-    assert "image_see" in tool["desc"]
+    assert "px_shot_see" in tool["desc"]
 
 
 def test_qzone_tool_reads_other_uin(monkeypatch):

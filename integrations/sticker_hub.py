@@ -116,7 +116,7 @@ def _app_roots():
     return roots
 
 
-def _candidate_token_files():
+def _candidate_token_files(conf=None):
     """按优先级列出可能放着 LLBot webui_token.txt 的位置。"""
     seen = set()
 
@@ -136,13 +136,30 @@ def _candidate_token_files():
         if p is not None:
             yield p
 
+    # 已配置的 LLBot 程序路径（LuckyLillia.exe / LLBot.exe / NapCat）优先推导
+    exe_raw = str(_conf(conf).get("llbotExe") or os.environ.get("WHALEPET_LLBOT_EXE") or "").strip().strip('"')
+    if exe_raw:
+        try:
+            exe_dir = Path(exe_raw).expanduser().resolve().parent
+        except Exception:
+            exe_dir = None
+        if exe_dir is not None:
+            for rel in (
+                ("bin", "llbot", "data", "webui_token.txt"),
+                ("llbot", "data", "webui_token.txt"),
+                ("data", "webui_token.txt"),
+                ("webui_token.txt",),
+            ):
+                p = push(exe_dir.joinpath(*rel))
+                if p is not None:
+                    yield p
+
     rels = [
         ("webui_token.txt",),
         ("data", "webui_token.txt"),
         ("qq-agent", "LuckyLillia-Desktop", "bin", "llbot", "data", "webui_token.txt"),
         ("LuckyLillia-Desktop", "bin", "llbot", "data", "webui_token.txt"),
         ("llbot", "data", "webui_token.txt"),
-        ("qq-agent", "LuckyLillia-Desktop", "bin", "llbot", "data", "webui_token.txt"),
     ]
     for k in ("WHALEPET_LLBOT_DATA", "LLBOT_DATA_DIR", "LLBOT_DATA", "LLBOT_DATA_PATH"):
         v = os.environ.get(k)
@@ -158,7 +175,7 @@ def _candidate_token_files():
     for r in _app_roots():
         roots.extend([r, r.parent, r.parent.parent, r.parent.parent.parent])
     home = Path.home()
-    roots.extend([home, home / "开发", home / "qq-agent", home / "LuckyLillia-Desktop"])
+    roots.extend([home, home / "开发", home / "开发" / "qq-agent", home / "qq-agent", home / "LuckyLillia-Desktop"])
     for r in roots:
         for rel in rels:
             p = push(r.joinpath(*rel))
@@ -172,7 +189,7 @@ def resolve_token(conf=None):
     raw = str(c.get("stickerToken") or os.environ.get("WHALEPET_LLBOT_TOKEN") or "").strip()
     if raw:
         return _hash_token(raw), ""
-    for f in _candidate_token_files():
+    for f in _candidate_token_files(c):
         try:
             if f.is_file():
                 t = f.read_text(encoding="utf-8-sig").strip()
@@ -549,20 +566,25 @@ def search_stickers(conf=None, query="", mood="", limit=40):
 
 
 def pick_sticker(conf=None, sid="", query="", mood="", return_thumb=False):
-    """选一张表情包：给 id 就按 id，否则按词/心情搜第一张。返回 bytes 等。"""
+    """选一张表情包：给 id 就按 id（且必须在库里真实存在），否则按词/心情搜第一张。返回 bytes 等。"""
     sid = str(sid or "").strip()
     if sid:
-        raw, mime = get_sticker_bytes(sid, conf)
         meta = None
+        listed = None
         try:
-            got = list_stickers(conf, limit=200)
-            for it in got.get("items") or []:
+            listed = list_stickers(conf, limit=200).get("items") or []
+        except StickerError:
+            listed = None
+        if listed is not None:
+            for it in listed:
                 if it.get("id") == sid:
                     meta = it
                     break
-        except StickerError:
-            pass
-        if not meta:
+            if not meta:
+                raise StickerError(
+                    "表情包库里没有 id=%s 的图，不能发不存在的表情；先用 px_qq_sticker_list 查库里真实存在的 id" % sid[:40])
+        raw, mime = get_sticker_bytes(sid, conf)
+        if meta is None:
             meta = {"id": sid, "name": "表情包", "mood": "", "tags": [], "caption": "", "scene": ""}
         res = {"meta": meta, "bytes": raw, "mime": mime}
         if return_thumb:
@@ -576,7 +598,7 @@ def pick_sticker(conf=None, sid="", query="", mood="", return_thumb=False):
         if moods:
             hint.append("库里的心情有：" + "、".join(moods))
         if got.get("total"):
-            hint.append("库里有 %d 张，可以换个说法或先用 sticker_list 看看" % int(got.get("total") or 0))
+            hint.append("库里有 %d 张，可以换个说法或先用 px_qq_sticker_list 看看" % int(got.get("total") or 0))
         else:
             hint.append("表情包库还是空的，先在聊天输入框点表情→「＋ 存表情」，或让我把图片存进去")
         raise StickerError("没找到" + (("「%s」的" % (query or mood or "")) if (query or mood) else "") +

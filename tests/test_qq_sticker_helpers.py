@@ -154,6 +154,37 @@ def test_sticker_tools_are_gated_by_confirm_policy():
 def test_manifest_has_sticker_config_and_new_version():
     import json
     m = json.loads((ROOT / "plugins" / "qq" / "plugin.json").read_text(encoding="utf-8"))
-    assert m["version"] == "1.16"
+    assert m["version"] == "1.17"
     keys = {c["key"] for c in m["config"]}
     assert {"stickerWebui", "stickerToken", "llbotExe", "autoSaveStickers"} <= keys
+
+
+def test_sticker_list_tool_and_send_requires_real_id(tmp_path, monkeypatch):
+    class FakeHub:
+        @staticmethod
+        def search_stickers(conf, query="", mood="", limit=40):
+            return {"items": [{"id": "s1", "name": "摸鱼", "mood": "fish",
+                               "tags": ["摸鱼"], "caption": "先摸一会"}],
+                    "total": 1, "moods": ["fish"]}
+
+        @staticmethod
+        def list_summary(got, limit=20):
+            return "共 1 张：[s1] 摸鱼（心情:fish）"
+
+        @staticmethod
+        def pick_sticker(conf, sid="", query="", mood="", return_thumb=False):
+            raise AssertionError("没有 id 时不应该真的取图")
+
+    monkeypatch.setattr(qq, "_sticker_hub_module", lambda: FakeHub)
+    ctx = _FakeCtx(tmp_path)
+    ctx.cfg["readOnly"] = False
+    qq.setup(ctx)
+    assert "qq_sticker_list" in ctx.tools and "qq_sticker_send" in ctx.tools
+    listed = ctx.tools["qq_sticker_list"]({"query": "摸鱼"})
+    assert listed["ok"] is True
+    assert listed["data"]["items"][0]["id"] == "s1"
+    assert "[s1] 摸鱼" in listed["summary"]
+    # 不带 id 只返回候选、不发送
+    sent = ctx.tools["qq_sticker_send"]({"to": "10001", "query": "摸鱼"})
+    assert sent["ok"] is False and "没有发送" in sent["summary"]
+    assert sent["data"]["candidates"][0]["id"] == "s1"

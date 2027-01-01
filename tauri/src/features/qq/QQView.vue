@@ -118,16 +118,58 @@ async function checkStatus(showNotice = true) {
   if (showNotice) flash(connMsg.value || (online.value ? '已登录' : '未登录'));
 }
 
+interface AutodetectResult {
+  ok: boolean;
+  llbotExe?: string;
+  stickerWebui?: string;
+  api?: string;
+  port?: string | number;
+  tokenFound?: boolean;
+  running?: boolean;
+  msg?: string;
+  saved?: Record<string, unknown>;
+}
+async function autodetect() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    const r = await postJson<AutodetectResult>('/api/qq/autodetect', { save: true });
+    try {
+      data.value = await fetchPluginList();
+    } catch {
+      // 保留当前配置列表
+    }
+    rebuildDrafts();
+    await Promise.all([loadStatus(), loadCfg()]);
+    if (r && r.llbotExe) {
+      const savedKeys = Object.keys(r.saved || {});
+      flash((r.msg || ('已检测到 LLBot：' + r.llbotExe))
+        + (savedKeys.length ? '；已自动填入并保存配置' : ''));
+    } else {
+      flash((r && r.msg) || '没检测到 LLBot，请手动填写程序路径');
+    }
+  } catch (reason) {
+    flash('自动检测失败：' + (reason instanceof Error ? reason.message : reason));
+  } finally {
+    busy.value = false;
+  }
+}
 async function openLLBot() {
   if (busy.value) return;
   busy.value = true;
   try {
     const r = await postJson<{ ok: boolean; msg?: string; webui?: string }>('/api/qq/open', {});
-    if (r && r.webui) {
+    if (r && r.ok && r.webui) {
       try { await invoke('open_url', { url: r.webui }); } catch { /* 打不开则仅提示 */ }
     }
     flash((r && r.msg) || '已尝试打开 LLBot');
-    await loadStatus();
+    try {
+      data.value = await fetchPluginList();
+    } catch {
+      // 保留当前配置列表
+    }
+    rebuildDrafts();
+    await Promise.all([loadStatus(), loadCfg()]);
   } catch (reason) {
     flash('打开失败：' + (reason instanceof Error ? reason.message : reason));
   } finally {
@@ -235,6 +277,9 @@ onMounted(() => load(true));
         </div>
         <div class="qq-btnrow">
           <button type="button" class="qq-primary" :disabled="busy" @click="openLLBot">打开 LLBot / 登录 QQ</button>
+          <button type="button" :disabled="busy" @click="autodetect" title="自动查找本机 LLBot 路径、端口与表情包 WebUI 并保存">
+            自动检测 LLBot 配置
+          </button>
           <button type="button" :disabled="busy" @click="checkStatus()">检查登录状态</button>
           <button type="button" @click="openStickers">打开表情包库</button>
           <button type="button" class="qq-toggle" :class="{ on }" :disabled="busy || !qqItem" @click="toggleOn">

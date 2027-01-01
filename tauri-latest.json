@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "6e61e333d9499f46b01142eb3edd9735063dad3f7fb2ac911c27308889a3eac4",
-  "size": 15404933,
-  "notes": "聊天页精简头部与工具、侧栏新增学习平台快捷方式；桌宠聊天接入工具，修复签到插件打包缺 ai_checkin/Crypto 与自动签到未触发"
+  "sha256": "63107fcbd9d0a10db51687486765dd9d351fe9cd9bf61c8bd91254c5f70ff5ea",
+  "size": 15410351,
+  "notes": "QQ 页支持自动检测并打开 LLBot、优化空间/表情包库配置提示；表情包发送先查库选真实 id；桌宠统一 Agent 工具模式并精简重复工具"
 }

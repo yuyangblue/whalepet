@@ -1981,7 +1981,30 @@ def setup(ctx):
     def _sticker_conf():
         c = conf()
         return {"stickerWebui": c.get("stickerWebui") or "",
-                "stickerToken": c.get("stickerToken") or ""}
+                "stickerToken": c.get("stickerToken") or "",
+                "llbotExe": c.get("llbotExe") or ""}
+
+    def tool_sticker_list(args):
+        hub = _sticker_hub()
+        query = str(args.get("query") or "").strip()
+        mood = str(args.get("mood") or "").strip()
+        try:
+            limit = max(1, min(24, int(args.get("limit") or 12)))
+        except (TypeError, ValueError):
+            limit = 12
+        try:
+            got = hub.search_stickers(_sticker_conf(), query=query, mood=mood, limit=limit)
+        except hub.StickerError as e:
+            return {"ok": False, "summary": str(e)}
+        items = got.get("items") or []
+        compact = [{
+            "id": it.get("id"), "name": it.get("name"), "mood": it.get("mood"),
+            "tags": (it.get("tags") or [])[:4], "caption": it.get("caption"),
+            "scene": it.get("scene"),
+        } for it in items]
+        return {"ok": True, "summary": hub.list_summary(got, limit),
+                "data": {"items": compact, "total": int(got.get("total") or len(items)),
+                         "moods": got.get("moods") or []}}
 
     def tool_sticker_send(args):
         hub = _sticker_hub()
@@ -2005,10 +2028,27 @@ def setup(ctx):
             if not uid:
                 return {"ok": False, "summary": "好友 QQ 号或备注没匹配到：%s" % to[:40]}
             target = {"type": "private", "id": uid}
+        sid = str(args.get("id") or "").strip()
+        query = str(args.get("query") or "").strip()
+        mood = str(args.get("mood") or "").strip()
+        if not sid:
+            # 没指定真实 id 时不直接乱发：先返回库里匹配到的候选让模型挑选
+            try:
+                cand = hub.search_stickers(_sticker_conf(), query=query, mood=mood, limit=8)
+            except hub.StickerError as e:
+                return {"ok": False, "summary": str(e)}
+            items = cand.get("items") or []
+            if not items:
+                return {"ok": False, "summary": hub.list_summary(cand, 8) + "；没有可发的表情包，先别发。"}
+            return {"ok": False,
+                    "summary": "还没指定要发哪一张，这次没有发送。请从下面真实存在的候选里选一个 id，"
+                               "再调用 px_qq_sticker_send 并带上 id：\n" + hub.list_summary(cand, 8),
+                    "data": {"candidates": [{
+                        "id": it.get("id"), "name": it.get("name"), "mood": it.get("mood"),
+                        "tags": (it.get("tags") or [])[:4], "caption": it.get("caption"),
+                    } for it in items]}}
         try:
-            got = hub.pick_sticker(_sticker_conf(), sid=str(args.get("id") or ""),
-                                   query=str(args.get("query") or ""),
-                                   mood=str(args.get("mood") or ""))
+            got = hub.pick_sticker(_sticker_conf(), sid=sid, query=query, mood=mood)
         except hub.StickerError as e:
             return {"ok": False, "summary": str(e)}
         meta = got.get("meta") or {}
@@ -2020,8 +2060,8 @@ def setup(ctx):
             ok, detail = call("send_private_msg", {"user_id": target["id"], "message": seg}, timeout=20)
         name = str(meta.get("name") or "表情包")
         if ok:
-            return {"ok": True, "summary": "已往 QQ 发出表情包「%s」%s" % (
-                name, ("到群 " + target["id"]) if target["type"] == "group" else ("给 " + target["id"]))}
+            return {"ok": True, "summary": "已往 QQ 发出表情包「%s」（id=%s）%s" % (
+                name, sid, ("到群 " + target["id"]) if target["type"] == "group" else ("给 " + target["id"]))}
         reason = detail if isinstance(detail, str) else "OneBot 接口拒绝或超时"
         return {"ok": False, "summary": "QQ 表情包没发出去：%s" % reason[:180]}
 
@@ -2064,16 +2104,26 @@ def setup(ctx):
             }, "required": ["to", "text"]}, tool_send)
         ctx.register_tool(
             "qq_sticker_send", (
-                "往 QQ 发一张表情包/GIF（从本机 LLBot 表情包库挑一张直接发；可以先用 sticker_list 看看库里有什么）。"
-                "用户说「在 QQ 上发个表情包/回个表情/斗图」或聊天氛围合适时用。to/group 不填就发给最近那条 QQ 消息的私聊或群。"
-                "库里没有匹配的别硬发，如实说。"),
+                "往 QQ 发一张表情包/GIF。必须先用 px_qq_sticker_list 查询本机 LLBot 表情包库里真实存在的候选，"
+                "再从返回结果里选一个 id 传给本工具；不要编造 id/名字。没带 id 调用时只会返回候选、不会发送；"
+                "id 不在库里会直接拒绝。用户说「在 QQ 上发个表情包/回个表情/斗图」或聊天氛围合适时用。"
+                "to/group 不填就发给最近那条 QQ 消息的私聊或群。库里没有匹配的别硬发，如实说。"),
             {"type": "object", "properties": {
                 "to": {"type": "string", "description": "QQ 号、好友备注、群号或群名；不填=最近会话"},
                 "group": {"type": "string", "enum": ["true", "false"], "description": "发群填 true，私聊不填"},
-                "query": {"type": "string", "description": "想发的画面/心情/配字关键词，比如开心、摸鱼、晚安"},
+                "query": {"type": "string", "description": "想发的画面/心情/配字关键词，比如开心、摸鱼、晚安（不带 id 时用于返回候选）"},
                 "mood": {"type": "string", "description": "心情，可空"},
-                "id": {"type": "string", "description": "sticker_list 返回的表情包 id；有 id 优先"},
+                "id": {"type": "string", "description": "px_qq_sticker_list 返回的真实表情包 id；必须带 id 才会发送"},
             }, "required": []}, tool_sticker_send)
+    ctx.register_tool("qq_sticker_list", (
+        "查询本机 LLBot 表情包库里真实存在的表情包，返回 id、名字、心情、标签、配字等候选列表。"
+        "发 QQ 表情包前先调这个，从结果里选一个存在的 id 再传给 px_qq_sticker_send；"
+        "也可以用它回答「库里有哪些表情包」。"), {
+        "type": "object", "properties": {
+            "query": {"type": "string", "description": "关键词，比如开心、摸鱼、晚安；留空=列出库里全部"},
+            "mood": {"type": "string", "description": "心情标签，可空"},
+            "limit": {"type": "integer", "description": "最多返回几条，默认 12，上限 24"},
+        }, "required": []}, tool_sticker_list)
 
     ctx.register_tool("qq_status", "检查 QQ 登录态：LLOneBot 通不通、登的哪个号、能不能读空间", {
         "type": "object", "properties": {}, "required": []}, tool_status)
@@ -2102,7 +2152,7 @@ def setup(ctx):
         "required": ["token"]}, tool_summary_commit)
     ctx.register_tool("qq_qzone", (
         "读某个 QQ 号（好友或自己）的 QQ 空间说说：文字、时间、图片数、评论数，"
-        "并在 data.images 里给出说说图片的真实链接（想看内容就用 image_see 看那个链接）。"
+        "并在 data.images 里给出说说图片的真实链接（想看内容就用 px_shot_see 看那个链接）。"
         "看别人的空间就在 uin 填对方 QQ 号，或直接填好友备注/昵称（会先在好友列表匹配；"
         "找不到再用 qq_friends 查 QQ 号）；不填 uin 看自己的空间。"), {
         "type": "object", "properties": {
@@ -2111,7 +2161,7 @@ def setup(ctx):
         "required": []}, tool_qzone)
     ctx.register_tool("qq_qzone_friends", (
         "看 QQ 空间最近好友动态：好友们最新发的说说/图片/转发，按时间列出文字和图数，"
-        "data.images 里带真实图片链接（想看就用 image_see）。"
+        "data.images 里带真实图片链接（想看就用 px_shot_see）。"
         "用户说“看看空间动态/好友最近发了什么/朋友圈/空间好友动态”时用这个；"
         "只看某一个人（或自己的空间）才用 qq_qzone。"),
         {"type": "object", "properties": {

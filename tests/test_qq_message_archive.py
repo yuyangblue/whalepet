@@ -60,7 +60,7 @@ def test_history_and_sticker_tools_use_archive_fallback():
 
     import json
     manifest = json.loads((ROOT / "plugins" / "qq" / "plugin.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == "1.16"
+    assert manifest["version"] == "1.17"
 
 
 class _Ctx:

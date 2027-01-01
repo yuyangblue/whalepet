@@ -298,6 +298,9 @@ class ChatSendHub:
             cling = 1
         lines.append(PERSONA_CLING[cling] + "。")
         lines.extend(PERSONA_RULES)
+        lines.append("[工作方式] 你一直处于 Agent 模式：需要待办、课表、签到、表情包库、QQ、文件、网页等真实数据或要执行动作时，"
+                     "先调用可用工具，再根据工具结果回答；不要凭空编造结果。工具返回需要确认的操作时，如实告诉主人需要确认，"
+                     "不能假装已经执行。")
         extra = str(persona.get("extra") or "").strip()
         if extra:
             lines.append("[可自主调整的表达层] " + extra[:PERSONA_EXTRA_MAX]
