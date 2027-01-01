@@ -99,4 +99,6 @@ export interface Wardrobe {
   wear: Record<string, string | string[]>;
   theme: string;
   uiTheme: string;
+  autoDress?: boolean;
+  autoDressDate?: string;
 }

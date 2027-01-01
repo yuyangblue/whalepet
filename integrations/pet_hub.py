@@ -277,6 +277,8 @@ class PetHub:
             "wear": wear,
             "theme": str(data.get("theme") or "").strip()[:16],
             "uiTheme": "dark" if str(data.get("uiTheme") or "") == "dark" else "light",
+            "autoDress": bool(data.get("autoDress", True)),
+            "autoDressDate": str(data.get("autoDressDate") or "").strip()[:10],
         }
 
     def _save_wardrobe(self, body):
@@ -298,6 +300,10 @@ class PetHub:
                 data["theme"] = str(patch["theme"] or "").strip()[:16]
             if "uiTheme" in patch:
                 data["uiTheme"] = "dark" if str(patch["uiTheme"] or "") == "dark" else "light"
+            if "autoDress" in patch:
+                data["autoDress"] = bool(patch["autoDress"])
+            if "autoDressDate" in patch:
+                data["autoDressDate"] = str(patch["autoDressDate"] or "").strip()[:10]
             try:
                 self.app_dir.mkdir(parents=True, exist_ok=True)
                 path = self.app_dir / "data.json"

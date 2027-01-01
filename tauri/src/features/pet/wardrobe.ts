@@ -74,3 +74,30 @@ export function isWearSelected(wear: WearMap, partId: string, opt: string): bool
   if (Array.isArray(raw)) return raw.includes(opt);
   return raw === opt;
 }
+
+function chance(p: number): boolean {
+  return Math.random() < p;
+}
+
+function pickOne<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function pickSome(arr: string[], count: number): string[] {
+  const pool = [...arr];
+  const out: string[] = [];
+  while (out.length < count && pool.length) {
+    out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  return out;
+}
+
+// 每天早上自动挑一套搭配：眼镜多半不戴、头饰 0-2 个、手持看心情，场景保持不变；
+// 主题色也会随机换一个，不喜欢可以手动改回来。
+export function randomOutfit(current?: WearMap): { wear: WearMap; theme: string } {
+  const wear: WearMap = { ...(current || {}) };
+  wear.eye = chance(0.42) ? pickOne(WEAR_PARTS[0].opts) : '';
+  wear.head = chance(0.72) ? pickSome(WEAR_PARTS[1].opts, chance(0.4) ? 2 : 1) : [];
+  wear.hand = chance(0.62) ? pickOne(WEAR_PARTS[2].opts) : '';
+  return { wear, theme: pickOne(THEME_DOTS).n };
+}

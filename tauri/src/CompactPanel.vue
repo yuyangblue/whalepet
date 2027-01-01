@@ -151,6 +151,10 @@ function pickTheme(name: string) {
   void persistWardrobe({ theme: name });
 }
 
+function toggleAutoDress() {
+  void persistWardrobe({ autoDress: !(wardrobe.value?.autoDress !== false) });
+}
+
 function pickWear(part: WearPart, opt: string) {
   if (!wardrobe.value) return;
   const wear = { ...wardrobe.value.wear };
@@ -291,6 +295,16 @@ onUnmounted(() => {
             @click="pickTheme(t.n)"
           ></button>
         </div>
+        <button
+          type="button"
+          class="wd-autodress"
+          :class="{ on: wardrobe?.autoDress !== false }"
+          @click="toggleAutoDress"
+        >
+          <s class="wd-auto-dot" aria-hidden="true"></s>
+          <span>每天早上自己挑一套搭配</span>
+          <em>{{ wardrobe?.autoDress !== false ? '开' : '关' }}</em>
+        </button>
         <div class="wd-parts">
           <div v-for="part in WEAR_PARTS" :key="part.id" class="wd-part">
             <button

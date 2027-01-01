@@ -88,6 +88,20 @@ def test_next_class_card_opens_full_timetable():
     assert "open-study-view" in main_js and "switchView" in main_js
 
 
+def test_pet_auto_dress_daily_outfit():
+    wardrobe = (TAURI / "src" / "features" / "pet" / "wardrobe.ts").read_text(encoding="utf-8")
+    pet = (TAURI / "src" / "PetWindow.vue").read_text(encoding="utf-8")
+    panel = (TAURI / "src" / "CompactPanel.vue").read_text(encoding="utf-8")
+    api = (TAURI / "src" / "features" / "pet" / "api.ts").read_text(encoding="utf-8")
+    hub = (ROOT / "integrations" / "pet_hub.py").read_text(encoding="utf-8")
+
+    assert "randomOutfit" in wardrobe and "THEME_DOTS" in wardrobe
+    assert "maybeAutoDress" in pet and "autoDressDate" in pet and "wardrobe-updated" in pet
+    assert "toggleAutoDress" in panel and "每天早上自己挑一套搭配" in panel
+    assert "autoDress" in api and "autoDressDate" in api
+    assert "autoDress" in hub and "autoDressDate" in hub
+
+
 def test_compact_panel_wardrobe_ui_and_events():
     panel = (TAURI / "src" / "CompactPanel.vue").read_text(encoding="utf-8")
     pet = (TAURI / "src" / "PetWindow.vue").read_text(encoding="utf-8")

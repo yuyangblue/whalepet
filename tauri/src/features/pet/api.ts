@@ -17,6 +17,8 @@ export interface WardrobePatch {
   wear?: Record<string, string | string[]>;
   theme?: string;
   uiTheme?: string;
+  autoDress?: boolean;
+  autoDressDate?: string;
 }
 
 export async function fetchWardrobe(): Promise<Wardrobe> {

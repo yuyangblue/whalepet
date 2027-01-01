@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { fetchPetStatus, fetchWardrobe } from './features/pet/api';
+import { fetchPetStatus, fetchWardrobe, saveWardrobe } from './features/pet/api';
 import { sendChatMessage } from './features/chat/api';
 import { getJson } from './shared/api';
-import type { PetStatus } from './features/pet/types';
-import { WEAR_PARTS, THEMES } from './features/pet/wardrobe';
+import type { PetStatus, Wardrobe } from './features/pet/types';
+import { randomOutfit, WEAR_PARTS, THEMES } from './features/pet/wardrobe';
 
 const status = ref<PetStatus | null>(null);
 const busy = ref(false);
@@ -72,6 +72,7 @@ const wardrobeState: { wear: Record<string, string | string[]>; theme: string; u
 };
 let wearKeys: string[] = [];
 let unlistenWardrobe: (() => void) | undefined;
+let autoDressTimer: ReturnType<typeof setInterval> | undefined;
 
 function computeWearKeys() {
   const table = (window as any).EXPRESSIONS || {};
@@ -116,8 +117,37 @@ async function loadWardrobe() {
     wardrobeState.theme = data.theme || '';
     wardrobeState.uiTheme = data.uiTheme || 'light';
     applyThemeFilter();
+    void maybeAutoDress(data);
   } catch {
     // 读取失败时保持当前外观。
+  }
+}
+
+function todayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// 每天第一次检查到新的一天时，让糯米自己挑一套搭配（可在换装面板关闭）。
+async function maybeAutoDress(data: Wardrobe) {
+  const today = todayKey();
+  if (data.autoDress === false || data.autoDressDate === today) return;
+  const outfit = randomOutfit(data.wear);
+  try {
+    const saved = await saveWardrobe({
+      wear: outfit.wear,
+      theme: outfit.theme,
+      autoDress: true,
+      autoDressDate: today,
+    });
+    wardrobeState.wear = saved.wear || outfit.wear;
+    wardrobeState.theme = saved.theme || outfit.theme;
+    wardrobeState.uiTheme = saved.uiTheme || wardrobeState.uiTheme;
+    applyThemeFilter();
+    await emit('wardrobe-updated');
+    showSay('早上好呀，今天这套搭配是我自己挑的，好看吗？');
+  } catch {
+    // 保存失败就保持原样，下次检查再试。
   }
 }
 
@@ -656,6 +686,7 @@ onMounted(async () => {
   unlistenWardrobe = await listen('wardrobe-updated', () => {
     void loadWardrobe();
   });
+  autoDressTimer = setInterval(() => void loadWardrobe(), 10 * 60_000);
   unlistenSay = await listen<string>('pet-say', (event) => showSay(event.payload));
   unlistenScale = await listen<number>('pet-scale-step', (event) => {
     const delta = Number(event.payload) || 0;
@@ -666,6 +697,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (unlistenMotion) unlistenMotion();
   if (unlistenWardrobe) unlistenWardrobe();
+  if (autoDressTimer) clearInterval(autoDressTimer);
   if (unlistenSay) unlistenSay();
   if (unlistenScale) unlistenScale();
   if (timer) clearInterval(timer);

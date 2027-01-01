@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "82158b45a61d70b3e0180246e24979adc1c3a0b1a634e052c0be6fa4947aee8e",
-  "size": 15420905,
-  "notes": "聊天页双主题全新皮肤（浅色暖纸手账 / 深色星海玻璃）：单层气泡、头像、日期胶囊、圆角输入条；输入框升级为自适应多行（Enter 发送，Shift+Enter 换行）；更多页下一节课可点开完整课表"
+  "sha256": "4ea90e4629ea9311f8ecf64e18ea68c42cdb48ef0d0891f2858c6c3f46307405",
+  "size": 15417920,
+  "notes": "桌宠支持每天自动换装：每天第一次启动时自己挑一套搭配（眼镜/头饰/手持+主题色），换装面板可一键开关；聊天页双主题新皮肤与多行输入条；下一节课可点开完整课表"
 }

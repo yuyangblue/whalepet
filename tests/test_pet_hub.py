@@ -116,6 +116,7 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     assert status == 200 and data["ok"] is True
     assert data["wear"] == {"eye": "", "head": [], "hand": "", "scene": ""}
     assert data["theme"] == "" and data["uiTheme"] == "light"
+    assert data["autoDress"] is True and data["autoDressDate"] == ""
 
     (tmp_path / "data.json").write_text(json.dumps({
         "chatCfg": {"key": "KEEP"},
@@ -134,6 +135,8 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
         "wear": {"eye": "墨镜", "head": ["猫猫贴纸", "头箍", "多余"], "hand": "画笔"},
         "theme": "夜空",
         "uiTheme": "dark",
+        "autoDress": False,
+        "autoDressDate": "2027-01-01",
     }).encode("utf-8")
     status, _, body = hub.handle("POST", "/api/pet/wardrobe", body=payload, headers=auth)
     data = json.loads(body)
@@ -142,6 +145,12 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     assert data["wear"]["head"] == ["猫猫贴纸", "头箍"]
     assert data["wear"]["hand"] == "画笔" and data["wear"]["scene"] == ""
     assert data["theme"] == "夜空" and data["uiTheme"] == "dark"
+    assert data["autoDress"] is False and data["autoDressDate"] == "2027-01-01"
+
+    payload = json.dumps({"autoDress": True}).encode("utf-8")
+    status, _, body = hub.handle("POST", "/api/pet/wardrobe", body=payload, headers=auth)
+    data = json.loads(body)
+    assert data["autoDress"] is True and data["autoDressDate"] == "2027-01-01"
 
     saved = json.loads((tmp_path / "data.json").read_text(encoding="utf-8"))
     assert saved["chatCfg"] == {"key": "KEEP"}
