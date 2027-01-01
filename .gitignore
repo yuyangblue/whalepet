@@ -20,3 +20,4 @@ tests/_tmp_appdata*/
 
 # 第三方 vendored 依赖：运行时由 requirements.txt 安装
 plugins/checkin/Crypto/
+assets_outfits/
