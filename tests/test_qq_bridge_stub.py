@@ -4,6 +4,7 @@
 import json
 import socket
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from integrations import plugins_runtime
@@ -49,9 +50,11 @@ def test_qq_receive_and_reply(tmp_path):
     ob_srv, ob_port = _make_onebot(recorder)
     host = None
     try:
+        # 显式指定空闲端口：填 0 会回退到默认 8720，和正在运行的 sidecar 撞车
+        qq_port_cfg = _free_port()
         (tmp_path / "plugins.json").write_text(json.dumps({
             "on": {"qq": True},
-            "cfg": {"qq": {"port": 0, "api": "http://127.0.0.1:%d" % ob_port,
+            "cfg": {"qq": {"port": qq_port_cfg, "api": "http://127.0.0.1:%d" % ob_port,
                            "token": "", "readOnly": False, "autoReply": True, "allow": ""}},
         }, ensure_ascii=False), encoding="utf-8")
 
@@ -71,8 +74,15 @@ def test_qq_receive_and_reply(tmp_path):
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.status == 200
 
-        events = bus.poll()
-        qq_events = [e for e in events if isinstance(e, dict) and e.get("src") == "qq"]
+        # 上报口的响应可能先于事件入队返回，轮询等一下总线
+        deadline = time.time() + 3
+        qq_events = []
+        while time.time() < deadline:
+            events = bus.poll()
+            qq_events = [e for e in events if isinstance(e, dict) and e.get("src") == "qq"]
+            if qq_events:
+                break
+            time.sleep(0.05)
         assert qq_events and qq_events[0].get("text") == "你好呀", events
 
         ok = ctx.reply({"type": "private", "id": "12345"}, "收到啦")
