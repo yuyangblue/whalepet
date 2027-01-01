@@ -154,7 +154,7 @@ def test_sticker_tools_are_gated_by_confirm_policy():
 def test_manifest_has_sticker_config_and_new_version():
     import json
     m = json.loads((ROOT / "plugins" / "qq" / "plugin.json").read_text(encoding="utf-8"))
-    assert m["version"] == "1.17"
+    assert m["version"] == "1.18"
     keys = {c["key"] for c in m["config"]}
     assert {"stickerWebui", "stickerToken", "llbotExe", "autoSaveStickers"} <= keys
 

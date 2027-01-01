@@ -14,6 +14,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from functools import lru_cache
 from pathlib import Path
 
 from core.local_api import json_response, token_ok
@@ -88,6 +89,60 @@ def _looks_like_llbot(path):
     return low_name in _EXE_NAMES or any(h in text for h in _EXE_NAME_HINTS)
 
 
+def _resolve_lnk(lnk):
+    """用 PowerShell WScript.Shell 解析 .lnk 快捷方式的 TargetPath（失败返回空字符串）。"""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    env = dict(os.environ)
+    env["WHALEPET_LNK"] = str(lnk)
+    script = (
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$sh=New-Object -ComObject WScript.Shell;"
+        "$s=$sh.CreateShortcut($env:WHALEPET_LNK);"
+        "if($s.TargetPath){Write-Output $s.TargetPath}"
+    )
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8,
+            text=True, encoding="utf-8", errors="replace", creationflags=flags, env=env,
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+    return str(out or "").strip().strip('"')
+
+
+@lru_cache(maxsize=16)
+def _shortcut_target_cached(lnk):
+    return _resolve_lnk(lnk)
+
+
+def _shortcut_target(lnk):
+    """解析单个 .lnk 快捷方式的目标路径（不是存在的 .lnk 返回空字符串）。"""
+    text = str(lnk or "").strip().strip('"')
+    if not text or not text.lower().endswith(".lnk"):
+        return ""
+    try:
+        if not Path(text).is_file():
+            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return _shortcut_target_cached(text)
+
+
+def _llbot_target(raw):
+    """把配置里的路径（可能是 .lnk 快捷方式）解析成真实可执行文件路径。"""
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return ""
+    expanded = os.path.expandvars(os.path.expanduser(text))
+    if expanded.lower().endswith(".lnk"):
+        target = _shortcut_target(expanded)
+        if target:
+            return target
+    return expanded
+
+
 def _existing_exe(raw):
     text = str(raw or "").strip().strip('"')
     if not text:
@@ -95,6 +150,9 @@ def _existing_exe(raw):
     p = Path(os.path.expandvars(os.path.expanduser(text)))
     try:
         if p.is_file():
+            if p.suffix.lower() == ".lnk":
+                target = _shortcut_target(str(p))
+                return p if (target and _looks_like_llbot(target)) else None
             return p
         if p.is_dir():
             for name in ("LuckyLillia.exe", "LLBot.exe", "llbot.exe", "NapCatWinBootMain.exe", "napcat.exe"):
@@ -106,16 +164,18 @@ def _existing_exe(raw):
     return None
 
 
-def _shortcut_targets():
-    """读取桌面/公共桌面快捷方式目标（PowerShell WScript.Shell，失败返回空）。"""
+def _shortcut_entries():
+    """一次 PowerShell 调用列出桌面/公共桌面所有 .lnk 及其目标：[(lnk, target)]。"""
     script = (
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
         "$ErrorActionPreference='SilentlyContinue';"
         "$sh=New-Object -ComObject WScript.Shell;"
         "$dirs=@([Environment]::GetFolderPath('Desktop'),"
         "[Environment]::GetFolderPath('CommonDesktopDirectory'));"
         "foreach($d in $dirs){if($d -and (Test-Path $d)){"
         "Get-ChildItem $d -Filter *.lnk | ForEach-Object {"
-        "$t=$sh.CreateShortcut($_.FullName).TargetPath; if($t){Write-Output $t}}}}"
+        "$t=$sh.CreateShortcut($_.FullName).TargetPath;"
+        "Write-Output ($_.FullName + '|' + $t)}}}"
     )
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
@@ -127,18 +187,51 @@ def _shortcut_targets():
     except Exception:  # noqa: BLE001
         return []
     rows = []
+    seen = set()
     for line in str(out or "").splitlines():
-        target = line.strip().strip('"')
+        line = line.strip()
+        if "|" not in line:
+            continue
+        lnk, target = line.split("|", 1)
+        lnk = lnk.strip().strip('"')
+        target = target.strip().strip('"')
+        if lnk and lnk not in seen:
+            seen.add(lnk)
+            rows.append((lnk, target))
+    return rows
+
+
+def _shortcut_paths():
+    """桌面/公共桌面上的 .lnk 快捷方式完整路径。"""
+    return [lnk for lnk, _ in _shortcut_entries()]
+
+
+def _shortcut_targets():
+    """读取桌面/公共桌面快捷方式目标（PowerShell WScript.Shell，失败返回空）。"""
+    rows = []
+    for _, target in _shortcut_entries():
         if target and target not in rows:
             rows.append(target)
     return rows
 
 
 def _find_llbot_exe():
-    """在常见位置查找 LLBot/NapCat 可执行文件，返回 (Path, 来源) 或 (None, '')。"""
+    """在常见位置查找 LLBot/NapCat 可执行文件或桌面快捷方式，返回 (Path, 来源) 或 (None, '')。"""
     env_exe = _existing_exe(os.environ.get("WHALEPET_LLBOT_EXE"))
     if env_exe:
         return env_exe, "env"
+    entries = _shortcut_entries()
+    for lnk, target in entries:
+        if not target or not _looks_like_llbot(target):
+            continue
+        p = Path(lnk)
+        if p.is_file():
+            return p, "shortcut"
+    for lnk, target in entries:
+        if not target and _looks_like_llbot(lnk):
+            p = Path(lnk)
+            if p.is_file():
+                return p, "shortcut"
     home = Path.home()
     patterns = [
         "qq-agent/*/LuckyLillia.exe",
@@ -161,7 +254,7 @@ def _find_llbot_exe():
                     return cand, "scan"
         except Exception:  # noqa: BLE001
             continue
-    for target in _shortcut_targets():
+    for _, target in entries:
         if not _looks_like_llbot(target):
             continue
         exe = _existing_exe(target)
@@ -177,7 +270,7 @@ def _llbot_details(exe):
         "running": False,
     }
     try:
-        root = Path(exe).resolve().parent
+        root = Path(_llbot_target(exe)).resolve().parent
     except Exception:  # noqa: BLE001
         return info
     llbot_dir = None
@@ -318,7 +411,8 @@ class QqHub:
         if exe is None:
             exe, source = _find_llbot_exe()
         out = {
-            "ok": False, "llbotExe": str(exe) if exe else "", "source": source,
+            "ok": False, "llbotExe": str(exe) if exe else "",
+            "llbotTarget": _llbot_target(exe) if exe else "", "source": source,
             "stickerWebui": str(cfg.get("stickerWebui") or DEFAULT["stickerWebui"]),
             "api": str(cfg.get("api") or DEFAULT["api"]),
             "port": str(cfg.get("port") or DEFAULT["port"]),
@@ -341,6 +435,44 @@ class QqHub:
         out["ok"] = bool(out["llbotExe"] or out["running"])
         return out
 
+    @staticmethod
+    def _qzone_state(cfg):
+        """问 LLBot get_cookies(domain=qzone.qq.com)，确认能否自动拿到 QQ 空间登录态。"""
+        api = str(cfg.get("api") or DEFAULT["api"]).rstrip("/")
+        token = str(cfg.get("token") or "")
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        body = json.dumps({"domain": "qzone.qq.com"}).encode("utf-8")
+        try:
+            req = urllib.request.Request(
+                api + "/get_cookies", data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "hasCookie": False,
+                    "msg": "没拿到 QQ 空间登录态：%s" % str(exc)[:100]}
+        payload = data.get("data") if isinstance(data, dict) else None
+        cookie = ""
+        if isinstance(payload, str):
+            cookie = payload
+        elif isinstance(payload, dict):
+            for key in ("cookies", "cookie", "str"):
+                val = payload.get(key)
+                if isinstance(val, str) and val:
+                    cookie = val
+                    break
+        ok_ret = not isinstance(data, dict) or data.get("retcode") in (0, None)
+        if ok_ret and ("p_skey=" in cookie or "skey=" in cookie):
+            return {"ok": True, "hasCookie": True,
+                    "msg": "已能从 LLBot 自动获取 QQ 空间登录态，Cookie 留空即可"}
+        reason = ""
+        if isinstance(data, dict):
+            reason = str(data.get("message") or data.get("wording") or data.get("msg") or "")
+        return {"ok": False, "hasCookie": False,
+                "msg": "没拿到 QQ 空间登录态%s；请在 QQ 设置里粘贴 qzoneCookie" % (
+                    ("：" + reason[:80]) if reason else "")}
+
     def _status(self, api=None, token=None):
         cfg = self._cfg()
         api = str(api or cfg.get("api") or DEFAULT["api"]).rstrip("/")
@@ -354,10 +486,13 @@ class QqHub:
             if data.get("retcode") == 0 and (body.get("user_id") or body.get("nickname")):
                 nickname = body.get("nickname") or ""
                 uin = body.get("user_id") or ""
+                qzone = self._qzone_state(dict(cfg, api=api, token=token))
                 return {
                     "ok": True, "loggedIn": True,
                     "msg": ("登录的是 %s(%s)" % (nickname, uin)).strip(),
                     "nickname": nickname, "uin": uin, "api": api,
+                    "qzoneOk": bool(qzone.get("ok")),
+                    "qzoneMsg": qzone.get("msg") or "",
                 }
             reason = str(data.get("message") or data.get("wording") or "未登录")[:80]
             return {"ok": False, "loggedIn": False, "msg": "OneBot 已响应但未登录：" + reason, "api": api}
@@ -367,13 +502,23 @@ class QqHub:
 
     @staticmethod
     def _start_llbot(path):
+        path = Path(path)
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | \
             getattr(subprocess, "DETACHED_PROCESS", 0)
-        cwd = str(path.parent)
-        if path.suffix.lower() in (".bat", ".cmd"):
-            subprocess.Popen(["cmd", "/c", str(path)], cwd=cwd, creationflags=flags, close_fds=True)
+        suffix = path.suffix.lower()
+        if suffix == ".lnk":
+            try:
+                os.startfile(str(path))
+                return
+            except Exception:  # noqa: BLE001
+                subprocess.Popen(["cmd", "/c", "start", "", str(path)], close_fds=True)
+                return
+        real = Path(_llbot_target(path))
+        cwd = str(real.parent)
+        if suffix in (".bat", ".cmd"):
+            subprocess.Popen(["cmd", "/c", str(real)], cwd=cwd, creationflags=flags, close_fds=True)
         else:
-            subprocess.Popen([str(path)], cwd=cwd, creationflags=flags, close_fds=True)
+            subprocess.Popen([str(real)], cwd=cwd, creationflags=flags, close_fds=True)
 
     @staticmethod
     def _wait_ports(ports, timeout=20.0):
@@ -398,19 +543,20 @@ class QqHub:
         already_running = bool(
             _port_open(webui_port) or _port_open(api_port) or _process_running()
         )
-        if exe and not status.get("loggedIn") and not already_running:
+        if exe and not status.get("loggedIn"):
             path = Path(exe)
             if not path.is_file():
                 return {"ok": False, "msg": "LLBot 路径不存在：" + str(path),
                         "webui": "", "started": False, "loggedIn": False}
             try:
                 self._start_llbot(path)
-                started = True
+                started = not already_running
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "msg": "启动 LLBot 失败：" + str(exc)[:120],
                         "webui": "", "started": False, "loggedIn": False}
-            self._wait_ports((webui_port, api_port), timeout=22.0)
-            status = self._status(api=api, token=cfg.get("token") or None)
+            if not already_running:
+                self._wait_ports((webui_port, api_port), timeout=22.0)
+                status = self._status(api=api, token=cfg.get("token") or None)
         if exe and det.get("source") in ("scan", "shortcut", "env"):
             patch = {
                 "llbotExe": exe,
@@ -446,7 +592,7 @@ class QqHub:
         return {
             "stickerWebui": str(cfg.get("stickerWebui") or DEFAULT["stickerWebui"]),
             "stickerToken": str(cfg.get("stickerToken") or ""),
-            "llbotExe": str(cfg.get("llbotExe") or ""),
+            "llbotExe": _llbot_target(cfg.get("llbotExe") or ""),
         }
 
     def _stickers(self, query):
@@ -542,12 +688,15 @@ class QqHub:
             out = dict(det)
             out["saved"] = saved
             if det.get("llbotExe"):
+                desc = det.get("llbotExe")
+                if det.get("llbotTarget") and str(det.get("llbotTarget")) != str(desc):
+                    desc = "%s → %s" % (desc, det.get("llbotTarget"))
                 out["msg"] = "已检测到 LLBot：%s（WebUI %s，接口 %s，事件端口 %s）" % (
-                    det.get("llbotExe"), det.get("stickerWebui"), det.get("api"), det.get("port"))
+                    desc, det.get("stickerWebui"), det.get("api"), det.get("port"))
             elif det.get("running"):
                 out["msg"] = "检测到 LLBot 正在运行，但没找到程序路径；可继续使用当前 WebUI/接口配置"
             else:
-                out["msg"] = "没检测到 LLBot，请手动填写 LuckyLillia.exe / LLBot.exe 的完整路径"
+                out["msg"] = "没检测到 LLBot，请手动填写 LuckyLillia.exe / LLBot.exe 或桌面快捷方式(.lnk)的完整路径"
             return json_response(200, out)
         if path == "/api/qq/open":
             if method != "POST":
@@ -563,7 +712,9 @@ class QqHub:
             return self._sticker_upload(body)
         if path == "/api/qq/cfg":
             cfg = self._cfg()
+            exe = str(cfg.get("llbotExe") or "")
             return json_response(200, {"ok": True, "api": cfg.get("api"),
                                        "stickerWebui": cfg.get("stickerWebui"),
-                                       "llbotExe": cfg.get("llbotExe")})
+                                       "llbotExe": exe,
+                                       "llbotTarget": _llbot_target(exe)})
         return json_response(404, {"ok": False, "code": "E_NOTFOUND", "err": "没有这个 QQ 接口"})

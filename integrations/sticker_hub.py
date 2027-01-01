@@ -138,6 +138,12 @@ def _candidate_token_files(conf=None):
 
     # 已配置的 LLBot 程序路径（LuckyLillia.exe / LLBot.exe / NapCat）优先推导
     exe_raw = str(_conf(conf).get("llbotExe") or os.environ.get("WHALEPET_LLBOT_EXE") or "").strip().strip('"')
+    if exe_raw.lower().endswith(".lnk"):
+        try:
+            from integrations import qq_hub as _qq_hub
+            exe_raw = _qq_hub._llbot_target(exe_raw) or exe_raw
+        except Exception:
+            pass
     if exe_raw:
         try:
             exe_dir = Path(exe_raw).expanduser().resolve().parent

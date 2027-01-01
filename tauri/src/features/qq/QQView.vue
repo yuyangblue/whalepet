@@ -14,8 +14,12 @@ const drafts = ref<Record<string, unknown>>({});
 const online = ref(false);
 const login = ref<{ nickname?: string; uin?: number } | null>(null);
 const connMsg = ref('');
+const qzoneOk = ref(false);
+const qzoneMsg = ref('');
 const api = ref('http://127.0.0.1:3000');
 const stickerWebui = ref('http://127.0.0.1:3080');
+const llbotExe = ref('');
+const llbotTarget = ref('');
 
 const GROUP_ORDER: Array<{ name: string; keys: string[] }> = [
   { name: '连接 OneBot', keys: ['port', 'api', 'token', 'allow'] },
@@ -78,23 +82,32 @@ function rebuildDrafts() {
 
 async function loadStatus() {
   try {
-    const r = await getJson<{ ok: boolean; loggedIn: boolean; msg?: string; nickname?: string; uin?: number }>(
-      '/api/qq/status',
-    );
+    const r = await getJson<{
+      ok: boolean; loggedIn: boolean; msg?: string; nickname?: string; uin?: number;
+      qzoneOk?: boolean; qzoneMsg?: string;
+    }>('/api/qq/status');
     online.value = Boolean(r && r.loggedIn);
     login.value = r && r.loggedIn ? { nickname: r.nickname, uin: r.uin } : null;
     connMsg.value = (r && r.msg) || '';
+    qzoneOk.value = Boolean(r && r.qzoneOk);
+    qzoneMsg.value = (r && r.qzoneMsg) || '';
   } catch {
     online.value = false;
     connMsg.value = '状态读取失败';
+    qzoneOk.value = false;
+    qzoneMsg.value = '';
   }
 }
 async function loadCfg() {
   try {
-    const r = await getJson<{ ok: boolean; api?: string; stickerWebui?: string }>('/api/qq/cfg');
+    const r = await getJson<{
+      ok: boolean; api?: string; stickerWebui?: string; llbotExe?: string; llbotTarget?: string;
+    }>('/api/qq/cfg');
     if (r && r.ok) {
       api.value = r.api || api.value;
       stickerWebui.value = r.stickerWebui || stickerWebui.value;
+      llbotExe.value = r.llbotExe || '';
+      llbotTarget.value = r.llbotTarget || '';
     }
   } catch { /* ignore */ }
 }
@@ -274,6 +287,10 @@ onMounted(() => load(true));
           <span v-if="login?.uin">UIN {{ login.uin }}</span>
           <span class="qq-api">OneBot · {{ api }}</span>
           <span class="qq-msg">{{ connMsg }}</span>
+          <span v-if="qzoneMsg" class="qq-qzone" :class="{ on: qzoneOk }">{{ qzoneMsg }}</span>
+          <span v-if="llbotExe" class="qq-llbot">
+            打开 LLBot 时使用：{{ llbotExe }}<template v-if="llbotTarget && llbotTarget !== llbotExe"> → {{ llbotTarget }}</template>
+          </span>
         </div>
         <div class="qq-btnrow">
           <button type="button" class="qq-primary" :disabled="busy" @click="openLLBot">打开 LLBot / 登录 QQ</button>
@@ -408,6 +425,21 @@ onMounted(() => load(true));
 .qq-conn span {
   font-size: 12px;
   color: #7a88a6;
+}
+.qq-conn .qq-qzone {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(180, 90, 90, 0.12);
+  color: #a85a5a;
+}
+.qq-conn .qq-qzone.on {
+  background: rgba(80, 170, 120, 0.15);
+  color: #2f8a5e;
+}
+.qq-conn .qq-llbot {
+  flex: 1 1 100%;
+  color: #9a8667;
+  word-break: break-all;
 }
 .qq-btnrow {
   display: flex;
