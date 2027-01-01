@@ -1,0 +1,35 @@
+{
+  "main": {
+    "title": "糯米",
+    "url": "index.html",
+    "width": 1100,
+    "height": 760,
+    "minWidth": 760,
+    "minHeight": 520,
+    "resizable": true,
+    "visible": false
+  },
+  "panel": {
+    "title": "糯米小蓝单",
+    "url": "panel.html",
+    "width": 340,
+    "height": 460,
+    "resizable": false,
+    "decorations": false,
+    "transparent": true,
+    "alwaysOnTop": true,
+    "skipTaskbar": true,
+    "shadow": false,
+    "visible": false
+  },
+  "study": {
+    "title": "糯米 · 学习平台",
+    "url": "legacy-study.html",
+    "width": 1100,
+    "height": 760,
+    "minWidth": 820,
+    "minHeight": 560,
+    "resizable": true,
+    "visible": false
+  }
+}

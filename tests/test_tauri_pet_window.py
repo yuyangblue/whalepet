@@ -106,8 +106,11 @@ def test_tauri_default_opens_pet_and_feet_hug_model():
     config = json.loads(
         (TAURI / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
     windows = {window["label"]: window for window in config["app"]["windows"]}
-    assert windows["main"]["visible"] is False
+    lazy = json.loads(
+        (TAURI / "src-tauri" / "lazy-windows.json").read_text(encoding="utf-8"))
     assert windows["pet"]["visible"] is True
+    assert lazy["main"]["visible"] is False
+    assert list(windows) == ["pet"]
 
     view = (TAURI / "src" / "PetWindow.vue").read_text(encoding="utf-8")
     css = (TAURI / "src" / "pet-window.css").read_text(encoding="utf-8")

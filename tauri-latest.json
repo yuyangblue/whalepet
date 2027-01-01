@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "4f57e6b77e03b0211fa1cf761cc9b9e08045d073cbca4b1004601745f5445aeb",
-  "size": 15180090,
-  "notes": "自动换装不再动主题色；聊天页双主题新皮肤与多行输入条；更多页下一节课可点开完整课表"
+  "sha256": "7769c123d942fbc506d3256b98726bf397cc754a3f8dfd7c00aad0ea626a67e3",
+  "size": 15209355,
+  "notes": "主面板/小蓝单/学习平台改为按需创建，后台空闲内存从约 1.2GB 降到约 0.6GB；自动换装不动主题色；聊天页双主题新皮肤与多行输入条"
 }

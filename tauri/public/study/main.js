@@ -34,6 +34,18 @@ try {
     });
   }
 } catch (e) { /* ignore */ }
+// 按需创建学习窗时，Jump 事件可能早于脚本加载；就绪后主动拉取一次待处理跳转。
+try {
+  if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+    window.__TAURI__.core.invoke('study_ready').then(pending => {
+      if (!pending || !pending.event) return;
+      if (pending.event === 'open-study-view' && pending.payload) switchView(String(pending.payload));
+      if (pending.event === 'open-study-settings') {
+        window.dispatchEvent(new CustomEvent('open-study-settings-pending'));
+      }
+    }).catch(() => {});
+  }
+} catch (e) { /* ignore */ }
 const statsEl = $('#stats');
 if (statsEl) {
   const goCard = el => {

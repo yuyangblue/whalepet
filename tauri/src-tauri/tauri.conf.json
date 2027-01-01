@@ -13,16 +13,6 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "糯米",
-        "label": "main",
-        "width": 1100,
-        "height": 760,
-        "minWidth": 760,
-        "minHeight": 520,
-        "resizable": true,
-        "visible": false
-      },
-      {
         "title": "糯米桌宠",
         "label": "pet",
         "url": "pet.html",
@@ -36,31 +26,6 @@
         "shadow": false,
         "focus": false,
         "visible": true
-      },
-      {
-        "title": "糯米小蓝单",
-        "label": "panel",
-        "url": "panel.html",
-        "width": 340,
-        "height": 460,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": false,
-        "visible": false
-      },
-      {
-        "title": "糯米 · 学习平台",
-        "label": "study",
-        "url": "legacy-study.html",
-        "width": 1100,
-        "height": 760,
-        "minWidth": 820,
-        "minHeight": 560,
-        "resizable": true,
-        "visible": false
       }
     ]
   },

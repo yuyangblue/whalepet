@@ -14,9 +14,15 @@ def test_compact_panel_window_and_frontend_entry():
     config = json.loads(
         (TAURI / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
     windows = {window["label"]: window for window in config["app"]["windows"]}
-    panel = windows["panel"]
+    assert list(windows) == ["pet"], "隐藏窗口应按需创建，避免开机常驻多个 WebView2 渲染进程"
+    lazy = json.loads(
+        (TAURI / "src-tauri" / "lazy-windows.json").read_text(encoding="utf-8"))
+    panel = lazy["panel"]
 
     assert panel["url"] == "panel.html"
+    assert set(lazy) == {"main", "panel", "study"}
+    assert "fn ensure_window" in _rust()
+    assert "include_str!(\"../lazy-windows.json\")" in _rust()
     assert panel["transparent"] is True
     assert panel["decorations"] is False
     assert panel["alwaysOnTop"] is True
@@ -42,7 +48,7 @@ def test_compact_panel_rust_commands_and_capability():
 
     assert "panel" in capabilities["windows"]
     assert "打开小蓝单" in rust
-    assert "toggle_compact_panel_impl(app)" in rust
+    assert "toggle_compact_panel_impl(" in rust
 
 
 def test_compact_panel_uses_pet_usage_and_navigation_events():

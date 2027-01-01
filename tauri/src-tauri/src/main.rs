@@ -548,59 +548,145 @@ fn update_app(app: tauri::AppHandle, state: State<'_, SidecarState>, url: String
     parsed
 }
 
-#[tauri::command]
-fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("main") {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
+// main / panel / study 这三个隐藏窗口按需创建，避免开机就常驻 3 个 WebView2 渲染进程（约几百 MB 内存）。
+const LAZY_WINDOWS: &str = include_str!("../lazy-windows.json");
+
+fn ensure_window(app: &tauri::AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(label) {
+        return Ok(window);
     }
+    let all: Value = serde_json::from_str(LAZY_WINDOWS).map_err(|error| error.to_string())?;
+    let spec = all
+        .get(label)
+        .ok_or_else(|| format!("未知窗口：{}", label))?;
+    let url = spec
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("index.html");
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title(spec.get("title").and_then(|v| v.as_str()).unwrap_or("糯米"))
+    .visible(false);
+    if let (Some(w), Some(h)) = (
+        spec.get("width").and_then(|v| v.as_f64()),
+        spec.get("height").and_then(|v| v.as_f64()),
+    ) {
+        builder = builder.inner_size(w, h);
+    }
+    if let (Some(w), Some(h)) = (
+        spec.get("minWidth").and_then(|v| v.as_f64()),
+        spec.get("minHeight").and_then(|v| v.as_f64()),
+    ) {
+        builder = builder.min_inner_size(w, h);
+    }
+    builder = builder
+        .resizable(spec.get("resizable").and_then(|v| v.as_bool()).unwrap_or(true))
+        .decorations(spec.get("decorations").and_then(|v| v.as_bool()).unwrap_or(true))
+        .transparent(spec.get("transparent").and_then(|v| v.as_bool()).unwrap_or(false))
+        .always_on_top(spec.get("alwaysOnTop").and_then(|v| v.as_bool()).unwrap_or(false))
+        .skip_taskbar(spec.get("skipTaskbar").and_then(|v| v.as_bool()).unwrap_or(false))
+        .shadow(spec.get("shadow").and_then(|v| v.as_bool()).unwrap_or(true));
+    builder.build().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = ensure_window(&app, "main")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-fn open_main_feature(app: tauri::AppHandle, feature: String) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("main") {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
-        window
-            .emit_to(window.label(), "navigate-feature", feature)
-            .map_err(|error| error.to_string())?;
-    }
+async fn open_main_feature(app: tauri::AppHandle, feature: String) -> Result<(), String> {
+    let window = ensure_window(&app, "main")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    window
+        .emit_to(window.label(), "navigate-feature", feature)
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-fn open_study(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("study") {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
+async fn open_study(app: tauri::AppHandle) -> Result<(), String> {
+    let window = ensure_window(&app, "study")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+// 首次按需创建窗口时页面还没加载完，事件会丢；存一份待处理事件，等 study 页就绪主动拉取。
+#[derive(Default)]
+struct StudyPending(Mutex<Option<(String, Value)>>);
+
+#[tauri::command]
+async fn study_ready(state: State<'_, StudyPending>) -> Result<Value, String> {
+    let pending = state
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    Ok(match pending {
+        Some((event, payload)) => json!({"event": event, "payload": payload}),
+        None => json!({}),
+    })
+}
+
+fn emit_to_study_when_ready(
+    app: &tauri::AppHandle,
+    state: &State<'_, StudyPending>,
+    fresh: bool,
+    event: &'static str,
+    payload: Value,
+) {
+    if !fresh {
+        if let Some(window) = app.get_webview_window("study") {
+            let _ = window.emit_to("study", event, payload);
+        }
+        return;
     }
+    *state
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((event.to_string(), payload.clone()));
+    let app = app.clone();
+    thread::spawn(move || {
+        for wait in [600, 1200, 2000] {
+            thread::sleep(Duration::from_millis(wait));
+            if let Some(window) = app.get_webview_window("study") {
+                let _ = window.emit_to("study", event, payload.clone());
+            }
+        }
+    });
+}
+
+#[tauri::command]
+async fn open_study_settings(app: tauri::AppHandle, state: State<'_, StudyPending>) -> Result<(), String> {
+    let fresh = app.get_webview_window("study").is_none();
+    let window = ensure_window(&app, "study")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    emit_to_study_when_ready(&app, &state, fresh, "open-study-settings", json!(true));
     Ok(())
 }
 
 #[tauri::command]
-fn open_study_settings(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("study") {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
-        let _ = window.emit_to(window.label(), "open-study-settings", true);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn open_study_view(app: tauri::AppHandle, view: String) -> Result<(), String> {
+async fn open_study_view(app: tauri::AppHandle, state: State<'_, StudyPending>, view: String) -> Result<(), String> {
     const ALLOWED: [&str; 9] = [
         "review", "calendar", "todo", "checkin", "history", "mistake", "focus", "plan", "ai",
     ];
     if !ALLOWED.contains(&view.as_str()) {
         return Err(format!("未知的学习平台页面：{}", view));
     }
-    if let Some(window) = app.get_webview_window("study") {
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
-        let _ = window.emit_to(window.label(), "open-study-view", view);
-    }
+    let fresh = app.get_webview_window("study").is_none();
+    let window = ensure_window(&app, "study")?;
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    emit_to_study_when_ready(&app, &state, fresh, "open-study-view", json!(view));
     Ok(())
 }
 
@@ -732,9 +818,7 @@ fn hide_compact_panel(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn toggle_compact_panel_impl(app: &tauri::AppHandle) -> Result<bool, String> {
-    let window = app
-        .get_webview_window("panel")
-        .ok_or_else(|| "小蓝单窗口不存在".to_string())?;
+    let window = ensure_window(app, "panel")?;
     let visible = window.is_visible().map_err(|error| error.to_string())?;
     if visible {
         window.hide().map_err(|error| error.to_string())?;
@@ -762,7 +846,7 @@ fn toggle_compact_panel_impl(app: &tauri::AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn toggle_compact_panel(app: tauri::AppHandle) -> Result<bool, String> {
+async fn toggle_compact_panel(app: tauri::AppHandle) -> Result<bool, String> {
     toggle_compact_panel_impl(&app)
 }
 
@@ -893,10 +977,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show_main" => {
-                let _ = show_main_window(app.clone());
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { let _ = show_main_window(app).await; });
             }
             "toggle_panel" => {
-                let _ = toggle_compact_panel_impl(app);
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { let _ = toggle_compact_panel_impl(&app); });
             }
             "toggle_pet" => {
                 let _ = toggle_pet_window_impl(app);
@@ -1013,13 +1099,14 @@ fn main() {
                 None
             };
             if let Some(label) = target {
-                if let Some(win) = app.get_webview_window(label) {
+                if let Ok(win) = ensure_window(app.handle(), label) {
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
             }
             Ok(())
         })
+        .manage(StudyPending::default())
         .invoke_handler(tauri::generate_handler![
             app_version,
             sidecar_status,
@@ -1030,6 +1117,7 @@ fn main() {
             open_study,
             open_study_settings,
             open_study_view,
+            study_ready,
             open_jwgl_login,
             jwgl_eval,
             close_jwgl_login,
