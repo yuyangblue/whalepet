@@ -16,7 +16,7 @@ def test_pet_feature_is_read_only_and_layered():
     assert "PetStatus" in types and "PetAction" in types and "PetWearItem" in types
     assert "play_pet_motion" in view and "saveWardrobe" in view and "WEAR_PARTS" in view
     assert "action-grid" in view and "moodRows" in view
-    assert 'type="checkbox"' not in view and "toggle" not in view.lower()
+    assert 'type="checkbox"' not in view and 'role="switch"' not in view
 
 
 def test_pet_sidecar_bundles_manifest_and_route():

@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "7769c123d942fbc506d3256b98726bf397cc754a3f8dfd7c00aad0ea626a67e3",
-  "size": 15209355,
-  "notes": "主面板/小蓝单/学习平台改为按需创建，后台空闲内存从约 1.2GB 降到约 0.6GB；自动换装不动主题色；聊天页双主题新皮肤与多行输入条"
+  "sha256": "7b7dbbb3d98a674c24b93c17f66dead7d1f52ee742fb8cc6ea2b38e7da4ec3dc",
+  "size": 15211483,
+  "notes": "换装面板升级为 18 个槽位，导入 A8Chann 的槽位/表情配置，全部 44 个自带表情道具可用（自带联动/互斥）；自动换装池同步扩充；窗口按需创建省内存"
 }

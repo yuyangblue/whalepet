@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
 import { fetchPetStatus, fetchWardrobe, saveWardrobe, type WardrobePatch } from './api';
-import { WEAR_PARTS, THEME_DOTS, wearLabel, isWearSelected, type WearPart } from './wardrobe';
+import { WEAR_PARTS, THEME_DOTS, isWearSelected, toggleWearOption, type WearOption, type WearPart } from './wardrobe';
 import type { PetStatus, Wardrobe } from './types';
 
 const data = ref<PetStatus | null>(null);
@@ -77,22 +77,11 @@ function themeActive(name: string): boolean {
 function pickTheme(name: string) {
   void persistWardrobe({ theme: name === '原色' ? '' : name });
 }
-function pickWear(part: WearPart, opt: string) {
+function pickWear(part: WearPart, option: WearOption) {
   if (!wardrobe.value) return;
-  const wear = { ...wardrobe.value.wear };
-  if (part.multi) {
-    const list = Array.isArray(wear[part.id]) ? [...(wear[part.id] as string[])] : [];
-    const index = list.indexOf(opt);
-    if (index >= 0) {
-      list.splice(index, 1);
-    } else {
-      list.push(opt);
-      if (list.length > part.multi) list.shift();
-    }
-    wear[part.id] = list;
-  } else {
-    wear[part.id] = wear[part.id] === opt ? '' : opt;
-  }
+  const wasSelected = isWearSelected(wardrobe.value.wear || {}, part.id, option.value);
+  const wear = toggleWearOption(wardrobe.value.wear || {}, part, option);
+  if (!wasSelected && option.motion) void playMotion(option.motion);
   void persistWardrobe({ wear });
 }
 
@@ -254,13 +243,13 @@ onMounted(() => load());
             <div class="wd-chips">
               <button
                 v-for="opt in part.opts"
-                :key="opt"
+                :key="opt.value"
                 type="button"
                 class="wd-chip"
-                :class="{ on: isWearSelected(wardrobe.wear || {}, part.id, opt) }"
+                :class="{ on: isWearSelected(wardrobe.wear || {}, part.id, opt.value) }"
                 @click="pickWear(part, opt)"
               >
-                {{ wearLabel(opt) }}
+                {{ opt.label }}
               </button>
             </div>
           </div>

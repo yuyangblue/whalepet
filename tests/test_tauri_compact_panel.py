@@ -119,9 +119,38 @@ def test_compact_panel_wardrobe_ui_and_events():
     assert "/api/pet/wardrobe" in api
     assert "WEAR_PARTS" in wardrobe and "THEME_DOTS" in wardrobe and "THEMES" in wardrobe
     assert "toggleWardrobe" in panel and "pickWear" in panel and "pickTheme" in panel
+    assert "toggleWearOption" in panel and "toggleWearOption" in wardrobe
+    assert "toggleWearOption" in wardrobe.split("export function randomOutfit", 1)[1]
     assert "wardrobe-updated" in panel
     assert "applyWardrobeFrame" in pet and "applyThemeFilter" in pet
     assert "wardrobe-updated" in pet
     assert "/live2d/vendor/expressions.js" in page
     assert (TAURI / "public" / "live2d" / "vendor" / "expressions.js").is_file()
     assert (TAURI / "public" / "theme_0.png").is_file()
+
+
+def test_wardrobe_slots_cover_all_native_expressions():
+    """移植 A8Chann 的槽位配置后：所有槽位选项必须对应模型自带 exp3 表情，且 44 个表情全部可用。"""
+    import json
+    import re
+
+    wardrobe = (TAURI / "src" / "features" / "pet" / "wardrobe.ts").read_text(encoding="utf-8")
+    hub = (ROOT / "integrations" / "pet_hub.py").read_text(encoding="utf-8")
+    exp_js = (TAURI / "public" / "live2d" / "vendor" / "expressions.js").read_text(encoding="utf-8")
+    native = json.loads(exp_js.split("window.EXPRESSIONS=", 1)[1].strip().rstrip(";"))
+    assert len(native) == 44
+
+    part_ids = re.findall(r"\{\s*id: '([a-z]+)',\s*name:", wardrobe)
+    assert len(part_ids) == 18
+    assert set(part_ids) == set(re.findall(r'"([a-z]+)"', hub.split("WEAR_SLOTS = (", 1)[1].split(")", 1)[0]))
+    assert "hand" not in part_ids and "scene" not in part_ids
+
+    # opt('表情名', ...) 收集 + 自定义组合（白魔爪 = 魔爪 + 魔爪换色）
+    used = set(re.findall(r"opt\('([^']+)'", wardrobe))
+    for arr in re.findall(r"exprs:\s*\[([^\]]+)\]", wardrobe):
+        used.update(re.findall(r"'([^']+)'", arr))
+    assert used == set(native), "衣柜选项没有覆盖全部 44 个自带表情：" + str(sorted(set(native) - used))
+
+    # 旧槽位迁移仍在
+    assert '"撤回", "画笔", "橡皮", "蛋包饭"' in hub
+    assert '"鲸鱼放桌上": "whale"' in hub

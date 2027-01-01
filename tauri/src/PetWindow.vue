@@ -79,8 +79,10 @@ function computeWearKeys() {
   const keys = new Set<string>();
   for (const part of WEAR_PARTS) {
     for (const opt of part.opts) {
-      const entry = table[opt];
-      if (entry?.Parameters) for (const param of entry.Parameters) keys.add(param.Id);
+      for (const expr of opt.exprs) {
+        const entry = table[expr];
+        if (entry?.Parameters) for (const param of entry.Parameters) keys.add(param.Id);
+      }
     }
   }
   wearKeys = [...keys];
@@ -94,6 +96,7 @@ function applyThemeFilter() {
 function applyWardrobeFrame() {
   const core = liveModel?.internalModel?.coreModel;
   if (!core) return;
+  const table = (window as any).EXPRESSIONS || {};
   for (const key of wearKeys) {
     try { core.setParameterValueById(key, 0); } catch { /* 忽略单参数异常 */ }
   }
@@ -101,10 +104,15 @@ function applyWardrobeFrame() {
     const raw = wardrobeState.wear?.[part.id];
     const sels = Array.isArray(raw) ? raw : raw ? [raw] : [];
     for (const sel of sels) {
-      const entry = (window as any).EXPRESSIONS?.[sel];
-      if (!entry?.Parameters) continue;
-      for (const param of entry.Parameters) {
-        try { core.setParameterValueById(param.Id, +param.Value || 0); } catch { /* 忽略 */ }
+      const option = part.opts.find((o) => o.value === sel);
+      // 旧数据里可能直接存的是表情名，兼容兜底
+      const exprs = option ? option.exprs : [sel];
+      for (const exprName of exprs) {
+        const entry = table[exprName];
+        if (!entry?.Parameters) continue;
+        for (const param of entry.Parameters) {
+          try { core.setParameterValueById(param.Id, +param.Value || 0); } catch { /* 忽略 */ }
+        }
       }
     }
   }

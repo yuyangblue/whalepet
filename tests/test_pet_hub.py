@@ -111,16 +111,24 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     hub = PetHub(tmp_path, "secret")
     auth = {"X-Study-Token": "secret"}
 
+    expected_keys = {
+        "eye", "head", "cloth", "claw", "whale", "desk", "rhand", "lhand",
+        "eyes", "mood", "mouth", "symbol", "flower", "heartbeat", "heart",
+        "cheek", "other", "menu",
+    }
     status, _, body = hub.handle("GET", "/api/pet/wardrobe", headers=auth)
     data = json.loads(body)
     assert status == 200 and data["ok"] is True
-    assert data["wear"] == {"eye": "", "head": [], "hand": "", "scene": ""}
+    assert set(data["wear"]) == expected_keys
+    assert data["wear"]["head"] == []
+    assert all(v == "" for k, v in data["wear"].items() if k != "head")
     assert data["theme"] == "" and data["uiTheme"] == "light"
     assert data["autoDress"] is True and data["autoDressDate"] == ""
 
+    # 旧版四槽位数据：eye/head 保留，hand/scene 迁移到新槽位
     (tmp_path / "data.json").write_text(json.dumps({
         "chatCfg": {"key": "KEEP"},
-        "wear": {"eye": "圆眼镜", "head": ["兔兔贴纸"], "hand": "", "scene": ""},
+        "wear": {"eye": "圆眼镜", "head": ["兔兔贴纸"], "hand": "画笔", "scene": "鲸鱼放桌上"},
         "theme": "樱花",
         "uiTheme": "light",
     }, ensure_ascii=False), encoding="utf-8")
@@ -129,10 +137,18 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     data = json.loads(body)
     assert data["wear"]["eye"] == "圆眼镜"
     assert data["wear"]["head"] == ["兔兔贴纸"]
+    assert data["wear"]["lhand"] == "画笔" and data["wear"]["rhand"] == ""
+    assert data["wear"]["whale"] == "鲸鱼放桌上"
+    assert "hand" not in data["wear"] and "scene" not in data["wear"]
     assert data["theme"] == "樱花"
 
     payload = json.dumps({
-        "wear": {"eye": "墨镜", "head": ["猫猫贴纸", "头箍", "多余"], "hand": "画笔"},
+        "wear": {
+            "eye": "墨镜", "head": ["猫猫贴纸", "头箍", "多余"], "rhand": "喵喵手~喵~动画",
+            "lhand": "画笔", "cloth": "深色桌布", "claw": "白魔爪", "whale": "鲸鱼放桌上",
+            "eyes": "爱心眼", "heart": "love", "mood": "哭", "symbol": "问号",
+            "hand": "双手比耶", "scene": "撤回", "unknown": "x",
+        },
         "theme": "夜空",
         "uiTheme": "dark",
         "autoDress": False,
@@ -141,9 +157,15 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     status, _, body = hub.handle("POST", "/api/pet/wardrobe", body=payload, headers=auth)
     data = json.loads(body)
     assert status == 200 and data["ok"] is True
+    assert set(data["wear"]) == expected_keys
     assert data["wear"]["eye"] == "墨镜"
     assert data["wear"]["head"] == ["猫猫贴纸", "头箍"]
-    assert data["wear"]["hand"] == "画笔" and data["wear"]["scene"] == ""
+    assert data["wear"]["rhand"] == "喵喵手~喵~动画" and data["wear"]["lhand"] == "画笔"
+    assert data["wear"]["cloth"] == "深色桌布" and data["wear"]["claw"] == "白魔爪"
+    assert data["wear"]["whale"] == "鲸鱼放桌上"
+    assert data["wear"]["eyes"] == "爱心眼" and data["wear"]["heart"] == "love"
+    assert data["wear"]["mood"] == "哭" and data["wear"]["symbol"] == "问号"
+    assert data["wear"]["desk"] == "" and data["wear"]["cheek"] == ""
     assert data["theme"] == "夜空" and data["uiTheme"] == "dark"
     assert data["autoDress"] is False and data["autoDressDate"] == "2027-01-01"
 

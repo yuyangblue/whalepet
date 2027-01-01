@@ -5,7 +5,15 @@ import { getJson } from './shared/api';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { fetchPetStatus, fetchPetUsage, fetchWardrobe, saveWardrobe, type WardrobePatch } from './features/pet/api';
 import type { PetStatus, PetUsage, Wardrobe } from './features/pet/types';
-import { WEAR_PARTS, THEME_DOTS, wearLabel, isWearSelected, type WearPart } from './features/pet/wardrobe';
+import {
+  WEAR_PARTS,
+  THEME_DOTS,
+  isWearSelected,
+  toggleWearOption,
+  wearLabel,
+  type WearOption,
+  type WearPart,
+} from './features/pet/wardrobe';
 import { fetchStudyOverview } from './features/study/api';
 import { sendChatMessage } from './features/chat/api';
 import CheckinPanel from './features/compact/CheckinPanel.vue';
@@ -155,25 +163,11 @@ function toggleAutoDress() {
   void persistWardrobe({ autoDress: !(wardrobe.value?.autoDress !== false) });
 }
 
-function pickWear(part: WearPart, opt: string) {
+function pickWear(part: WearPart, option: WearOption) {
   if (!wardrobe.value) return;
-  const wear = { ...wardrobe.value.wear };
-  if (part.multi) {
-    const list = Array.isArray(wear[part.id])
-      ? [...(wear[part.id] as string[])]
-      : wear[part.id]
-        ? [wear[part.id] as string]
-        : [];
-    const index = list.indexOf(opt);
-    if (index >= 0) list.splice(index, 1);
-    else {
-      list.push(opt);
-      while (list.length > part.multi) list.shift();
-    }
-    wear[part.id] = list;
-  } else {
-    wear[part.id] = wear[part.id] === opt ? '' : opt;
-  }
+  const wear = toggleWearOption(wardrobe.value.wear || {}, part, option);
+  const selecting = isWearSelected(wardrobe.value.wear || {}, part.id, option.value) === false;
+  if (selecting && option.motion) void playMotion(option.motion);
   void persistWardrobe({ wear });
 }
 
@@ -185,7 +179,8 @@ function themeActive(name: string): boolean {
 function wearText(part: WearPart): string {
   const raw = wardrobe.value?.wear?.[part.id];
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  return list.length ? list.map(wearLabel).join('、') : '未戴';
+  if (!list.length) return part.noneText || '未戴';
+  return list.map(wearLabel).join('、');
 }
 
 async function playMotion(id: string) {
@@ -318,13 +313,13 @@ onUnmounted(() => {
             <div v-if="openPart === part.id" class="wd-chips">
               <button
                 v-for="opt in part.opts"
-                :key="opt"
+                :key="opt.value"
                 type="button"
                 class="wd-chip"
-                :class="{ on: isWearSelected(wardrobe?.wear || {}, part.id, opt) }"
+                :class="{ on: isWearSelected(wardrobe?.wear || {}, part.id, opt.value) }"
                 @click="pickWear(part, opt)"
               >
-                {{ wearLabel(opt) }}
+                {{ opt.label }}
               </button>
             </div>
           </div>

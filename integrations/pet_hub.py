@@ -252,11 +252,17 @@ class PetHub:
         except Exception:  # noqa: BLE001
             return {}
 
+    WEAR_SLOTS = (
+        "eye", "head", "cloth", "claw", "whale", "desk", "rhand", "lhand",
+        "eyes", "mood", "mouth", "symbol", "flower", "heartbeat", "heart",
+        "cheek", "other", "menu",
+    )
+
     def _clean_wear(self, raw):
         if not isinstance(raw, dict):
             return {}
         out = {}
-        for part in ("eye", "head", "hand", "scene"):
+        for part in self.WEAR_SLOTS:
             if part not in raw:
                 continue
             value = raw[part]
@@ -266,12 +272,28 @@ class PetHub:
                 out[part] = cleaned[:2]
             else:
                 out[part] = str(value).strip()[:32] if not isinstance(value, list) else ""
+        # 旧版只有 eye/head/hand/scene 四个槽位：读到旧数据时迁移到新槽位
+        hand = raw.get("hand")
+        if isinstance(hand, str) and hand.strip():
+            legacy = hand.strip()[:32]
+            slot = "lhand" if legacy in ("撤回", "画笔", "橡皮", "蛋包饭") else "rhand"
+            if not out.get(slot):
+                out[slot] = legacy
+        scene = raw.get("scene")
+        if isinstance(scene, str) and scene.strip():
+            legacy = scene.strip()[:32]
+            slot = {
+                "鲸鱼": "whale", "鲸鱼放桌上": "whale", "深色桌布": "cloth",
+                "手机换色": "other", "撤回": "lhand",
+            }.get(legacy)
+            if slot and not out.get(slot):
+                out[slot] = legacy
         return out
 
     def _wardrobe(self):
         data = self._data_raw()
         wear = self._clean_wear(data.get("wear"))
-        for part in ("eye", "head", "hand", "scene"):
+        for part in self.WEAR_SLOTS:
             wear.setdefault(part, [] if part == "head" else "")
         return {
             "wear": wear,
