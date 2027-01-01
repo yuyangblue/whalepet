@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "616b0394bbd9cfc82b15e4f6f09a3e66270753198b1bf7c078735279a0529c37",
-  "size": 15415731,
-  "notes": "更多页「今天的下一节课」可点击打开学习平台完整课表（课表与目标页）；聊天页今日安排也支持点击看完整课表；学习窗补全事件权限，设置/课表跳转直达；QQ 页打开 LLBot 支持桌面快捷方式(.lnk)与空间自动 Cookie 状态"
+  "sha256": "82158b45a61d70b3e0180246e24979adc1c3a0b1a634e052c0be6fa4947aee8e",
+  "size": 15420905,
+  "notes": "聊天页双主题全新皮肤（浅色暖纸手账 / 深色星海玻璃）：单层气泡、头像、日期胶囊、圆角输入条；输入框升级为自适应多行（Enter 发送，Shift+Enter 换行）；更多页下一节课可点开完整课表"
 }

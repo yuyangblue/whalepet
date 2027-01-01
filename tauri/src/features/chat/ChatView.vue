@@ -20,6 +20,7 @@ const searchRows = ref<ChatMessage[]>([]);
 const searching = ref(false);
 const logRef = ref<HTMLElement | null>(null);
 const draft = ref('');
+const draftEl = ref<HTMLTextAreaElement | null>(null);
 const sending = ref(false);
 const sendError = ref('');
 const streamingText = ref('');
@@ -207,6 +208,19 @@ function dayLabel(day: string): string {
 
 function timeLabel(value: string): string {
   return value.replace('T', ' ').slice(11, 16);
+}
+
+function autoGrow() {
+  const el = draftEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 132) + 'px';
+}
+
+function onDraftKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!sending.value) void send();
 }
 
 function roleLabel(role: string): string {
@@ -421,6 +435,8 @@ async function send() {
     pendingImages.value = [];
     toolHint.value = '';
     await loadInitial(false);
+    await nextTick();
+    autoGrow();
   }
 }
 
@@ -435,9 +451,12 @@ onMounted(() => {
   <article class="feature-page chat-page">
     <div class="chat-main">
     <header class="chat-head">
-      <div>
-        <p class="eyebrow">聊天与记忆</p>
-        <h1>对话记录</h1>
+      <div class="chat-head-title">
+        <img class="chat-head-ico" src="/icon-whale.png" alt="" />
+        <div>
+          <p class="eyebrow">聊天与记忆</p>
+          <h1>对话记录</h1>
+        </div>
       </div>
       <div class="chat-tools">
         <span class="chat-total">共 {{ total }} 条</span>
@@ -449,6 +468,10 @@ onMounted(() => {
 
     <section class="chat-toolbar">
       <div class="chat-search">
+        <svg class="chat-search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="M20 20l-4.2-4.2" />
+        </svg>
         <input
           v-model="searchDraft"
           type="search"
@@ -499,42 +522,56 @@ onMounted(() => {
             class="chat-msg"
             :class="messageClass(row.role)"
           >
-            <div class="chat-meta">
-              <span>{{ roleLabel(row.role) }}</span>
-              <time>{{ timeLabel(row.at) }}</time>
-              <button
-                v-if="row.role === 'user' && row.id && !row.id.startsWith('temp-') && editingId !== row.id"
-                type="button"
-                class="chat-edit-btn"
-                title="改这条，后面的对话会重来"
-                @click="startEdit(row)"
-              >编辑</button>
-            </div>
-            <form v-if="editingId === row.id" class="chat-edit-box" @submit.prevent="saveEdit(row)">
-              <textarea v-model="editingText" rows="2" maxlength="4000" aria-label="编辑消息"></textarea>
-              <div class="chat-edit-actions">
-                <button type="submit" :disabled="editBusy || !editingText.trim()">
-                  {{ editBusy ? '重发中…' : '保存并重发' }}
-                </button>
-                <button type="button" class="quiet" :disabled="editBusy" @click="cancelEdit">取消</button>
-                <span class="chat-edit-note">将重开这条之后的对话</span>
+            <img v-if="row.role === 'pet'" class="chat-avatar" src="/icon-whale.png" alt="糯米" />
+            <span v-else-if="row.role === 'user'" class="chat-avatar me" aria-hidden="true">我</span>
+            <div class="chat-body">
+              <div class="chat-meta">
+                <span class="chat-role">{{ roleLabel(row.role) }}</span>
+                <time>{{ timeLabel(row.at) }}</time>
+                <button
+                  v-if="row.role === 'user' && row.id && !row.id.startsWith('temp-') && editingId !== row.id"
+                  type="button"
+                  class="chat-edit-btn"
+                  title="改这条，后面的对话会重来"
+                  @click="startEdit(row)"
+                >编辑</button>
               </div>
-            </form>
-            <p v-else class="chat-text">{{ row.text }}</p>
-            <div v-if="row.files?.length" class="chat-files">
-              <span v-for="file in row.files" :key="file.name">附件 · {{ file.name }}</span>
-            </div>
-            <div v-if="row.sticker" class="chat-extra">表情 · {{ row.sticker.name }}</div>
-            <div v-if="row.hasImage" class="chat-extra">
-              图片{{ row.imageCaption ? ` · ${row.imageCaption}` : '' }}
+              <div class="chat-bubble">
+                <form v-if="editingId === row.id" class="chat-edit-box" @submit.prevent="saveEdit(row)">
+                  <textarea v-model="editingText" rows="2" maxlength="4000" aria-label="编辑消息"></textarea>
+                  <div class="chat-edit-actions">
+                    <button type="submit" :disabled="editBusy || !editingText.trim()">
+                      {{ editBusy ? '重发中…' : '保存并重发' }}
+                    </button>
+                    <button type="button" class="quiet" :disabled="editBusy" @click="cancelEdit">取消</button>
+                    <span class="chat-edit-note">将重开这条之后的对话</span>
+                  </div>
+                </form>
+                <p v-else class="chat-text">{{ row.text }}</p>
+                <div v-if="row.files?.length" class="chat-files">
+                  <span v-for="file in row.files" :key="file.name">附件 · {{ file.name }}</span>
+                </div>
+                <div v-if="row.sticker" class="chat-extra">表情 · {{ row.sticker.name }}</div>
+                <div v-if="row.hasImage" class="chat-extra">
+                  图片{{ row.imageCaption ? ` · ${row.imageCaption}` : '' }}
+                </div>
+              </div>
             </div>
           </article>
         </template>
 
-        <p v-if="sending && !streamingText" class="chat-tool-hint">{{ toolHint || '糯米在想…' }}</p>
+        <p v-if="sending && !streamingText" class="chat-thinking">
+          <span class="chat-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>{{ toolHint || '糯米在想…' }}</span>
+        </p>
         <article v-if="streamingText" class="chat-msg pet streaming">
-          <div class="chat-meta"><span>糯米</span><time>正在输入…</time></div>
-          <p class="chat-text">{{ streamingText }}</p>
+          <img class="chat-avatar" src="/icon-whale.png" alt="糯米" />
+          <div class="chat-body">
+            <div class="chat-meta"><span class="chat-role">糯米</span><time>正在输入…</time></div>
+            <div class="chat-bubble">
+              <p class="chat-text">{{ streamingText }}<span class="chat-caret" aria-hidden="true"></span></p>
+            </div>
+          </div>
         </article>
       </div>
       <p v-if="error" class="inline-error chat-inline-error">
@@ -561,13 +598,31 @@ onMounted(() => {
         </span>
       </div>
       <form @submit.prevent="send">
-        <label class="chat-attach-btn" title="发送图片">
-          📷
+        <label class="chat-attach-btn" title="发送图片（可多选，最多 4 张）" aria-label="发送图片">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8.5h3.2L8.8 6h6.4l1.6 2.5H20V19H4z" />
+            <circle cx="12" cy="13.4" r="3.2" />
+          </svg>
           <input type="file" accept="image/*" multiple hidden @change="onPickImages" />
         </label>
-        <input v-model="draft" type="text" placeholder="和糯米说点什么…" :disabled="sending" aria-label="聊天输入" />
+        <textarea
+          ref="draftEl"
+          v-model="draft"
+          class="chat-input"
+          rows="1"
+          placeholder="和糯米说点什么…"
+          title="Enter 发送，Shift+Enter 换行"
+          :disabled="sending"
+          aria-label="聊天输入"
+          @input="autoGrow"
+          @keydown="onDraftKeydown"
+        ></textarea>
         <button type="submit" :disabled="sending || (!draft.trim() && !pendingImages.length)">
-          {{ sending ? '糯米在想…' : '发送' }}
+          <span>{{ sending ? '发送中' : '发送' }}</span>
+          <svg v-if="!sending" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 19V5" />
+            <path d="M6 11l6-6 6 6" />
+          </svg>
         </button>
       </form>
       <p v-if="sendError" class="inline-error chat-send-error">{{ sendError }}</p>
@@ -632,14 +687,21 @@ onMounted(() => {
 }
 .chat-model {
   max-width: 150px;
-  padding: 3px 8px;
-  border: 1px solid rgba(40, 106, 132, 0.22);
-  border-radius: 8px;
-  background: #fff;
-  color: #2f5e70;
+  padding: 4px 10px;
+  border: 1px solid var(--line, rgba(40, 106, 132, 0.22));
+  border-radius: 999px;
+  background: var(--paper-2, #fff);
+  color: var(--ink-2, #2f5e70);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.chat-model:hover,
+.chat-model:focus {
+  outline: none;
+  border-color: var(--deep, #6e8ad4);
+  box-shadow: 0 0 0 3px rgba(110, 138, 212, .12);
 }
 .chat-aside {
   flex: 0 0 264px;
@@ -675,7 +737,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: linear-gradient(135deg, var(--sky-soft, #eaf1ff), #fff);
+  background: linear-gradient(135deg, var(--sky-soft, #eaf1ff), var(--paper-2, #fff));
   border: 1.5px solid var(--line-2, #dbe6f5);
   font: inherit;
   text-align: left;
@@ -729,6 +791,12 @@ button.aside-card:focus-visible {
   gap: 1px;
   cursor: pointer;
   background: var(--cream-soft, #fbf3e2);
+  transition: background .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+.aside-task:hover {
+  background: var(--cream, #f6d98b);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 12px -8px rgba(59, 94, 168, .45);
 }
 .aside-task strong {
   font-size: 12.5px;
@@ -759,7 +827,13 @@ button.aside-card:focus-visible {
   font-weight: 600;
   color: #fff;
   cursor: pointer;
-  background: linear-gradient(135deg, #6e8ad4, #3b5ea8);
+  background: linear-gradient(135deg, #7a95d6, #3b5ea8);
+  box-shadow: 0 7px 14px -9px rgba(59, 94, 168, .7);
+  transition: transform .15s ease, filter .15s ease;
+}
+.aside-all:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
 }
 .chat-edit-btn {
   border: 0;
@@ -787,7 +861,7 @@ button.aside-card:focus-visible {
   padding: 7px 9px;
   font: inherit;
   resize: vertical;
-  background: #fff;
+  background: var(--paper-2, #fff);
   color: var(--ink, #4a3f2f);
 }
 .chat-edit-actions {

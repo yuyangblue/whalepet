@@ -15,6 +15,22 @@
   --font-display: "LXGW WenKai", "LXGW WenKai Screen", "KaiTi", "STKaiti", "Kaiti SC", "Microsoft YaHei UI", sans-serif;
   --font-body: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.23 0 0 0 0 0.20 0 0 0 0 0.12 0 0 0 0.045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* 聊天页专用（浅色：暖纸手账） */
+  --chat-pet-bg: linear-gradient(160deg, #ffffff 0%, #fffaf0 100%);
+  --chat-pet-ink: #33415e;
+  --chat-pet-border: rgba(59, 94, 168, 0.13);
+  --chat-user-bg: linear-gradient(135deg, #8aa3e9 0%, #5a7cd0 52%, #3f62b0 100%);
+  --chat-user-ink: #ffffff;
+  --chat-user-border: rgba(255, 255, 255, 0.35);
+  --chat-system-bg: var(--sky-soft);
+  --chat-system-ink: var(--ink-2);
+  --chat-chip-bg: rgba(59, 94, 168, 0.08);
+  --chat-chip-ink: #66779e;
+  --chat-avatar-ring: rgba(255, 255, 255, 0.95);
+  --chat-input-bg: rgba(255, 255, 255, 0.9);
+  --chat-input-border: rgba(59, 94, 168, 0.16);
+  --chat-input-focus: rgba(110, 138, 212, 0.5);
+  --chat-shadow: 0 10px 26px rgba(59, 94, 168, 0.12), 0 2px 4px rgba(59, 94, 168, 0.06);
 }
 
 body {
@@ -35,4 +51,20 @@ body {
   --line: rgba(242, 212, 135, 0.22); --line-2: rgba(242, 212, 135, 0.13); --line-strong: rgba(242, 212, 135, 0.42);
   --shadow-paper: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 12px 28px rgba(2, 8, 26, 0.45), 0 2px 5px rgba(2, 8, 26, 0.35);
   --shadow-sticker: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 20px rgba(2, 8, 26, 0.42), 0 2px 4px rgba(2, 8, 26, 0.3);
+  /* 聊天页专用（深色：星海玻璃） */
+  --chat-pet-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.105) 0%, rgba(255, 255, 255, 0.055) 100%);
+  --chat-pet-ink: #f4ecdd;
+  --chat-pet-border: rgba(242, 212, 135, 0.2);
+  --chat-user-bg: linear-gradient(135deg, #7c9cec 0%, #5a7cd0 55%, #4568b8 100%);
+  --chat-user-ink: #ffffff;
+  --chat-user-border: rgba(255, 255, 255, 0.16);
+  --chat-system-bg: rgba(168, 216, 240, 0.12);
+  --chat-system-ink: #c3cfe8;
+  --chat-chip-bg: rgba(255, 255, 255, 0.09);
+  --chat-chip-ink: #c3cfe8;
+  --chat-avatar-ring: rgba(242, 212, 135, 0.24);
+  --chat-input-bg: rgba(11, 22, 46, 0.55);
+  --chat-input-border: rgba(242, 212, 135, 0.18);
+  --chat-input-focus: rgba(124, 165, 238, 0.6);
+  --chat-shadow: 0 12px 28px rgba(2, 8, 26, 0.45), 0 2px 5px rgba(2, 8, 26, 0.35);
 }
