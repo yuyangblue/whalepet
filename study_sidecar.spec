@@ -13,7 +13,7 @@ BASE = Path(os.path.abspath(SPECPATH))
 
 
 def _plugin_manifest_datas():
-    """收集插件 manifest 与入口源码（顶层 *.py），供 sidecar 插件运行时加载。"""
+    """收集插件目录下的清单、入口与随附子包（如 checkin 的 ai_checkin 与 Crypto）。"""
     root = BASE / "plugins"
     if not root.is_dir():
         return []
@@ -24,9 +24,14 @@ def _plugin_manifest_datas():
         manifest = sub / "plugin.json"
         if not manifest.is_file():
             continue
-        rows.append((str(manifest), "plugins/" + sub.name))
-        for py in sorted(sub.glob("*.py")):
-            rows.append((str(py), "plugins/" + sub.name))
+        for path in sorted(sub.rglob("*")):
+            if not path.is_file():
+                continue
+            if "__pycache__" in path.parts or path.suffix.lower() in (".pyc", ".pyo"):
+                continue
+            rel_dir = path.relative_to(sub).parent.as_posix()
+            dest = "plugins/" + sub.name + ("" if rel_dir == "." else "/" + rel_dir)
+            rows.append((str(path), dest))
     return rows
 
 
@@ -88,6 +93,14 @@ a = Analysis(
         "domain.study_registry",
         "app.study_platform",
         "core.static_server",
+        "html",
+        "html.parser",
+        "email",
+        "email.header",
+        "email.utils",
+        "imaplib",
+        "csv",
+        "fnmatch",
     ],
     hookspath=[],
     hooksconfig={},

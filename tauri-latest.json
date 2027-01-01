@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "829f3e149a8283f419ed8cce6750d8123068a7205441b2101eb0ce6f2ae57408",
-  "size": 14342719,
-  "notes": "修复主窗各页面头部挤压、侧栏横向滚动条、待办/记忆/QQ 行布局与小蓝单首页统计卡"
+  "sha256": "6e61e333d9499f46b01142eb3edd9735063dad3f7fb2ac911c27308889a3eac4",
+  "size": 15404933,
+  "notes": "聊天页精简头部与工具、侧栏新增学习平台快捷方式；桌宠聊天接入工具，修复签到插件打包缺 ai_checkin/Crypto 与自动签到未触发"
 }

@@ -19,12 +19,12 @@ from integrations import plugins
 from core.event_bus import parse_bridge_js
 from app.study_platform import BASE
 
-DEFAULT_READY_PLUGINS = ["mail"]
+DEFAULT_READY_PLUGINS = ["mail", "checkin"]
 
 
 def _resolve_ready_plugins(env_value=None):
     """要 fire ready（启动后台线程）的插件白名单：
-    env 未设置(None) → 默认 ['mail']；env 为空串 → []（全关）；否则按逗号分隔。"""
+    env 未设置(None) → 默认 ['mail', 'checkin']；env 为空串 → []（全关）；否则按逗号分隔。"""
     if env_value is None:
         env_value = os.environ.get("WHALEPET_READY_PLUGINS")
     if env_value is None:

@@ -74,3 +74,98 @@
   border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer;
   font-family: inherit; font-size: 12px; background: var(--blue); color: #fff;
 }
+/* 日历悬停浮层：日期 + 农历/节日 + 当天待办 */
+.cal-hover {
+  position: fixed;
+  z-index: 80;
+  width: 212px;
+  max-height: 190px;
+  overflow-y: auto;
+  pointer-events: none;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(40, 106, 132, .16);
+  background: linear-gradient(160deg, #fffefb, #f4f9fc);
+  box-shadow: 0 12px 28px -14px rgba(35, 55, 70, .55);
+  color: #22335c;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.cal-hover .ch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cal-hover .ch-head b {
+  font-size: 11.5px;
+  color: #2c498b;
+}
+.cal-hover .ch-head span {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(229, 138, 156, .18);
+  color: #b65468;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+.cal-hover .ch-lunar {
+  margin-top: 2px;
+  color: #8491b1;
+  font-size: 10px;
+}
+.cal-hover .ch-sub {
+  margin: 6px 0 3px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(34, 51, 92, .1);
+  color: #7a88a6;
+  font-size: 9.5px;
+  letter-spacing: .5px;
+}
+.cal-hover .ch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cal-hover .ch-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #3c4e75;
+}
+.cal-hover .ch-list li i {
+  flex: none;
+  width: 12px;
+  font-style: normal;
+  color: #b65468;
+  font-size: 10px;
+}
+.cal-hover .ch-list li span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-hover .ch-list li small {
+  flex: none;
+  color: #9a8667;
+  font-size: 9.5px;
+}
+.cal-hover .ch-list li.done span {
+  color: #9aa3b8;
+  text-decoration: line-through;
+}
+.cal-hover .ch-empty,
+.cal-hover .ch-more {
+  margin: 0;
+  color: #8491b1;
+  font-size: 10px;
+}
+.cal-hover .ch-more {
+  margin-top: 3px;
+}

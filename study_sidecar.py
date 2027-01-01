@@ -99,6 +99,8 @@ def main(argv=None):
         holder["host"] = plugin_host
         plugins_hub.host = plugin_host
         tool_runner = ToolRunner(app_dir, hub.token, study_hub=hub, pet_hub=pet_hub, plugin_host=plugin_host)
+        # 桌宠快捷聊天（/api/chat/send）与主聊天共用同一套工具，保证签到等工具可用。
+        chat_send_hub.runner = tool_runner
         agent_hub = AgentHub(app_dir, hub.token, tool_runner, chat_send_hub, event_bus=event_bus)
         bg_agent = BgAgent(app_dir, event_bus, chat_send_hub, study_hub=hub)
         chat_send_hub.on_user_text = bg_agent.on_user_message

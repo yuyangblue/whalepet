@@ -1,9 +1,96 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { fetchStudyState } from '../study/api';
 import CourseMini from './CourseMini.vue';
 import DueMini from './DueMini.vue';
+
+interface NextClassInfo {
+  name: string;
+  time: string;
+  place: string;
+  hint: string;
+  state: 'ongoing' | 'soon' | 'done' | 'none';
+}
+const nextClass = ref<NextClassInfo | null>(null);
+let nextTimer: ReturnType<typeof setInterval> | undefined;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+function hmToMin(hm: string): number {
+  const parts = String(hm || '').split(':').map(Number);
+  return (parts[0] || 0) * 60 + (parts[1] || 0);
+}
+async function loadNextClass() {
+  try {
+    const res = await fetchStudyState();
+    const state = ((res.state || {}) as Record<string, unknown>);
+    const courses = Array.isArray(state.courses)
+      ? (state.courses as Array<Record<string, unknown>>)
+      : [];
+    const week1 = String(state.week1 ?? '');
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const todayDow = ((now.getDay() + 6) % 7) + 1;
+    const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const activeToday = (c: Record<string, unknown>): boolean => {
+      if (c.onlyDate) return String(c.onlyDate).slice(0, 10) === todayStr;
+      if (Number(c.day) !== todayDow) return false;
+      const ws = Array.isArray(c.weeks)
+        ? (c.weeks as unknown[]).map(Number).filter((x) => x >= 1)
+        : [];
+      if (!ws.length) return true;
+      if (!week1) return true;
+      const a = new Date(`${week1.slice(0, 10)}T00:00:00`);
+      if (isNaN(a.getTime())) return true;
+      const wk = Math.floor((new Date(`${todayStr}T00:00:00`).getTime() - a.getTime()) / 86400000 / 7) + 1;
+      return ws.indexOf(wk) >= 0;
+    };
+    const todays = courses
+      .filter((c) => !c.tba && c.start && activeToday(c))
+      .sort((a, b) => String(a.start ?? '').localeCompare(String(b.start ?? '')));
+    let pick: { course: Record<string, unknown>; ongoing: boolean } | null = null;
+    for (const c of todays) {
+      const start = hmToMin(String(c.start));
+      const end = c.end ? hmToMin(String(c.end)) : start + 45;
+      if (nowMin < end) {
+        pick = { course: c, ongoing: nowMin >= start };
+        break;
+      }
+    }
+    if (!pick) {
+      nextClass.value = {
+        name: '',
+        time: '',
+        place: '',
+        hint: todays.length ? '今天的课已经上完啦' : '今天没有课，好好休息',
+        state: todays.length ? 'done' : 'none',
+      };
+      return;
+    }
+    const c = pick.course;
+    const startStr = String(c.start ?? '');
+    const endStr = String(c.end ?? '');
+    const start = hmToMin(startStr);
+    let hint = '';
+    if (pick.ongoing) {
+      hint = '正在上课';
+    } else {
+      const diff = Math.max(0, start - nowMin);
+      hint = diff >= 60 ? `还有 ${Math.floor(diff / 60)} 小时 ${diff % 60} 分` : `还有 ${diff} 分钟`;
+    }
+    nextClass.value = {
+      name: String(c.name ?? ''),
+      time: startStr + (endStr ? '–' + endStr : ''),
+      place: String(c.place ?? ''),
+      hint,
+      state: pick.ongoing ? 'ongoing' : 'soon',
+    };
+  } catch {
+    nextClass.value = null;
+  }
+}
 
 const sub = ref('');
 const tip = ref('');
@@ -112,12 +199,33 @@ function toggleRest() {
 }
 function updateTip() { flash('当前版本 0.1.0 · 已是最新'); }
 
-onMounted(() => {});
+onMounted(() => {
+  void loadNextClass();
+  nextTimer = setInterval(() => void loadNextClass(), 30000);
+});
+onUnmounted(() => {
+  if (nextTimer) clearInterval(nextTimer);
+});
 </script>
 
 <template>
   <div class="morepage">
     <template v-if="!sub">
+      <div v-if="nextClass" class="next-class" :class="nextClass.state">
+        <div class="nc-top">
+          <span class="nc-label">今天的下一节课</span>
+          <span v-if="nextClass.name" class="nc-hint" :class="{ live: nextClass.state === 'ongoing' }">{{ nextClass.hint }}</span>
+        </div>
+        <template v-if="nextClass.name">
+          <b class="nc-name">{{ nextClass.name }}</b>
+          <div class="nc-meta">
+            <span>🕒 {{ nextClass.time }}</span>
+            <span v-if="nextClass.place">📍 {{ nextClass.place }}</span>
+            <span v-else class="nc-noplace">地点未填</span>
+          </div>
+        </template>
+        <p v-else class="nc-empty">{{ nextClass.hint }}</p>
+      </div>
       <div class="more-cards">
         <button type="button" class="more-card c-course" @click="openSub('course')">
           <b>课表</b><small>按周查看</small>
@@ -179,6 +287,26 @@ onMounted(() => {});
 
 <style scoped>
 .morepage { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+.next-class {
+  display: flex; flex-direction: column; gap: 3px; flex: none;
+  margin-bottom: 8px; padding: 9px 11px; border-radius: 13px;
+  border: 1.5px solid rgba(110, 138, 212, .22);
+  background: linear-gradient(135deg, #eaf3ff 0%, #f7fbff 55%, #fffdf7 100%);
+  box-shadow: 0 5px 14px -10px rgba(59, 94, 168, .45);
+  cursor: default;
+}
+.next-class.ongoing { border-color: rgba(229, 138, 156, .42); background: linear-gradient(135deg, #fff0f3 0%, #fdf7ff 60%, #fff); }
+.next-class.done, .next-class.none { background: linear-gradient(135deg, #f3f6fa, #fbfcfe); border-color: rgba(40, 106, 132, .12); }
+.nc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.nc-label { font-size: 10px; letter-spacing: .5px; color: #7a88a6; }
+.nc-hint { font-size: 10px; color: #3b5ea8; white-space: nowrap; }
+.nc-hint.live { color: #c9503e; font-weight: 600; }
+.next-class.done .nc-hint, .next-class.none .nc-hint { color: #8491b1; }
+.nc-name { font-size: 14px; color: #2c498b; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: #507184; }
+.nc-meta span { white-space: nowrap; }
+.nc-meta .nc-noplace { color: #9aa3b8; }
+.nc-empty { margin: 2px 0 0; font-size: 12px; color: #7a88a6; }
 .more-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
 .more-card {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 10px;

@@ -121,6 +121,56 @@ const tip = computed(() => {
   return todays ? `今天 ${todays} 项待办` : '今天没有安排';
 });
 
+interface HoverTip {
+  key: string;
+  left: string;
+  top?: string;
+  bottom?: string;
+}
+const hover = ref<HoverTip | null>(null);
+function dayFull(ds: string): string {
+  const d = new Date(`${ds}T00:00:00`);
+  if (isNaN(d.getTime())) return ds;
+  return `${d.getMonth() + 1}月${d.getDate()}日 周${WD[(d.getDay() + 6) % 7]}`;
+}
+function todoHm(t: Record<string, unknown>): string {
+  const at = String(t.at || '');
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at) ? at.slice(11, 16) : '';
+}
+const hoverInfo = computed(() => {
+  if (!hover.value) return null;
+  const ds = hover.value.key;
+  const lun = lunarInfo(ds);
+  const rows = todos.value
+    .filter((t) => todoDay(t) === ds)
+    .slice()
+    .sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0));
+  return {
+    title: dayFull(ds),
+    lunarBase: lun.text.split(' · ')[0] || '',
+    festivals: lun.festivals,
+    todos: rows.slice(0, 5),
+    more: Math.max(0, rows.length - 5),
+  };
+});
+function showHover(event: MouseEvent, cell: Cell) {
+  if (!cell.cur) return;
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const width = 212;
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left + r.width / 2 - width / 2));
+  const below = r.bottom + 8;
+  if (below + 190 <= window.innerHeight) {
+    hover.value = { key: cell.key, left: `${left}px`, top: `${below}px` };
+  } else {
+    hover.value = { key: cell.key, left: `${left}px`, bottom: `${window.innerHeight - r.top + 8}px` };
+  }
+}
+function hideHover() {
+  hover.value = null;
+}
+
 const dayTodos = computed(() =>
   todos.value
     .filter((t) => todoDay(t) === selDate.value)
@@ -175,6 +225,7 @@ function selectDay(cell: Cell) {
   if (!cell.cur) return;
   selDate.value = selDate.value === cell.key ? '' : cell.key;
   newTodo.value = '';
+  hideHover();
 }
 
 async function addDayTodo() {
@@ -225,7 +276,7 @@ defineExpose({ reload: load });
 </script>
 
 <template>
-  <div class="calpage">
+  <div class="calpage" @scroll="hideHover">
     <div class="calbar">
       <button class="nav" type="button" @click="prevMonth">‹</button>
       <b>{{ viewYear }}年 {{ viewMonth + 1 }}月</b>
@@ -235,11 +286,36 @@ defineExpose({ reload: load });
       <span v-for="w in WD" :key="w">周{{ w }}</span>
     </div>
     <div id="calGrid">
-      <div v-for="c in cells" :key="c.key" :class="['day', c.cls, { cur: c.cur }]" @click="selectDay(c)">
+      <div
+        v-for="c in cells"
+        :key="c.key"
+        :class="['day', c.cls, { cur: c.cur }]"
+        @click="selectDay(c)"
+        @mouseenter="showHover($event, c)"
+        @mouseleave="hideHover"
+      >
         {{ c.num }}
       </div>
     </div>
     <div id="calTip">{{ tip }}</div>
+
+    <div v-if="hoverInfo" class="cal-hover" :style="{ left: hover?.left, top: hover?.top, bottom: hover?.bottom }">
+      <div class="ch-head">
+        <b>{{ hoverInfo.title }}</b>
+        <span v-if="hoverInfo.festivals.length">{{ hoverInfo.festivals.join(' · ') }}</span>
+      </div>
+      <div v-if="hoverInfo.lunarBase" class="ch-lunar">{{ hoverInfo.lunarBase }}</div>
+      <div class="ch-sub">待办</div>
+      <ul v-if="hoverInfo.todos.length" class="ch-list">
+        <li v-for="t in hoverInfo.todos" :key="String(t.id)" :class="{ done: t.done }">
+          <i>{{ t.done ? '✓' : '○' }}</i>
+          <span>{{ String(t.text ?? '') }}</span>
+          <small v-if="todoHm(t)">{{ todoHm(t) }}</small>
+        </li>
+      </ul>
+      <p v-else class="ch-empty">这天没有待办</p>
+      <p v-if="hoverInfo.more" class="ch-more">还有 {{ hoverInfo.more }} 项…</p>
+    </div>
 
     <div v-if="selDate" class="calDayInfo">
       <div class="diHead">{{ diTitle }}</div>

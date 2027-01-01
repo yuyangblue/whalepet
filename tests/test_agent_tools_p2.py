@@ -64,3 +64,29 @@ def test_note_append_requires_approve_and_writes_inbox(tmp_path):
     assert len(files) == 1
     assert "记一件事" in files[0].read_text(encoding="utf-8")
     assert "/" not in files[0].name
+
+
+def test_checkin_plugin_tools_run_directly_others_need_approve(tmp_path):
+    class FakeHost:
+        def __init__(self):
+            self.calls = []
+
+        def tool_specs(self):
+            return []
+
+        def has_tool(self, name):
+            return name in ("px_ai_checkin_run", "px_ai_checkin_last", "px_other_tool")
+
+        def call_tool(self, name, args):
+            self.calls.append((name, args))
+            return {"ok": True, "summary": "执行了 " + name}
+
+    host = FakeHost()
+    runner = agent_tools.ToolRunner(tmp_path, "tok", plugin_host=host)
+    last = runner.run("px_ai_checkin_last", {})
+    assert last["ok"] is True and "px_ai_checkin_last" in last["summary"]
+    run = runner.run("px_ai_checkin_run", {"claim": True})
+    assert run["ok"] is True and "px_ai_checkin_run" in run["summary"]
+    other = runner.run("px_other_tool", {})
+    assert other["ok"] is False and other["need_approve"] is True
+    assert [c[0] for c in host.calls] == ["px_ai_checkin_last", "px_ai_checkin_run"]

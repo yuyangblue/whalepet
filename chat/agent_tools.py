@@ -384,10 +384,14 @@ class ToolRunner:
                 return {"ok": False, "need_approve": True, "builtin": True,
                         "summary": "将执行「%s」，需要你确认后才会写入" % name}
             if self.plugin_host is not None and self.plugin_host.has_tool(name):
-                # M3 审批前置：插件工具（可能含文件/消息/命令等副作用）暂不直接执行，
+                # 签到插件本身会每天自动执行，用户口头让它查/领时直接放行，
+                # 否则桌宠聊天里永远只能拿到“需要确认”，无法真正签到。
+                if name in ("px_ai_checkin_run", "px_ai_checkin_last"):
+                    return self.exec_plugin(name, args)
+                # M3 审批前置：其他插件工具（可能含文件/消息/命令等副作用）不直接执行，
                 # 统一返回 need_approve，由用户确认后再走审批通道执行。
                 return {"ok": False, "need_approve": True,
-                        "summary": "「%s」是插件操作，需要你确认后才能执行（审批卡开发中）" % name}
+                        "summary": "「%s」是插件操作，需要你确认后才能执行" % name}
             return {"ok": False, "summary": "未知工具：%s" % name}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "summary": str(exc)[:160]}

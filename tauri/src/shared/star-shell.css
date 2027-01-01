@@ -126,6 +126,19 @@
   opacity: 0.82;
   transform: rotate(3deg);
 }
+.shell.star .sidebar nav button.shortcut-study {
+  margin-top: 4px;
+  border-style: dashed;
+  border-color: rgba(246, 217, 139, .55);
+  background: rgba(246, 217, 139, .13);
+}
+.shell.star .sidebar nav button.shortcut-study:hover {
+  background: rgba(246, 217, 139, .24);
+  border-color: rgba(246, 217, 139, .85);
+}
+.shell.star .sidebar nav button.shortcut-study b {
+  color: #fff6dd;
+}
 .shell.star .sidebar footer {
   margin-top: 8px;
   padding-top: 10px;

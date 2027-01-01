@@ -11,7 +11,7 @@ def test_resolve_explicit_values():
 
 def test_resolve_default_when_env_unset(monkeypatch):
     monkeypatch.delenv("WHALEPET_READY_PLUGINS", raising=False)
-    assert _resolve_ready_plugins() == ["mail"]
+    assert _resolve_ready_plugins() == ["mail", "checkin"]
 
 
 def test_resolve_env_override(monkeypatch):

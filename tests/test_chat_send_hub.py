@@ -210,3 +210,87 @@ def test_stream_with_image_multimodal(tmp_path):
         assert first_user.get("image") and "data:image" in str(first_user["image"])
     finally:
         server.shutdown()
+
+
+def _make_tool_server(seen, tool_name, tool_args, final_text):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length))
+            seen.append(payload)
+            tool_msgs = [m for m in payload.get("messages", []) if m.get("role") == "tool"]
+            if not tool_msgs:
+                msg = {"content": "", "tool_calls": [{
+                    "id": "call1", "type": "function",
+                    "function": {"name": tool_name, "arguments": json.dumps(tool_args)},
+                }]}
+            else:
+                msg = {"content": final_text}
+            body = json.dumps({
+                "choices": [{"message": msg}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_chat_send_runs_tools_including_checkin(tmp_path):
+    from chat.chat_send_hub import ChatSendHub
+    from chat.agent_tools import ToolRunner
+    from chat.chat_store import ChatStore
+
+    class FakeHost:
+        def __init__(self):
+            self.calls = []
+
+        def tool_specs(self):
+            return [{"type": "function", "function": {
+                "name": "px_ai_checkin_run", "description": "立即运行一轮 AI 每日签到",
+                "parameters": {"type": "object", "properties": {}}}}]
+
+        def has_tool(self, name):
+            return name == "px_ai_checkin_run"
+
+        def call_tool(self, name, args):
+            self.calls.append((name, args))
+            return {"ok": True, "summary": "签到完成：Trae +50"}
+
+    host = FakeHost()
+    seen = []
+    server = _make_tool_server(seen, "px_ai_checkin_run", {}, "已经帮你签到了，Trae 领到 50 积分。")
+    port = server.server_address[1]
+    try:
+        (tmp_path / "data.json").write_text(json.dumps({
+            "chatCfg": {"base": f"http://127.0.0.1:{port}", "model": "m", "key": "k"},
+        }, ensure_ascii=False), encoding="utf-8")
+        hub = ChatSendHub(tmp_path, "secret")
+        runner = ToolRunner(tmp_path, "secret", plugin_host=host)
+        hub.runner = runner
+        status, _ctype, body = hub.handle(
+            "POST", "/api/chat/send",
+            body=json.dumps({"text": "帮我签到"}).encode(),
+            headers={"X-Study-Token": "secret"})
+        data = json.loads(body)
+        assert status == 200 and data["ok"] is True
+        assert "签到了" in data["reply"]
+        assert data["toolTrace"] == [{"name": "px_ai_checkin_run", "ok": True}]
+        assert host.calls == [("px_ai_checkin_run", {})]
+        # 第二次请求带了工具规格和 role=tool 回填
+        names = {t["function"]["name"] for t in seen[0].get("tools") or []}
+        assert "px_ai_checkin_run" in names
+        tool_msgs = [m for m in seen[-1]["messages"] if m.get("role") == "tool"]
+        assert tool_msgs and "签到完成" in tool_msgs[0]["content"]
+        rows = ChatStore(tmp_path / "chat.db").page(limit=10)["rows"]
+        assert len(rows) == 2
+    finally:
+        server.shutdown()

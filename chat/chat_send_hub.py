@@ -69,6 +69,8 @@ class ChatSendHub:
             pricing.USAGE_PRICE, pricing.DEEPSEEK_PRICE, pricing.DEEPSEEK_ALIAS,
         )
         self.on_user_text = None
+        # 可选：与 AgentHub 共用同一个 ToolRunner，让桌宠快捷聊天也能调用工具。
+        self.runner = None
 
     def _notify_user_text(self, text):
         fn = getattr(self, "on_user_text", None)
@@ -362,24 +364,75 @@ class ChatSendHub:
             messages.extend(self._history(10))
         messages.append({"role": "user", "content": text})
 
-        request_payload = {"model": model, "messages": messages, "stream": False}
-        if self._chatopts().get("think"):
-            request_payload["reasoning_effort"] = "high"
-        try:
-            data = self._post(base + "/chat/completions", key, request_payload)
-        except urllib.error.HTTPError as exc:
-            return json_response(502, {
-                "ok": False, "code": "E_LLM", "err": "模型返回 HTTP %s" % exc.code,
-            })
-        except Exception as exc:  # noqa: BLE001
-            return json_response(502, {
-                "ok": False, "code": "E_LLM", "err": str(exc)[:160],
-            })
-
-        try:
-            reply = str(data["choices"][0]["message"]["content"] or "").strip()
-        except Exception:  # noqa: BLE001
-            return json_response(502, {"ok": False, "code": "E_LLM", "err": "模型返回格式异常"})
+        runner = self.runner
+        tools = []
+        if runner is not None:
+            try:
+                tools = runner.specs() or []
+            except Exception:  # noqa: BLE001
+                tools = []
+        reply = ""
+        content = ""
+        usage = {}
+        tool_trace = []
+        max_steps = 6 if tools else 1
+        for _step in range(1, max_steps + 1):
+            request_payload = {"model": model, "messages": messages, "stream": False}
+            if tools:
+                request_payload["tools"] = tools
+                request_payload["tool_choice"] = "auto"
+            if self._chatopts().get("think"):
+                request_payload["reasoning_effort"] = "high"
+            try:
+                data = self._post(base + "/chat/completions", key, request_payload)
+            except urllib.error.HTTPError as exc:
+                return json_response(502, {
+                    "ok": False, "code": "E_LLM", "err": "模型返回 HTTP %s" % exc.code,
+                })
+            except Exception as exc:  # noqa: BLE001
+                return json_response(502, {
+                    "ok": False, "code": "E_LLM", "err": str(exc)[:160],
+                })
+            if isinstance(data.get("usage"), dict):
+                usage = data["usage"]
+            try:
+                with self._lock:
+                    self.usage.record(data.get("usage") if isinstance(data.get("usage"), dict) else {}, model)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                choices = data["choices"]
+                msg = choices[0]["message"] if choices else {}
+            except Exception:  # noqa: BLE001
+                return json_response(502, {"ok": False, "code": "E_LLM", "err": "模型返回格式异常"})
+            if not isinstance(msg, dict):
+                return json_response(502, {"ok": False, "code": "E_LLM", "err": "模型返回格式异常"})
+            content = msg.get("content") or ""
+            calls = msg.get("tool_calls") or []
+            if not calls or not tools or runner is None:
+                reply = str(content).strip()
+                break
+            messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+            for call in calls:
+                fn = (call.get("function") if isinstance(call, dict) else {}) or {}
+                name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments")
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except Exception:  # noqa: BLE001
+                    args = {}
+                if runner.has(name):
+                    result = runner.run(name, args)
+                else:
+                    result = {"ok": False, "summary": "未知或未接入的工具：%s" % name}
+                tool_trace.append({"name": name, "ok": bool(result.get("ok"))})
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": call.get("id") or "",
+                    "content": json.dumps(result, ensure_ascii=False)[:12000],
+                })
+        else:
+            reply = str(content).strip()
         if not reply:
             return json_response(502, {"ok": False, "code": "E_LLM", "err": "模型返回空回复"})
 
@@ -388,13 +441,10 @@ class ChatSendHub:
             {"role": "user", "text": text, "at": at},
             {"role": "pet", "text": reply, "at": at},
         ])
-        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        try:
-            with self._lock:
-                self.usage.record(usage, model)
-        except Exception:  # noqa: BLE001
-            pass
-        return json_response(200, {"ok": True, "reply": reply, "model": model, "usage": usage})
+        out = {"ok": True, "reply": reply, "model": model, "usage": usage}
+        if tool_trace:
+            out["toolTrace"] = tool_trace
+        return json_response(200, out)
 
     def send_stream(self, body):
         try:

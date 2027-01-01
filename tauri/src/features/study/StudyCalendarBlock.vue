@@ -138,6 +138,63 @@ const cells = computed(() => {
 
 const dayBuckets = computed(() => bucketsOf(selDay.value));
 
+function lunarOf(ds: string): { text: string; festivals: string[] } {
+  const w = window as unknown as { Solar?: any; Lunar?: any };
+  if (!w.Solar || !w.Lunar || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) return { text: '', festivals: [] };
+  try {
+    const [y, m, d] = ds.split('-').map(Number);
+    const solar = w.Solar.fromYmd(y, m, d);
+    const lu = w.Lunar.fromSolar(solar);
+    const festivals: string[] = [];
+    [...(solar.getFestivals() || []), ...(lu.getFestivals() || [])].forEach((x: string) => {
+      if (x) festivals.push(x);
+    });
+    const jq = lu.getJieQi();
+    if (jq) festivals.push(jq);
+    const tail = festivals.length ? ' · ' + festivals.join(' · ') : '';
+    return { text: '农历' + lu.getMonthInChinese() + '月' + lu.getDayInChinese() + tail, festivals };
+  } catch {
+    return { text: '', festivals: [] };
+  }
+}
+
+function dayTitle(ds: string): string {
+  const d = new Date(`${ds}T00:00:00`);
+  if (isNaN(d.getTime())) return ds;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${weekNames[(d.getDay() + 6) % 7]}`;
+}
+
+const hover = ref<{ key: string; left: string; top?: string; bottom?: string } | null>(null);
+function showHover(event: MouseEvent, day: string) {
+  const el = event.currentTarget as HTMLElement | null;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const width = 220;
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, r.left + r.width / 2 - width / 2));
+  const below = r.bottom + 8;
+  if (below + 190 <= window.innerHeight) {
+    hover.value = { key: day, left: `${left}px`, top: `${below}px` };
+  } else {
+    hover.value = { key: day, left: `${left}px`, bottom: `${window.innerHeight - r.top + 8}px` };
+  }
+}
+function hideHover() {
+  hover.value = null;
+}
+const hoverInfo = computed(() => {
+  if (!hover.value) return null;
+  const key = hover.value.key;
+  const lun = lunarOf(key);
+  const rows = bucketsOf(key).todo;
+  return {
+    title: dayTitle(key),
+    lunarBase: lun.text.split(' · ')[0] || '',
+    festivals: lun.festivals,
+    todos: rows.slice(0, 5),
+    more: Math.max(0, rows.length - 5),
+  };
+});
+
 function prevMonth() {
   if (viewMonth.value === 0) {
     viewMonth.value = 11;
@@ -233,6 +290,7 @@ defineExpose({ reload: load });
         v-for="c in cells"
         :key="c.key"
         class="cal-cell"
+        :class="{ 'has-festival': lunarOf(c.key).festivals.length > 0 }"
         :style="{
           border: '1px solid var(--line, #444)',
           borderRadius: '6px',
@@ -243,11 +301,36 @@ defineExpose({ reload: load });
           outline: c.key === selDay ? '2px solid var(--accent, #7aa2f7)' : 'none',
           background: c.key === today() ? 'rgba(122,162,247,.12)' : 'transparent',
         }"
-        @click="selDay = c.key"
+        @click="selDay = c.key; hideHover()"
+        @mouseenter="showHover($event, c.key)"
+        @mouseleave="hideHover"
       >
         <div style="font-size: 12px">{{ c.num }}</div>
         <div v-if="c.count" class="reminder-count" style="font-size: 11px">{{ c.count }} 项</div>
+        <span v-if="lunarOf(c.key).festivals.length" class="cal-fest-dot"></span>
       </div>
+    </div>
+
+    <div
+      v-if="hoverInfo"
+      class="cal-hover"
+      :style="{ left: hover?.left, top: hover?.top, bottom: hover?.bottom }"
+    >
+      <div class="ch-head">
+        <b>{{ hoverInfo.title }}</b>
+        <span v-if="hoverInfo.festivals.length">{{ hoverInfo.festivals.join(' · ') }}</span>
+      </div>
+      <div v-if="hoverInfo.lunarBase" class="ch-lunar">{{ hoverInfo.lunarBase }}</div>
+      <div class="ch-sub">待办</div>
+      <ul v-if="hoverInfo.todos.length" class="ch-list">
+        <li v-for="t in hoverInfo.todos" :key="str(t.id)" :class="{ done: Boolean(t.done) }">
+          <i>{{ t.done ? '✓' : '○' }}</i>
+          <span>{{ str(t.text) }}</span>
+          <small v-if="todoHm(t)">{{ todoHm(t) }}</small>
+        </li>
+      </ul>
+      <p v-else class="ch-empty">这天没有待办</p>
+      <p v-if="hoverInfo.more" class="ch-more">还有 {{ hoverInfo.more }} 项…</p>
     </div>
 
     <div class="cal-day" style="margin-top: 12px; border-top: 1px solid var(--line, #444); padding-top: 10px">
@@ -306,3 +389,127 @@ defineExpose({ reload: load });
     </div>
   </section>
 </template>
+
+<style scoped>
+.cal-cell {
+  position: relative;
+}
+
+.cal-fest-dot {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e58a9c;
+}
+
+.cal-hover {
+  position: fixed;
+  z-index: 90;
+  width: 220px;
+  max-height: 190px;
+  overflow-y: auto;
+  pointer-events: none;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(59, 94, 168, .18));
+  background: var(--paper-2, #fffdf8);
+  box-shadow: 0 12px 28px -14px rgba(35, 55, 70, .5);
+  color: var(--ink, #22335c);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.cal-hover .ch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cal-hover .ch-head b {
+  color: var(--deep-2, #2c498b);
+}
+
+.cal-hover .ch-head span {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--coral-soft, rgba(229, 138, 156, .2));
+  color: #b65468;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.cal-hover .ch-lunar {
+  margin-top: 2px;
+  color: var(--ink-3, #8491b1);
+  font-size: 10.5px;
+}
+
+.cal-hover .ch-sub {
+  margin: 6px 0 3px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--line, rgba(34, 51, 92, .14));
+  color: var(--ink-3, #8491b1);
+  font-size: 10px;
+  letter-spacing: .5px;
+}
+
+.cal-hover .ch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-hover .ch-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.cal-hover .ch-list li i {
+  flex: none;
+  width: 12px;
+  font-style: normal;
+  color: #d96d85;
+  font-size: 10px;
+}
+
+.cal-hover .ch-list li span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-hover .ch-list li small {
+  flex: none;
+  color: var(--ink-3, #9a8667);
+  font-size: 10px;
+}
+
+.cal-hover .ch-list li.done span {
+  color: var(--ink-3, #9aa3b8);
+  text-decoration: line-through;
+}
+
+.cal-hover .ch-empty,
+.cal-hover .ch-more {
+  margin: 0;
+  color: var(--ink-3, #8491b1);
+  font-size: 10.5px;
+}
+
+.cal-hover .ch-more {
+  margin-top: 3px;
+}
+</style>

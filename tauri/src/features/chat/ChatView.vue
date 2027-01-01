@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
-import { applyAgentAction, chatHideAfter, chatReset, fetchChatCount, fetchChatPage, searchChatMessages, streamChatMessage } from './api';
+import { applyAgentAction, chatHideAfter, fetchChatCount, fetchChatPage, searchChatMessages, streamChatMessage } from './api';
 import { fetchStudyState, fetchStudyTodos } from '../study/api';
 import { getJson, postJson } from '../../shared/api';
 import { invoke } from '@tauri-apps/api/core';
@@ -377,22 +377,6 @@ async function saveEdit(row: ChatMessage) {
   }
 }
 
-async function clearHistory() {
-  if (editBusy.value || sending.value) return;
-  if (!window.confirm('清空全部对话？旧对话会从历史/搜索中撤下。')) return;
-  editBusy.value = true;
-  sendError.value = '';
-  try {
-    await chatReset(new Date().toISOString());
-    clearSearch();
-    await loadInitial(false);
-  } catch (reason) {
-    sendError.value = reason instanceof Error ? reason.message : '清空对话失败';
-  } finally {
-    editBusy.value = false;
-  }
-}
-
 async function send() {
   const text = draft.value.trim();
   const images = [...pendingImages.value];
@@ -446,22 +430,12 @@ onMounted(() => {
       <div>
         <p class="eyebrow">聊天与记忆</p>
         <h1>对话记录</h1>
-        <p>查看历史并直接和糯米对话；消息仍写入原来的 chat.db，不另存一份。</p>
       </div>
       <div class="chat-tools">
         <span class="chat-total">共 {{ total }} 条</span>
         <select v-model="modelName" class="chat-model" title="切换模型" @change="applyModel">
           <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
         </select>
-        <button type="button" class="study-open-btn" @click="openStudy" title="在独立窗口打开学习平台">
-          📚 学习平台
-        </button>
-        <button type="button" :disabled="loading" @click="loadInitial(true)">
-          {{ loading ? '读取中…' : '刷新' }}
-        </button>
-        <button type="button" class="quiet" :disabled="editBusy || !total" @click="clearHistory">
-          清空
-        </button>
       </div>
     </header>
 

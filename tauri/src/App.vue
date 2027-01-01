@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { emit, listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { FEATURES, type FeatureId } from './features/registry';
 import { appVersion, fetchEvents, getJson, restartSidecar, sidecarStatus } from './shared/api';
 
@@ -25,6 +26,13 @@ function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark';
   localStorage.setItem('whalepet.theme', theme.value);
   applyTheme();
+}
+async function openStudyPlatform() {
+  try {
+    await invoke('open_study');
+  } catch {
+    // 打开学习平台失败静默
+  }
 }
 const notifications = ref<Array<{ id: number; text: string; kind?: string }>>([]);
 let healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -144,6 +152,19 @@ onUnmounted(() => {
           <span class="nav-tx">
             <b>{{ feature.title }}</b>
             <small>{{ feature.caption }}</small>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="shortcut-study"
+          style="--tab: #F6D98B"
+          title="在独立窗口打开完整学习平台"
+          @click="openStudyPlatform"
+        >
+          <span class="nav-dot"></span>
+          <span class="nav-tx">
+            <b>学习平台</b>
+            <small>独立窗口快捷打开</small>
           </span>
         </button>
       </nav>
