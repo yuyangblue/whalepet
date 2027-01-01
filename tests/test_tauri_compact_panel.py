@@ -96,14 +96,10 @@ def test_pet_auto_dress_daily_outfit():
     hub = (ROOT / "integrations" / "pet_hub.py").read_text(encoding="utf-8")
 
     assert "randomOutfit" in wardrobe and "THEME_DOTS" in wardrobe
-    assert "EXTRA_OUTFITS" in wardrobe and "outfits/scarf.png" in wardrobe
     assert "maybeAutoDress" in pet and "autoDressDate" in pet and "wardrobe-updated" in pet
     assert "toggleAutoDress" in panel and "每天早上自己挑一套搭配" in panel
     assert "autoDress" in api and "autoDressDate" in api
     assert "autoDress" in hub and "autoDressDate" in hub
-    assert '"eye", "head", "hand", "scene", "extra"' in hub
-    assert (TAURI / "public" / "live2d" / "outfits" / "scarf.png").is_file()
-    assert (TAURI / "public" / "live2d" / "outfits" / "bow.png").is_file()
 
 
 def test_compact_panel_wardrobe_ui_and_events():

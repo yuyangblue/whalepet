@@ -35,24 +35,6 @@ export const WEAR_PARTS: WearPart[] = [
     icon: '🐳',
     opts: ['鲸鱼', '鲸鱼放桌上', '深色桌布', '手机换色', '撤回'],
   },
-  { id: 'extra', name: '新衣服', icon: '🧣', opts: ['红围巾', '金领结'] },
-];
-
-// 自己画的新衣服：透明 PNG 贴片叠在模型上，x/y/w 是相对模型包围盒的比例
-// （挂点已按坐姿+桌子的实际布局调好；场景类和主题色不受自动换装影响）
-export interface ExtraOutfit {
-  id: string;
-  src: string;
-  x: number;
-  y: number;
-  w: number;
-  ax?: number;
-  ay?: number;
-}
-
-export const EXTRA_OUTFITS: ExtraOutfit[] = [
-  { id: '红围巾', src: '/live2d/outfits/scarf.png', x: 0.5, y: 0.49, w: 0.38, ax: 0.5, ay: 0 },
-  { id: '金领结', src: '/live2d/outfits/bow.png', x: 0.5, y: 0.6, w: 0.12, ax: 0.5, ay: 0.5 },
 ];
 
 export const THEME_DOTS: ThemeDot[] = [
@@ -110,13 +92,12 @@ function pickSome(arr: string[], count: number): string[] {
   return out;
 }
 
-// 每天早上自动挑一套搭配：眼镜多半不戴、头饰 0-2 个、手持看心情、新衣服看缘分；
+// 每天早上自动挑一套搭配：眼镜多半不戴、头饰 0-2 个、手持看心情；
 // 场景和主题色保持用户自己选的（有些主题色不太好看，默认不动）。
 export function randomOutfit(current?: WearMap): { wear: WearMap } {
   const wear: WearMap = { ...(current || {}) };
   wear.eye = chance(0.42) ? pickOne(WEAR_PARTS[0].opts) : '';
   wear.head = chance(0.72) ? pickSome(WEAR_PARTS[1].opts, chance(0.4) ? 2 : 1) : [];
   wear.hand = chance(0.62) ? pickOne(WEAR_PARTS[2].opts) : '';
-  wear.extra = chance(0.55) ? pickOne(EXTRA_OUTFITS).id : '';
   return { wear };
 }

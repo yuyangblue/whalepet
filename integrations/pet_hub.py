@@ -256,7 +256,7 @@ class PetHub:
         if not isinstance(raw, dict):
             return {}
         out = {}
-        for part in ("eye", "head", "hand", "scene", "extra"):
+        for part in ("eye", "head", "hand", "scene"):
             if part not in raw:
                 continue
             value = raw[part]
@@ -271,7 +271,7 @@ class PetHub:
     def _wardrobe(self):
         data = self._data_raw()
         wear = self._clean_wear(data.get("wear"))
-        for part in ("eye", "head", "hand", "scene", "extra"):
+        for part in ("eye", "head", "hand", "scene"):
             wear.setdefault(part, [] if part == "head" else "")
         return {
             "wear": wear,

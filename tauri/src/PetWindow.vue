@@ -7,7 +7,7 @@ import { fetchPetStatus, fetchWardrobe, saveWardrobe } from './features/pet/api'
 import { sendChatMessage } from './features/chat/api';
 import { getJson } from './shared/api';
 import type { PetStatus, Wardrobe } from './features/pet/types';
-import { EXTRA_OUTFITS, randomOutfit, WEAR_PARTS, THEMES } from './features/pet/wardrobe';
+import { randomOutfit, WEAR_PARTS, THEMES } from './features/pet/wardrobe';
 
 const status = ref<PetStatus | null>(null);
 const busy = ref(false);
@@ -71,7 +71,6 @@ const wardrobeState: { wear: Record<string, string | string[]>; theme: string; u
   uiTheme: 'light',
 };
 let wearKeys: string[] = [];
-let extraSprites: Array<{ id: string; sprite: any }> = [];
 let unlistenWardrobe: (() => void) | undefined;
 let autoDressTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -90,41 +89,6 @@ function computeWearKeys() {
 function applyThemeFilter() {
   const canvas = petCanvas.value;
   if (canvas) canvas.style.filter = (wardrobeState.theme && THEMES[wardrobeState.theme]) || '';
-}
-
-function buildExtraSprites() {
-  const PIXI = (window as any).PIXI;
-  extraSprites = [];
-  if (!PIXI?.Sprite || !liveModel) return;
-  for (const cfg of EXTRA_OUTFITS) {
-    try {
-      const sprite = new PIXI.Sprite(PIXI.Texture.from(cfg.src));
-      sprite.visible = false;
-      liveModel.addChild(sprite);
-      extraSprites.push({ id: cfg.id, sprite });
-    } catch {
-      // 单个服装贴片加载失败不影响桌宠
-    }
-  }
-}
-
-function applyExtraOutfits() {
-  if (!liveModel) return;
-  const iw = liveModel.internalModel?.width || baseModelWidth || 1;
-  const ih = liveModel.internalModel?.height || baseModelHeight || 1;
-  const sel = wardrobeState.wear?.extra;
-  for (const { id, sprite } of extraSprites) {
-    const cfg = EXTRA_OUTFITS.find((o) => o.id === id);
-    if (!cfg) continue;
-    const on = sel === id && sprite.texture?.width;
-    sprite.visible = Boolean(on);
-    if (!on) continue;
-    sprite.anchor.set(cfg.ax ?? 0.5, cfg.ay ?? 0);
-    sprite.width = cfg.w * iw;
-    sprite.scale.y = sprite.scale.x;
-    sprite.x = cfg.x * iw;
-    sprite.y = cfg.y * ih;
-  }
 }
 
 function applyWardrobeFrame() {
@@ -454,10 +418,6 @@ async function initLive2D() {
     );
     liveModel = model;
     pixiApp.stage.addChild(model);
-    // 调试钩子：供 CDP/测试读取模型与调校新衣服挂点
-    (window as any).__PET_MODEL__ = model;
-    (window as any).__EXTRA_OUTFITS__ = EXTRA_OUTFITS;
-    (window as any).__WARDROBE__ = wardrobeState;
     baseModelWidth = model.width || model.internalModel?.width || 1;
     baseModelHeight = model.height || model.internalModel?.height || 1;
     fitLive2D();
@@ -469,12 +429,8 @@ async function initLive2D() {
       // 模型没有 idle 动作时保持默认姿势。
     }
     computeWearKeys();
-    buildExtraSprites();
     applyThemeFilter();
-    pixiApp.ticker.add(() => {
-      applyWardrobeFrame();
-      applyExtraOutfits();
-    });
+    pixiApp.ticker.add(() => applyWardrobeFrame());
     liveReady.value = true;
     await nextTick();
     publishHitRects();

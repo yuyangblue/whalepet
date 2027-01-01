@@ -114,7 +114,7 @@ def test_pet_hub_wardrobe_read_and_write(tmp_path):
     status, _, body = hub.handle("GET", "/api/pet/wardrobe", headers=auth)
     data = json.loads(body)
     assert status == 200 and data["ok"] is True
-    assert data["wear"] == {"eye": "", "head": [], "hand": "", "scene": "", "extra": ""}
+    assert data["wear"] == {"eye": "", "head": [], "hand": "", "scene": ""}
     assert data["theme"] == "" and data["uiTheme"] == "light"
     assert data["autoDress"] is True and data["autoDressDate"] == ""
 
