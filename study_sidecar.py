@@ -95,7 +95,27 @@ def main(argv=None):
             except Exception:  # noqa: BLE001
                 pass
 
-        plugin_host = create_plugin_host(app_dir, event_bus, on_qq_message=_qq_autoreply)
+        def _plugin_chat(messages, cfg=None):
+            """插件复用主聊天模型（邮件判断等）；返回 {'ok': True, 'text': ...}。"""
+            try:
+                base, model, key = chat_send_hub._cfg()
+                override = cfg if isinstance(cfg, dict) else {}
+                base = str(override.get("base") or base).rstrip("/")
+                model = str(override.get("model") or model)
+                key = str(override.get("key") or key)
+                if not key:
+                    return {"ok": False, "err": "还没配置聊天密钥"}
+                data = chat_send_hub._post(
+                    base + "/chat/completions", key,
+                    {"model": model, "messages": messages, "stream": False}, timeout=30)
+                text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                if not text:
+                    return {"ok": False, "err": "模型没有返回内容"}
+                return {"ok": True, "text": text}
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "err": str(e)[:160]}
+
+        plugin_host = create_plugin_host(app_dir, event_bus, on_qq_message=_qq_autoreply, chat=_plugin_chat)
         holder["host"] = plugin_host
         plugins_hub.host = plugin_host
         tool_runner = ToolRunner(app_dir, hub.token, study_hub=hub, pet_hub=pet_hub, plugin_host=plugin_host)

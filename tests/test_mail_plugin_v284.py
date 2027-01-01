@@ -143,8 +143,32 @@ def test_first_run_builds_baseline_no_history(monkeypatch):
     res = mail._check_once(ctx, ctx.get_cfg(), state)
     assert res["ok"] and res["baseline"] and res["new"] == []
     assert state["uidvalidity"] == 100 and state["lastUid"] == 49
+    assert state["initialized"] is True
     # 建基线这一轮不应去 SELECT 拉邮件
     assert fake.selected_readonly is None
+
+
+def test_baseline_when_status_has_no_uidnext(monkeypatch):
+    """武大邮箱 STATUS 不回 UIDNEXT：基线要用 UID SEARCH ALL 的最大 UID，且旧状态只重建一次。"""
+    fake = FakeIMAP('"INBOX" (UIDVALIDITY 1 UNSEEN 0)', [100, 101, 102], {})
+    _patch_connect(monkeypatch, fake)
+    ctx = FakeCtx(cfg={"address": "x@whu.edu.cn"})
+    # 旧版遗留状态：lastUid 卡在 0
+    state = {"uidvalidity": 1, "lastUid": 0, "seenUids": [], "baselineAt": 123}
+    res = mail._check_once(ctx, ctx.get_cfg(), state)
+    assert res["ok"] and res["baseline"] and res["new"] == []
+    assert state["lastUid"] == 102 and state["initialized"] is True
+
+    fake.search_uids = [103]
+    fake.fetch_map = {103: _raw(subject="新邮件")}
+    res = mail._check_once(ctx, ctx.get_cfg(), state)
+    assert res["ok"] and not res["baseline"]
+    assert [m["subject"] for m in res["new"]] == ["新邮件"]
+    assert state["lastUid"] == 103 and state["seenUids"] == [103]
+
+    fake.search_uids = [102, 103]
+    res = mail._check_once(ctx, ctx.get_cfg(), state)
+    assert res["ok"] and res["new"] == []
 
 
 def test_incremental_new_mails(monkeypatch):
@@ -155,7 +179,7 @@ def test_incremental_new_mails(monkeypatch):
     )
     _patch_connect(monkeypatch, fake)
     ctx = FakeCtx(cfg={"address": "x@whu.edu.cn"})
-    state = {"uidvalidity": 100, "lastUid": 49, "seenUids": []}
+    state = {"uidvalidity": 100, "lastUid": 49, "seenUids": [], "initialized": True}
     res = mail._check_once(ctx, ctx.get_cfg(), state)
     assert res["ok"] and not res["baseline"]
     assert [m["uid"] for m in res["new"]] == [50, 51]
@@ -182,7 +206,7 @@ def test_seen_uids_not_repeated(monkeypatch):
                     {50: _raw(subject="旧"), 51: _raw(subject="新")})
     _patch_connect(monkeypatch, fake)
     ctx = FakeCtx(cfg={"address": "x@whu.edu.cn"})
-    state = {"uidvalidity": 100, "lastUid": 49, "seenUids": [50]}
+    state = {"uidvalidity": 100, "lastUid": 49, "seenUids": [50], "initialized": True}
     res = mail._check_once(ctx, ctx.get_cfg(), state)
     assert [m["uid"] for m in res["new"]] == [51]
 
@@ -243,3 +267,19 @@ def test_plugin_secret_store_roundtrip():
     assert b"TOPSECRET" not in blob
     host.secret_set("mail", "authcode", "")
     assert not host.secret_has("mail", "authcode")
+
+
+# ---------- 端到端接线：模型判断回调 & 桌宠窗口收提醒 ----------
+def test_sidecar_wires_plugin_chat_and_pet_polls_events():
+    root = os.path.join(_HERE, "..")
+    sidecar = open(os.path.join(root, "study_sidecar.py"), encoding="utf-8").read()
+    runtime = open(os.path.join(root, "integrations", "plugins_runtime.py"), encoding="utf-8").read()
+    pet = open(os.path.join(root, "tauri", "src", "PetWindow.vue"), encoding="utf-8").read()
+    app = open(os.path.join(root, "tauri", "src", "App.vue"), encoding="utf-8").read()
+
+    # sidecar 给插件宿主接上模型：邮件才能被 AI 判断是否广告
+    assert "_plugin_chat" in sidecar and "chat=_plugin_chat" in sidecar
+    assert "chat=None" in runtime and "chat=chat" in runtime
+    # 桌宠窗口常驻轮询事件，没有主面板也能气泡提醒，同时广播给主面板做 toast
+    assert "fetchEvents" in pet and "pollAgentEvents" in pet and "showSay" in pet and "agent-event" in pet
+    assert "fetchEvents" not in app and "agent-event" in app and "showToast" in app

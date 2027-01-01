@@ -34,7 +34,7 @@ def _resolve_ready_plugins(env_value=None):
     return [part.strip() for part in str(env_value).split(",") if part.strip()]
 
 
-def create_plugin_host(app_dir, event_bus=None, ready_plugins=None, on_qq_message=None):
+def create_plugin_host(app_dir, event_bus=None, ready_plugins=None, on_qq_message=None, chat=None):
     settings = Path(app_dir) / "plugins.json"
 
     def _pet_eval(js):
@@ -60,6 +60,7 @@ def create_plugin_host(app_dir, event_bus=None, ready_plugins=None, on_qq_messag
         settings,
         pet_eval=_pet_eval,
         log=_log,
+        chat=chat,
         dpapi_protect=dpapi.protect,
         dpapi_unprotect=dpapi.unprotect,
     )

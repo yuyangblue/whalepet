@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { fetchPetStatus, fetchWardrobe, saveWardrobe } from './features/pet/api';
 import { sendChatMessage } from './features/chat/api';
-import { getJson } from './shared/api';
+import { fetchEvents, getJson } from './shared/api';
 import type { PetStatus, Wardrobe } from './features/pet/types';
 import { randomOutfit, WEAR_PARTS, THEMES } from './features/pet/wardrobe';
 
@@ -40,6 +40,7 @@ let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let hitTimer: ReturnType<typeof setInterval> | undefined;
 let idleTimer: ReturnType<typeof setInterval> | undefined;
+let eventTimer: ReturnType<typeof setInterval> | undefined;
 let fpsTimer: ReturnType<typeof setInterval> | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -162,6 +163,22 @@ async function loadStatus() {
     status.value = await fetchPetStatus();
   } catch {
     status.value = null;
+  }
+}
+
+// 桌宠窗口常驻，负责轮询事件总线：邮件/后台提醒直接气泡，同时广播给主面板做 toast。
+async function pollAgentEvents() {
+  const events = await fetchEvents();
+  for (const ev of events) {
+    const raw = String((ev.text ?? ev.title ?? ev.message ?? '') || '').trim();
+    if (!raw) continue;
+    const isMail = ev.type === 'mail' || ev.kind === 'mail';
+    const isBg = ev.type === 'bg' || ev.kind === 'bg';
+    const kind = isMail ? 'mail' : isBg ? 'bg' : '';
+    const toastText = isMail ? `📧 糯米：${raw}` : raw;
+    if (isMail) showSay(`📧 ${raw}`);
+    else if (isBg) showSay(raw);
+    void emit('agent-event', { kind, text: toastText }).catch(() => undefined);
   }
 }
 
@@ -676,6 +693,8 @@ onMounted(async () => {
     checkRest();
   }, 60_000);
   timer = setInterval(() => void loadStatus(), 10_000);
+  eventTimer = setInterval(() => void pollAgentEvents(), 3000);
+  void pollAgentEvents();
   hitTimer = setInterval(() => publishHitRects(), 1200);
   idleTimer = setInterval(idleAction, 16_000);
   startFpsGovernor();
@@ -711,6 +730,7 @@ onUnmounted(() => {
   if (restTimer) clearInterval(restTimer);
   if (hitTimer) clearInterval(hitTimer);
   if (idleTimer) clearInterval(idleTimer);
+  if (eventTimer) clearInterval(eventTimer);
   if (fpsTimer) clearInterval(fpsTimer);
   if (bubbleTimer) clearTimeout(bubbleTimer);
   if (holdTimer) clearTimeout(holdTimer);

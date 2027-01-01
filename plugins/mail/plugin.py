@@ -161,6 +161,26 @@ def _status(M, folder):
     return {"uidvalidity": num("UIDVALIDITY"), "uidnext": num("UIDNEXT"), "unseen": num("UNSEEN")}
 
 
+def _max_uid(M, folder):
+    """当前文件夹最大 UID；STATUS 不返回 UIDNEXT 的服务器（武大邮箱就是这样）用它当基线。"""
+    typ, _ = M.select(folder, readonly=True)
+    if typ != "OK":
+        raise _ImapError("SELECT 失败")
+    typ, data = M.uid("SEARCH", None, "ALL")
+    if typ != "OK":
+        return 0
+    best = 0
+    if data and data[0]:
+        for x in data[0].split():
+            try:
+                u = int(x)
+            except Exception:
+                continue
+            if u > best:
+                best = u
+    return best
+
+
 def _check_once(ctx, cfg, state):
     """跑一轮只读检查，就地更新 state（由调用方负责落盘），返回本轮结果。"""
     address = str(cfg.get("address") or "").strip()
@@ -175,12 +195,21 @@ def _check_once(ctx, cfg, state):
         cur_valid = st["uidvalidity"]
         last_valid = int(state.get("uidvalidity") or 0)
         baseline = int(state.get("lastUid") or 0)
-        if not last_valid or last_valid != cur_valid or baseline <= 0:
-            # 首次 / 邮箱重建：只建基线，不把历史邮件弹出来
+        initialized = bool(state.get("initialized"))
+        if not last_valid or last_valid != cur_valid or not initialized:
+            # 首次 / 邮箱重建 / 旧状态缺 initialized：只建基线，不把历史邮件弹出来。
+            # 不能只信 STATUS 的 UIDNEXT：部分服务器（如武大邮箱）根本不回这个字段，
+            # 之前因此基线恒为 0、每轮都当成首次而永远发现不了新邮件。
+            uid_next = int(st.get("uidnext") or 0)
+            if uid_next > 1:
+                baseline = uid_next - 1
+            else:
+                baseline = _max_uid(M, folder)
             state["uidvalidity"] = cur_valid
-            state["lastUid"] = max(0, st["uidnext"] - 1)
+            state["lastUid"] = max(0, baseline)
             state["seenUids"] = []
             state["baselineAt"] = int(time.time())
+            state["initialized"] = True
             return {"ok": True, "baseline": True, "new": []}
 
         typ, _ = M.select(folder, readonly=True)

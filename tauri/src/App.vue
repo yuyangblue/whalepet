@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { emit, listen } from '@tauri-apps/api/event';
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { FEATURES, type FeatureId } from './features/registry';
-import { appVersion, fetchEvents, getJson, restartSidecar, sidecarStatus } from './shared/api';
+import { appVersion, getJson, restartSidecar, sidecarStatus } from './shared/api';
 
 const active = ref<FeatureId>('chat');
 const version = ref('连接中…');
@@ -36,8 +36,8 @@ async function openStudyPlatform() {
 }
 const notifications = ref<Array<{ id: number; text: string; kind?: string }>>([]);
 let healthTimer: ReturnType<typeof setInterval> | undefined;
-let eventTimer: ReturnType<typeof setInterval> | undefined;
 let unlistenNav: (() => void) | undefined;
+let unlistenEvents: (() => void) | undefined;
 let eventSeq = 0;
 const mailDetail = ref('');
 function openMail(n: { kind?: string; text: string }) {
@@ -70,27 +70,13 @@ async function reconnectBackend() {
   await connectBackend();
 }
 
-async function pollEvents() {
-  if (backendFailed.value) return;
-  const events = await fetchEvents();
-  for (const ev of events) {
-    const raw = String((ev.text ?? ev.title ?? ev.message ?? '') || '').trim();
-    if (!raw) continue;
-    const isBg = ev.type === 'bg' || ev.kind === 'bg';
-    const isMail = ev.type === 'mail' || ev.kind === 'mail';
-    const text = isMail ? `📧 糯米：${raw}` : isBg ? `糯米：${raw}` : raw;
-    const kind = isMail ? 'mail' : isBg ? 'bg' : '';
-    const id = ++eventSeq;
-    notifications.value.push({ id, text, kind });
-    if (isMail) {
-      void emit('pet-say', `📧 ${raw}`).catch(() => undefined);
-    } else if (isBg) {
-      void emit('pet-say', raw).catch(() => undefined);
-    }
-    window.setTimeout(() => {
-      notifications.value = notifications.value.filter((n) => n.id !== id);
-    }, isMail ? 12000 : isBg ? 9000 : 6000);
-  }
+function showToast(kind: string, text: string) {
+  if (!text) return;
+  const id = ++eventSeq;
+  notifications.value.push({ id, text, kind: kind || undefined });
+  window.setTimeout(() => {
+    notifications.value = notifications.value.filter((n) => n.id !== id);
+  }, kind === 'mail' ? 12000 : kind === 'bg' ? 9000 : 6000);
 }
 
 onMounted(async () => {
@@ -102,7 +88,10 @@ onMounted(async () => {
   }
   await connectBackend();
   healthTimer = setInterval(() => void connectBackend(), 5000);
-  eventTimer = setInterval(() => void pollEvents(), 3000);
+  unlistenEvents = await listen<{ kind?: string; text?: string }>('agent-event', (event) => {
+    const payload = event.payload || {};
+    showToast(String(payload.kind || ''), String(payload.text || '').trim());
+  });
   unlistenNav = await listen<string>('navigate-feature', (event) => {
     const id = event.payload as FeatureId;
     if (FEATURES.some((item) => item.id === id)) active.value = id;
@@ -111,8 +100,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (healthTimer) clearInterval(healthTimer);
-  if (eventTimer) clearInterval(eventTimer);
   if (unlistenNav) unlistenNav();
+  if (unlistenEvents) unlistenEvents();
 });
 </script>
 
