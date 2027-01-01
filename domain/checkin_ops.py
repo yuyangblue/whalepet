@@ -28,6 +28,30 @@ def _norm_hm(raw):
     return '%02d:%02d' % (h, mi), True
 
 
+def _clean_plan(raw, prev_plan=None):
+    """把订计划传进来的步骤列表规范成 [{'id','text'}]；返回 (plan, err)。"""
+    if isinstance(raw, dict) and isinstance(raw.get('items'), list):
+        raw = raw.get('items')
+    if not isinstance(raw, list):
+        return None, '计划要是一组步骤（文字列表）'
+    out = []
+    used = set()
+    for it in raw[:30]:
+        if isinstance(it, dict):
+            text = str(it.get('text') if it.get('text') is not None else it.get('name') or '').strip()[:80]
+            sid = str(it.get('id') or '').strip()[:32]
+        else:
+            text = str(it or '').strip()[:80]
+            sid = ''
+        if not text:
+            continue
+        if not sid or sid in used:
+            sid = new_id('st')
+        used.add(sid)
+        out.append({'id': sid, 'text': text})
+    return out, None
+
+
 class CheckinOpsMixin:
     def _save_checkin_all(self, items, action, op_id):
         rev1 = self._save_domain('checkin_tasks', items, action, op_id)
@@ -105,8 +129,12 @@ class CheckinOpsMixin:
         if any(str(t.get('name') or '') == name for t in items):
             msg = '已经有「%s」这个打卡了' % name
             return {'ok': False, 'err': msg, 'summary': msg}
+        plan, plan_err = _clean_plan(op.get('plan')) if op.get('plan') is not None else ([], None)
+        if plan_err:
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': plan_err, 'summary': plan_err}
         t = {'id': new_id('ck'), 'name': name[:30], 'since': today_key(),
-             'days': {}, 'detail': detail, 'remindAt': remind_at, 'notes': {}}
+             'days': {}, 'detail': detail, 'remindAt': remind_at, 'notes': {},
+             'plan': plan, 'planDays': {}}
         items.append(t)
         rev = self._save_domain('checkin_tasks', items, 'checkin_add', op.get('op_id'))
         summary = '加了打卡「%s」，今天就能打' % name
@@ -130,12 +158,18 @@ class CheckinOpsMixin:
         done_val = op.get('done')
         mark_done = not (done_val is False or str(done_val).strip().lower() in ('0', 'false', 'no', 'off'))
         days = t.get('days') if isinstance(t.get('days'), dict) else {}
+        pdays = t.get('planDays') if isinstance(t.get('planDays'), dict) else {}
+        plan = [p for p in (t.get('plan') or []) if isinstance(p, dict) and p.get('id')]
         already = bool(days.get(day))
         note_given = 'note' in op
         note_val = str(op.get('note') or '') if note_given else ''
         if mark_done:
             days[day] = True
             t['days'] = days
+            if plan:
+                # 有计划的打卡：直接打今天的卡等于把今天计划步骤全部勾完
+                pdays[day] = [str(p['id']) for p in plan]
+                t['planDays'] = pdays
             if note_given:
                 self._write_checkin_note(t, day, note_val)
             _rev1, syncs = self._save_checkin_all(items, 'checkin_mark', op.get('op_id'))
@@ -148,9 +182,112 @@ class CheckinOpsMixin:
                     'sync': syncs}
         days.pop(day, None)
         t['days'] = days
+        if pdays.pop(day, None) is not None:
+            t['planDays'] = pdays
         _rev1, syncs = self._save_checkin_all(items, 'checkin_mark', op.get('op_id'))
         msg = '取消了「%s」%s 的打卡' % (t.get('name'), day)
         return {'ok': True, 'summary': msg, 'data': {'id': t.get('id'), 'day': day, 'done': False}, 'sync': syncs}
+
+    def _op_checkin_plan(self, op):
+        """提前订好/修改某个打卡任务的按计划打卡步骤（有序列表）。"""
+        items = self._list('checkin_tasks')
+        r = self._tool_find(items, op.get('keyword'), 'name', op.get('id'))
+        if r['hit'] is None:
+            msg = ('有好几个打卡任务像：' + '、'.join(r['cands'])) if r['many'] else '没这个打卡任务'
+            return {'ok': False, 'code': 'E_CONFLICT' if r['many'] else 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        t = r['hit']
+        plan, plan_err = _clean_plan(op.get('plan'), t.get('plan'))
+        if plan_err:
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': plan_err, 'summary': plan_err}
+        keep_ids = {p['id'] for p in plan}
+        t['plan'] = plan
+        pdays = t.get('planDays') if isinstance(t.get('planDays'), dict) else {}
+        if pdays:
+            cleaned_days = {}
+            for day, ids in pdays.items():
+                keep = [str(x) for x in (ids or []) if str(x) in keep_ids]
+                if keep:
+                    cleaned_days[str(day)[:10]] = keep
+            pdays = cleaned_days
+        t['planDays'] = pdays
+        rev = self._save_domain('checkin_tasks', items, 'checkin_plan', op.get('op_id'))
+        name = str(t.get('name') or '')
+        if plan:
+            summary = '给「%s」订好了打卡计划：%d 步' % (name, len(plan))
+        else:
+            summary = '清空了「%s」的打卡计划' % name
+        return {'ok': True, 'summary': summary,
+                'data': {'id': t.get('id'), 'name': name, 'plan': plan},
+                'sync': {'domain': 'checkin_tasks', 'items': items, 'rev': rev,
+                         'kind': 'checkin_plan', 'touched': [t.get('id')]}}
+
+    def _op_checkin_step(self, op):
+        """按计划打卡：勾选/取消某天的某个计划步骤；全部步骤完成自动打上当天的卡。"""
+        items = self._list('checkin_tasks')
+        r = self._tool_find(items, op.get('keyword'), 'name', op.get('id'))
+        if r['hit'] is None:
+            msg = ('有好几个打卡任务像：' + '、'.join(r['cands'])) if r['many'] else '没这个打卡任务'
+            return {'ok': False, 'code': 'E_CONFLICT' if r['many'] else 'E_NOTFOUND', 'err': msg, 'summary': msg}
+        t = r['hit']
+        plan = [p for p in (t.get('plan') or []) if isinstance(p, dict) and p.get('id')]
+        if not plan:
+            msg = '「%s」还没订计划，先订好步骤再按计划打卡' % str(t.get('name') or '')
+            return {'ok': False, 'code': 'E_NO_PLAN', 'err': msg, 'summary': msg}
+        day = str(op.get('date') or op.get('day') or '').strip()[:10] or today_key()
+        if parse_day(day) is None:
+            msg = '日期格式应为 YYYY-MM-DD'
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
+        plan_ids = [str(p['id']) for p in plan]
+        sid = str(op.get('step_id') or op.get('stepId') or '').strip()
+        if not sid:
+            raw_idx = op.get('step_index') if op.get('step_index') is not None else op.get('index')
+            try:
+                idx = int(raw_idx)
+            except Exception:
+                idx = -1
+            if 0 <= idx < len(plan_ids):
+                sid = plan_ids[idx]
+        if sid not in plan_ids:
+            msg = '要指定要勾选的计划步骤（step_id 或 step_index）'
+            return {'ok': False, 'code': 'E_VALIDATION', 'err': msg, 'summary': msg}
+        done_raw = op.get('done')
+        mark_done = not (done_raw is False or str(done_raw).strip().lower() in ('0', 'false', 'no', 'off'))
+        pdays = t.get('planDays') if isinstance(t.get('planDays'), dict) else {}
+        cur = [str(x) for x in (pdays.get(day) or []) if str(x) in plan_ids]
+        if mark_done:
+            if sid not in cur:
+                cur.append(sid)
+        else:
+            cur = [x for x in cur if x != sid]
+        if cur:
+            pdays[day] = cur
+        else:
+            pdays.pop(day, None)
+        t['planDays'] = pdays
+        all_done = len(cur) >= len(plan_ids)
+        days = t.get('days') if isinstance(t.get('days'), dict) else {}
+        if all_done:
+            days[day] = True
+        else:
+            days.pop(day, None)
+        t['days'] = days
+        if 'note' in op and mark_done:
+            self._write_checkin_note(t, day, str(op.get('note') or ''))
+        _rev1, syncs = self._save_checkin_all(items, 'checkin_step', op.get('op_id'))
+        name = str(t.get('name') or '')
+        step_text = next((str(p.get('text') or '') for p in plan if str(p['id']) == sid), '')
+        pos = plan_ids.index(sid) + 1
+        if all_done:
+            summary = '「%s」%s 的计划全部完成，打卡成功' % (name, day)
+        elif mark_done:
+            summary = '「%s」完成计划 %d/%d：%s' % (name, len(cur), len(plan_ids), step_text)
+        else:
+            summary = '取消了「%s」的计划步骤：%s' % (name, step_text)
+        return {'ok': True, 'summary': summary,
+                'data': {'id': t.get('id'), 'day': day, 'step_id': sid, 'step_text': step_text,
+                         'step_pos': pos, 'steps_done': cur, 'steps_total': len(plan_ids),
+                         'dayDone': all_done},
+                'sync': syncs}
 
     def _op_checkin_update(self, op):
         items = self._list('checkin_tasks')

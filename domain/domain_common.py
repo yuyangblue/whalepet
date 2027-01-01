@@ -25,6 +25,7 @@ PY_KINDS = ('todo_add', 'todo_update', 'todo_done', 'focus_recall', 'plan_apply'
             'course_add', 'course_update', 'course_delete', 'inbox_ack',
             'mistake_add', 'mistake_update', 'mistake_delete', 'mistake_review',
             'checkin_add', 'checkin_mark', 'checkin_delete', 'checkin_rename', 'checkin_update',
+            'checkin_plan', 'checkin_step',
             'schedule_add', 'schedule_update', 'schedule_delete',
             'goal_add', 'goal_update', 'goal_done', 'goal_delete',
             'persona_set', 'persona_undo', 'aff_sync',

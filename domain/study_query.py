@@ -68,6 +68,8 @@ class StudyQuery:
                 'detail': str(t.get('detail') or ''),
                 'remindAt': str(t.get('remindAt') or ''),
                 'notes': t.get('notes') if isinstance(t.get('notes'), dict) else {},
+                'plan': [dict(p) for p in (t.get('plan') or []) if isinstance(p, dict)],
+                'planDays': t.get('planDays') if isinstance(t.get('planDays'), dict) else {},
                 'done': bool(days.get(tk)), 'streak': streak(days),
                 'total': sum(1 for v in days.values() if v),
             })

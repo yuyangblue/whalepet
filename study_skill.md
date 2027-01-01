@@ -282,6 +282,8 @@ POST /mcp                    MCP 入口
 - `study_checkin_update`：修改打卡任务详情说明、每日提醒时间或名称，也可编辑某天历史打卡的详情备注。id 或 keyword 定位任务；detail=任务详情说明（空串清空）；remindAt=每日提醒时间 HH:MM（空串关闭提醒）；name=改名（可选）；另传 date（YYYY-MM-DD，默认今天）+ note=详情内容 可单独修改/补写某一天的打卡详情而不改变打卡勾选状态。
 - `study_checkin_rename`：给打卡任务改名。id 或 keyword 定位，name=新名字。
 - `study_checkin_delete`：删除一个打卡任务（连同历史打卡记录）。
+- `study_checkin_plan`：给打卡任务提前订好/修改「按计划打卡」的步骤（有序列表，最多 30 步）。id 或 keyword 定位任务；plan=步骤文字数组（也可传 [{id,text}] 保留步骤 id；传空数组清空计划）。每天按步骤顺序打卡，全部步骤完成自动打上当天的卡。
+- `study_checkin_step`：按计划打卡：勾选/取消某天的某个计划步骤。id 或 keyword 定位任务；step_id 或 step_index（0 开始）指定步骤；date=YYYY-MM-DD 默认今天；done=false 取消该步骤；可选 note=本次记录。全部步骤勾完自动算当天已打卡，未勾完则不打卡。
 - `study_mistake_add`：记一条错题或疑惑。kind=mistake（默认，做错的题）/doubt（没弄懂的疑惑）；text=题目/错在哪或疑惑内容，subject=科目，why=错因/正确思路或卡点（可选），category=分类（如 概念/计算/审题/思路/公式/其他），tags=标签字符串数组（如 ["极限","易错"]）。
 - `study_mistake_update`：修改一条错题/疑惑的文本、错因、科目、类型、分类或标签（保留复习进度）。id 必填；kind=mistake/doubt，category 传空串可清分类，tags 传 [] 或新数组覆盖。
 - `study_mistake_review`：把一条错题或疑惑过一遍（按间隔进入下一档或归档）。id 从列表拿。
@@ -345,6 +347,8 @@ POST /mcp                    MCP 入口
 - `POST /api/study/checkin/update` → `checkin_update`
 - `POST /api/study/checkin/rename` → `checkin_rename`
 - `POST /api/study/checkin/delete` → `checkin_delete`
+- `POST /api/study/checkin/plan` → `checkin_plan`
+- `POST /api/study/checkin/step` → `checkin_step`
 - `POST /api/study/mistake/add` → `mistake_add`
 - `POST /api/study/mistake/update` → `mistake_update`
 - `POST /api/study/mistake/review` → `mistake_review`

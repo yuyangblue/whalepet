@@ -154,3 +154,26 @@ def test_wardrobe_slots_cover_all_native_expressions():
     # 旧槽位迁移仍在
     assert '"撤回", "画笔", "橡皮", "蛋包饭"' in hub
     assert '"鲸鱼放桌上": "whale"' in hub
+
+
+def test_checkin_plan_timeline_detail_page():
+    root = ROOT / "tauri" / "src"
+    detail = (root / "features" / "checkin" / "CheckinDetail.vue").read_text(encoding="utf-8")
+    compact = (root / "features" / "compact" / "CheckinPanel.vue").read_text(encoding="utf-8")
+    study = (root / "features" / "study" / "StudyCheckinBlock.vue").read_text(encoding="utf-8")
+    api = (root / "features" / "study" / "api.ts").read_text(encoding="utf-8")
+
+    # 详情页：左侧时间线 + 向下流动的光点 + 步骤节点卡片
+    assert "cd-line" in detail and "cd-flow" in detail and "cd-node" in detail and "cd-card" in detail
+    assert "@keyframes cd-drop" in detail and "prefers-reduced-motion" in detail
+    assert "checkinPlan" in detail and "checkinStep" in detail and "checkinMark" in detail
+    assert "订计划" in detail and "保存计划" in detail and "顺着计划" in detail
+    assert "scrollIntoView" in detail and "overflow-y: auto" in detail
+    # 接口封装
+    assert "checkinPlan" in api and "checkinStep" in api and "/api/study/apply" in api
+    assert "checkin_plan" in api and "checkin_step" in api
+    # 小蓝单：点某个打卡进入独立详情页，返回回到列表
+    assert "CheckinDetail" in compact and "selectedTask" in compact and "openDetail" in compact
+    assert "cd-host" in compact and "onDetailChanged" in compact
+    # 学习平台打卡块也能进入同一详情页
+    assert "CheckinDetail" in study and "detailTask" in study and "openDetail" in study

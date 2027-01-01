@@ -420,14 +420,49 @@ export async function checkinMark(
   return postJson<StudyApplyResult>('/api/study/apply', op);
 }
 
-export async function checkinAdd(name: string, detail = '', remindAt = ''): Promise<StudyApplyResult> {
-  return postJson<StudyApplyResult>('/api/study/apply', {
+export async function checkinAdd(
+  name: string,
+  detail = '',
+  remindAt = '',
+  plan?: string[],
+): Promise<StudyApplyResult> {
+  const op: Record<string, unknown> = {
     kind: 'checkin_add',
     name,
     detail,
     remindAt,
     op_id: opId('tauri:checkin_add'),
+  };
+  if (plan && plan.length) op.plan = plan;
+  return postJson<StudyApplyResult>('/api/study/apply', op);
+}
+
+export async function checkinPlan(
+  id: string,
+  plan: Array<{ id?: string; text: string }>,
+): Promise<StudyApplyResult> {
+  return postJson<StudyApplyResult>('/api/study/apply', {
+    kind: 'checkin_plan',
+    id,
+    plan,
+    op_id: opId('tauri:checkin_plan'),
   });
+}
+
+export async function checkinStep(
+  id: string,
+  extra: { stepId?: string; stepIndex?: number; date?: string; done?: boolean },
+): Promise<StudyApplyResult> {
+  const op: Record<string, unknown> = {
+    kind: 'checkin_step',
+    id,
+    op_id: opId('tauri:checkin_step'),
+  };
+  if (extra.stepId) op.step_id = extra.stepId;
+  if (extra.stepIndex !== undefined) op.step_index = extra.stepIndex;
+  if (extra.date) op.date = extra.date;
+  if (extra.done !== undefined) op.done = extra.done;
+  return postJson<StudyApplyResult>('/api/study/apply', op);
 }
 
 export async function checkinUpdate(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   checkinAdd,
   checkinDelete,
@@ -8,10 +8,18 @@ import {
   checkinUpdate,
   fetchStudyCheckins,
 } from './api';
+import CheckinDetail from '../checkin/CheckinDetail.vue';
 
 const emit = defineEmits<{ (e: 'refresh'): void }>();
 
 const items = ref<Array<Record<string, unknown>>>([]);
+const detailId = ref('');
+const detailTask = computed<Record<string, unknown> | null>(
+  () => items.value.find((t) => String(t.id ?? '') === detailId.value) || null,
+);
+function openDetail(item: Record<string, unknown>) {
+  detailId.value = String(item.id ?? '');
+}
 const newName = ref('');
 const newDetail = ref('');
 const newRemind = ref('');
@@ -203,7 +211,10 @@ defineExpose({ reload: load });
 </script>
 
 <template>
-  <section class="panel study-more-panel">
+  <section v-if="detailTask" class="panel study-more-panel study-checkin-detail">
+    <CheckinDetail :task="detailTask" @back="detailId = ''" @changed="load" />
+  </section>
+  <section v-else class="panel study-more-panel">
     <div class="panel-title">
       <div>
         <h2>每日打卡</h2>
@@ -222,13 +233,14 @@ defineExpose({ reload: load });
     <ul v-if="items.length" class="checkin-list">
       <li v-for="(item, index) in items" :key="String(item.id ?? index)" class="checkin-item">
         <div class="todo-main-row" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <span>{{ nameOf(item) }}</span>
+          <span class="ck-name-link" title="点开按计划打卡" @click="openDetail(item)">{{ nameOf(item) }} ›</span>
           <small class="muted">连续 {{ String(item.streak ?? 0) }} 天 · 累计 {{ String(item.total ?? 0) }} 天</small>
           <span v-if="item.remindAt" class="reminder-count">⏰ {{ String(item.remindAt) }}</span>
           <span class="reminder-count">{{ item.done ? '今天已打' : '今天待打卡' }}</span>
         </div>
         <div v-if="item.detail" class="muted" style="font-size: 12px">{{ String(item.detail) }}</div>
         <div class="todo-row-actions">
+          <button type="button" class="mini-btn" @click="openDetail(item)">按计划打卡</button>
           <button type="button" class="mini-btn" @click="markToday(item)">打卡</button>
           <button type="button" class="mini-btn" @click="focus(item)">专注</button>
           <button type="button" class="mini-btn" @click="toggleDetail(item)">
@@ -288,3 +300,16 @@ defineExpose({ reload: load });
     <p v-else class="empty-state">暂无打卡任务</p>
   </section>
 </template>
+
+<style scoped>
+.ck-name-link {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ck-name-link:hover {
+  color: var(--deep, #6e8ad4);
+}
+.study-checkin-detail :deep(.cd-page) {
+  max-height: 68vh;
+}
+</style>

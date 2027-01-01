@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { checkinAdd, checkinDelete, checkinMark, fetchStudyCheckins } from '../study/api';
 import { fetchPetStatus } from '../pet/api';
+import CheckinDetail from '../checkin/CheckinDetail.vue';
 import './compact-checkin.css';
 
 const tasks = ref<Array<Record<string, unknown>>>([]);
@@ -165,11 +166,33 @@ async function removeTask(t: Record<string, unknown>) {
 
 onMounted(load);
 
+const selectedId = ref('');
+const selectedTask = computed<Record<string, unknown> | null>(
+  () => tasks.value.find((t) => String(t.id ?? '') === selectedId.value) || null,
+);
+function openDetail(t: Record<string, unknown>) {
+  selectedId.value = String(t.id ?? '');
+}
+function planInfo(t: Record<string, unknown>): { total: number; done: number } {
+  const plan = Array.isArray(t.plan) ? t.plan : [];
+  const planDays = t.planDays && typeof t.planDays === 'object' ? (t.planDays as Record<string, unknown>) : {};
+  const ids = Array.isArray(planDays[today.value]) ? (planDays[today.value] as unknown[]).map(String) : [];
+  const total = plan.length;
+  const done = total ? Math.min(total, ids.length) : 0;
+  return { total, done };
+}
+async function onDetailChanged() {
+  await load();
+}
+
 defineExpose({ reload: load });
 </script>
 
 <template>
-  <div class="ckpage">
+  <div v-if="selectedTask" class="cd-host">
+    <CheckinDetail :task="selectedTask" @back="selectedId = ''" @changed="onDetailChanged" />
+  </div>
+  <div v-else class="ckpage">
     <div id="ckBond">
       <span id="bondHeart" :class="heartClass">♡</span>
       <div class="bondMain">
@@ -197,10 +220,14 @@ defineExpose({ reload: load });
       <div v-if="!tasks.length" class="empty">还没有打卡任务 · 下面加一个</div>
       <div v-for="t in tasks" :key="String(t.id)" class="cktask">
         <div class="ckrow">
-          <b>{{ String(t.name ?? '') }}</b>
+          <b class="ck-open" title="点开按计划打卡" @click="openDetail(t)">{{ String(t.name ?? '') }} ›</b>
           <span class="mini-stat">连续 {{ streakOf(t) }} · 共 {{ datesOf(t).length }} · 月 {{ monthCount(t) }}</span>
           <button class="x" type="button" title="删除任务" @click="removeTask(t)">×</button>
         </div>
+        <button type="button" class="ck-planline" @click="openDetail(t)">
+          <template v-if="planInfo(t).total">计划 {{ planInfo(t).total }} 步 · 今天已完成 {{ planInfo(t).done }}/{{ planInfo(t).total }}</template>
+          <template v-else>还没订计划 · 点进去排步骤</template>
+        </button>
         <div class="ckstrip">
           <i
             v-for="dot in stripOf(t)"
