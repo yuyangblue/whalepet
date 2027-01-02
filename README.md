@@ -5,10 +5,10 @@ Windows 桌面宠物 + 学习助手：Live2D 糯米住在桌面上，能聊天�
 ## 功能一览
 
 - **桌宠本体**：Live2D 模型、透明窗口、托盘、拖动、时间与输入栏贴身底栏、小蓝单紧凑面板
-- **聊天**：主窗聊天页 + 小蓝单聊天（可放大打开完整聊天平台），消息编辑/分支保留、清空、思考模式
+- **聊天**：主窗聊天页 + 小蓝单聊天（可放大打开完整聊天平台），消息编辑/分支保留、清空、思考模式；没配 API Key 时糯米会发引导气泡，点链接直达设置；输入条模型下拉旁还有内置的模型配置小框
 - **学习域**：待办/提醒、今晚计划、专注番茄钟与回顾、课表、打卡、倒数日、错题本、周复盘、长期记忆
 - **Agent 工具**：统一 Python 工具路由 + 动作审批中心（写操作先确认再落库），无 Key 也能本地记事
-- **设置与维护**：全量导出、脱敏诊断包、声音开关、应用内一键更新
+- **设置与维护**：主窗「设置」页集中放模型与连接（Key/接口地址/测一下）、陪伴节奏、对话设置、休息提醒、权限设置、定时任务、文件与搜索、备份与诊断、应用更新、开机自启；学习平台设置只留手账外观与数据备份
 - **数据安全**：SQLite 分域事务 + 版本守卫；静态服务敏感文件黑名单与只读 token
 
 ## 技术栈
@@ -28,7 +28,9 @@ npm run build
 npm run tauri build
 ```
 
-便携版免安装启动：解包 `糯米_0.1.0_x64-setup.exe`，用 `启动糯米.bat` 直接运行；数据与安装版共用 `%APPDATA%\WhalePet`。
+便携版免安装启动：解包 `糯米_0.2.0_x64-setup.exe`，用 `启动糯米.bat` 直接运行；数据与安装版共用 `%APPDATA%\WhalePet`。
+
+版本号来源：Python 侧 `core/version.py` 的 `APP_VERSION`，前端与安装包见 `tauri/package.json`、`tauri/src-tauri/tauri.conf.json`、`Cargo.toml`；测试会校验四处一致且不允许停留在 `0.1.0`。每次发版必须递增版本号，否则「检查更新」会永远显示已是最新。
 
 ## 测试
 
@@ -41,9 +43,10 @@ npm run build   # vue-tsc --noEmit && vite build
 
 ## 更新机制
 
-- 清单：`tauri-latest.json`（`tauriVersion` / `version` / `url` / `sha256` / `size` / `notes`），默认地址见 `tauri_updater.py` 的 `DEFAULT_MANIFEST`，支持 GitHub raw ↔ jsDelivr 镜像回退
-- 更新包：NSIS 安装包挂仓库 Releases；下载后校验 SHA-256，由 PowerShell 等待主进程退出、回收 sidecar、robocopy 覆盖并重启
-- 应用内入口：设置页「应用更新」卡片，可自定义清单地址、检查更新、一键更新
+- 清单：`tauri-latest.json`（`tauriVersion` / `version` / `url` / `sha256` / `size` / `notes` / `changelog` / `signature`），默认地址见 `tauri_updater.py` 的 `DEFAULT_MANIFEST`，支持 GitHub raw ↔ jsDelivr 镜像回退
+- 清单签名：发布清单用 RSA-2048（PKCS#1 v1.5 + SHA-256）私钥签名，公钥内置在 `core/tauri_updater.py`；远程清单必须验签通过才会被接受，本地文件（`file:` 或盘符路径）用于离线测试可免签。签名/验签工具见 `sign_release.py`（私钥不入库，单独保管）
+- 更新包：NSIS 安装包挂仓库 Releases；下载后校验 SHA-256，由 PowerShell 等待主进程退出、回收 sidecar、静默执行安装包 `/S` 并重新拉起主程序（也兼容旧的可携带 zip 包：解压暂存 + robocopy 覆盖重启）
+- 应用内入口：主窗「设置 → 应用更新」卡片（小蓝单「更多 → 更新」也会跳到这里），可自定义清单地址、检查更新、查看更新说明、一键更新
 
 ## 目录速览
 

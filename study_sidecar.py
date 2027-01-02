@@ -25,6 +25,7 @@ from integrations.plugins_runtime import create_plugin_host
 from integrations.jwgl_hub import JwglHub
 from integrations.qq_hub import QqHub
 from app.settings_hub import SettingsHub
+from core.version import APP_VERSION
 from app.study_platform import BASE, create_study_hub
 from core import static_server
 
@@ -59,7 +60,7 @@ def main(argv=None):
         pet_hub = PetHub(app_dir, hub.token, BASE / "assets" / "model")
         settings_hub = SettingsHub(app_dir, hub.token, service=svc,
                                    domain_store=store, chat_store=chat_hub.store,
-                                   version="0.1.0")
+                                   version=APP_VERSION)
         qq_hub = QqHub(app_dir, hub.token)
         event_bus = EventBus()
         holder = {}

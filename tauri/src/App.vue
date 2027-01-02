@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { FEATURES, type FeatureId } from './features/registry';
 import { appVersion, getJson, restartSidecar, sidecarStatus } from './shared/api';
+import { openFeature } from './shared/nav';
 
 const active = ref<FeatureId>('chat');
 const version = ref('连接中…');
@@ -12,7 +13,12 @@ const backendFailed = ref(false);
 const backendEpoch = ref(0);
 let backendDown = true;
 const current = computed(() => FEATURES.find((item) => item.id === active.value) || FEATURES[0]);
-const FEATURE_COLORS: Record<string, string> = { chat: '#A8D8F0', study: '#F6D98B', memory: '#CDBDF2', plugins: '#A8E0D0', qq: '#8FD3E8', pet: '#F2A0AE' };
+const FEATURE_COLORS: Record<string, string> = { chat: '#A8D8F0', study: '#F6D98B', memory: '#CDBDF2', plugins: '#A8E0D0', qq: '#8FD3E8', pet: '#F2A0AE', settings: '#B9C8F2' };
+function openFeatureFromEvent(event: Event) {
+  const detail = (event as CustomEvent<{ id?: string }>).detail;
+  const id = detail && detail.id;
+  if (id && FEATURES.some((item) => item.id === id)) active.value = id as FeatureId;
+}
 function featColor(id: string): string {
   return FEATURE_COLORS[id] || '#A8D8F0';
 }
@@ -37,6 +43,7 @@ async function openStudyPlatform() {
 const notifications = ref<Array<{ id: number; text: string; kind?: string }>>([]);
 let healthTimer: ReturnType<typeof setInterval> | undefined;
 let unlistenNav: (() => void) | undefined;
+let unlistenAnchor: (() => void) | undefined;
 let unlistenEvents: (() => void) | undefined;
 let eventSeq = 0;
 const mailDetail = ref('');
@@ -96,12 +103,27 @@ onMounted(async () => {
     const id = event.payload as FeatureId;
     if (FEATURES.some((item) => item.id === id)) active.value = id;
   });
+  window.addEventListener('whalepet:open-feature', openFeatureFromEvent);
+  unlistenAnchor = await listen<string>('navigate-anchor', (event) => {
+    const anchor = String(event.payload || '');
+    if (anchor) openFeature(active.value, anchor);
+  });
+  try {
+    const pending = await invoke<{ feature?: string; anchor?: string }>('main_ready');
+    if (pending && pending.feature && FEATURES.some((item) => item.id === pending.feature)) {
+      openFeature(pending.feature, pending.anchor || '');
+    }
+  } catch {
+    // 旧内核没有 main_ready 时忽略
+  }
 });
 
 onUnmounted(() => {
   if (healthTimer) clearInterval(healthTimer);
   if (unlistenNav) unlistenNav();
+  if (unlistenAnchor) unlistenAnchor();
   if (unlistenEvents) unlistenEvents();
+  window.removeEventListener('whalepet:open-feature', openFeatureFromEvent);
 });
 </script>
 

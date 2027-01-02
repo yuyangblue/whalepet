@@ -17,6 +17,9 @@
 .shell.star .feature-page.pet-page {
   --pg: #f6d98b; --pg-soft: #fff3d2; --pg-deep: #9b6b1d; --pg-ribbon: #9b6b1d; --pg-ink: #fffdf8;
 }
+.shell.star .feature-page.settings-page {
+  --pg: #a8d8f0; --pg-soft: #e7f5fc; --pg-deep: #2e5b9e; --pg-ribbon: #3b5ea8; --pg-ink: #fffdf8;
+}
 [data-theme="dark"] .shell.star .feature-page.memory-page {
   --pg: #8c7ab5; --pg-soft: #2e294d; --pg-deep: #d8c8fb; --pg-ribbon: #4a3a80; --pg-ink: #f4f1ff;
 }
@@ -29,9 +32,12 @@
 [data-theme="dark"] .shell.star .feature-page.pet-page {
   --pg: #b99a55; --pg-soft: #3d3625; --pg-deep: #f6d98b; --pg-ribbon: #7a5518; --pg-ink: #fff8e8;
 }
+[data-theme="dark"] .shell.star .feature-page.settings-page {
+  --pg: #6f9bd0; --pg-soft: #1d3758; --pg-deep: #a9d4f2; --pg-ribbon: #33589a; --pg-ink: #f4fbff;
+}
 
 /* ---------- 四册统一页头 ---------- */
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-head, .plugins-head, .qq-head, .pet-head) {
   position: relative;
   display: flex;
@@ -40,12 +46,12 @@
   gap: 20px;
   margin-bottom: 14px;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-head, .plugins-head, .qq-head, .pet-head) > div:first-child {
   flex: 1 1 auto;
   min-width: 0;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-head, .plugins-head, .qq-head, .pet-head) .eyebrow {
   display: inline-flex;
   align-items: center;
@@ -59,7 +65,7 @@
   font-weight: 700;
   letter-spacing: 1.6px;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-head, .plugins-head, .qq-head, .pet-head) h1 {
   margin: 2px 0 4px;
   font-family: var(--font-display);
@@ -68,7 +74,7 @@
   letter-spacing: 1.2px;
   color: var(--ink);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-head, .plugins-head, .qq-head, .pet-head) p:last-child {
   margin: 0;
   max-width: 780px;
@@ -78,7 +84,7 @@
 }
 
 /* 页头右侧按钮统一成学习平台同款果冻蓝胶囊 + 小纸签 */
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-actions, .plugins-actions, .qq-head-actions, .pet-actions) {
   flex: 0 0 auto;
   display: flex;
@@ -87,7 +93,7 @@
   padding-top: 4px;
   white-space: nowrap;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-actions, .plugins-actions, .qq-head-actions, .pet-actions) > button {
   padding: 7px 15px;
   border: 0;
@@ -101,17 +107,17 @@
   box-shadow: 0 3px 0 rgba(29, 49, 92, 0.18), 0 6px 12px -8px rgba(59, 94, 168, 0.5);
   transition: transform 0.15s ease, filter 0.15s ease;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-actions, .plugins-actions, .qq-head-actions, .pet-actions) > button:hover:not(:disabled) {
   filter: brightness(1.07);
   transform: translateY(-1px);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-actions, .plugins-actions, .qq-head-actions, .pet-actions) > button:disabled {
   opacity: 0.55;
   cursor: default;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
   :is(.study-stamp, .plugins-stamp, .qq-status) {
   padding: 4px 12px;
   border-radius: 999px;
@@ -128,7 +134,7 @@
 }
 
 /* ---------- 统一纸卡：叠纸底 + 顶部胶带 + 缎带标题 ---------- */
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel {
   position: relative;
   isolation: isolate;
   margin-bottom: 16px;
@@ -138,7 +144,7 @@
   background: var(--paper-2) var(--paper-noise);
   box-shadow: var(--shadow-paper);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel::before {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel::before {
   content: "";
   position: absolute;
   inset: 6px -5px -5px 6px;
@@ -150,11 +156,11 @@
   box-shadow: 0 5px 12px rgba(59, 94, 168, 0.06);
   pointer-events: none;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel:nth-of-type(even)::before {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel:nth-of-type(even)::before {
   transform: rotate(-0.32deg);
   inset: 6px 6px -5px -5px;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel::after {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel::after {
   content: "";
   position: absolute;
   right: 34px;
@@ -168,12 +174,12 @@
   box-shadow: 0 2px 4px rgba(59, 94, 168, 0.12);
   pointer-events: none;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title {
   align-items: flex-start;
   gap: 12px;
   margin-bottom: 12px;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title h2 {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title h2 {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -190,7 +196,7 @@
   line-height: 1.25;
   box-shadow: 0 3px 0 rgba(29, 49, 92, 0.2), 0 5px 9px -6px rgba(59, 94, 168, 0.4);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title h2::before {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title h2::before {
   content: "";
   position: absolute;
   left: -5px;
@@ -200,13 +206,13 @@
   background: rgba(20, 30, 60, 0.32);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 8% 70%);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title p {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title p {
   margin: 0;
   color: var(--ink-3);
   font-size: 12px;
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title .pet-link,
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title .pet-back {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title .pet-link,
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title .pet-back {
   flex: none;
   padding: 4px 12px;
   border: 1.5px solid var(--line-strong);
@@ -219,8 +225,8 @@
   cursor: pointer;
   box-shadow: 0 2px 0 rgba(59, 94, 168, 0.06);
 }
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title .pet-link:hover,
-.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page) .panel-title .pet-back:hover {
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title .pet-link:hover,
+.shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page) .panel-title .pet-back:hover {
   background: var(--pg-soft);
 }
 
@@ -1116,7 +1122,7 @@
 
 /* 窄屏：页头按钮换行、桌宠主卡改单列 */
 @media (max-width: 900px) {
-  .shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page)
+  .shell.star .feature-page:is(.memory-page, .plugins-page, .qq-page, .pet-page, .settings-page)
     :is(.study-head, .plugins-head, .qq-head, .pet-head) {
     flex-direction: column;
     gap: 10px;

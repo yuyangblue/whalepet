@@ -46,10 +46,10 @@ export async function getJson<T>(path: string): Promise<T> {
   }
 }
 
-export async function postJson<T>(path: string, payload: unknown): Promise<T> {
+export async function postJson<T>(path: string, payload: unknown, timeoutMs = 20000): Promise<T> {
   const connection = requireConnection(await sidecarStatus());
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`http://127.0.0.1:${connection.port}${path}`, {
       method: 'POST',

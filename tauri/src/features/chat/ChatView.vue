@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { applyAgentAction, chatHideAfter, fetchChatCount, fetchChatPage, searchChatMessages, streamChatMessage } from './api';
 import { fetchStudyState, fetchStudyTodos } from '../study/api';
 import { getJson, postJson } from '../../shared/api';
+import { openFeature } from '../../shared/nav';
 import { invoke } from '@tauri-apps/api/core';
 import type { ChatMessage } from './types';
 import type { StudyTodo } from '../study/types';
@@ -40,6 +41,22 @@ const sideOverdue = ref<string[]>([]);
 
 const modelName = ref('');
 const modelOptions = ref<string[]>(['deepseek-chat', 'deepseek-reasoner', 'deepseek-flash']);
+const modelBase = ref('');
+const modelKeySet = ref(false);
+const modelLoaded = ref(false);
+const modelDefaultBase = ref('');
+const modelDefaultModel = ref('');
+
+// 输入条旁边内置的模型配置小框
+const cfgOpen = ref(false);
+const cfgBase = ref('');
+const cfgKey = ref('');
+const cfgModel = ref('');
+const cfgBusy = ref(false);
+const cfgMsg = ref('');
+const cfgMsgBad = ref(false);
+const cfgPop = ref<HTMLElement | null>(null);
+const cfgBtn = ref<HTMLElement | null>(null);
 
 const searchingNow = computed(() => Boolean(searchTerm.value));
 const visibleMessages = computed(() => (searchingNow.value ? searchRows.value : messages.value));
@@ -75,10 +92,20 @@ async function openTimetable() {
 
 async function loadModel() {
   try {
-    const data = await getJson<{ ok: boolean; model?: string }>('/api/settings/model');
-    if (data && data.ok && data.model) {
-      modelName.value = data.model;
-      if (!modelOptions.value.includes(data.model)) modelOptions.value.unshift(data.model);
+    const data = await getJson<{
+      ok: boolean; model?: string; base?: string; keySet?: boolean;
+      defaultBase?: string; defaultModel?: string;
+    }>('/api/settings/model');
+    if (data && data.ok) {
+      if (data.model) {
+        modelName.value = data.model;
+        if (!modelOptions.value.includes(data.model)) modelOptions.value.unshift(data.model);
+      }
+      modelBase.value = data.base || '';
+      modelKeySet.value = !!data.keySet;
+      modelDefaultBase.value = data.defaultBase || '';
+      modelDefaultModel.value = data.defaultModel || '';
+      modelLoaded.value = true;
     }
   } catch {
     // 模型读取失败静默
@@ -90,6 +117,120 @@ async function applyModel() {
   } catch {
     // 切换模型失败静默
   }
+}
+
+function openSettings() {
+  cfgOpen.value = false;
+  openFeature('settings', 'model');
+}
+
+function openModelConfig() {
+  cfgBase.value = modelBase.value || modelDefaultBase.value || 'https://api.deepseek.com';
+  cfgModel.value = modelName.value || modelDefaultModel.value || 'deepseek-chat';
+  cfgKey.value = '';
+  cfgMsg.value = '';
+  cfgMsgBad.value = false;
+  cfgOpen.value = true;
+}
+function toggleModelConfig() {
+  if (cfgOpen.value) {
+    cfgOpen.value = false;
+    return;
+  }
+  openModelConfig();
+}
+function notifyModelChanged() {
+  window.dispatchEvent(new CustomEvent('whalepet:model-changed'));
+}
+async function saveModelConfig() {
+  if (cfgBusy.value) return;
+  cfgBusy.value = true;
+  cfgMsg.value = '';
+  cfgMsgBad.value = false;
+  const payload: Record<string, string> = {
+    base: cfgBase.value.trim(),
+    model: cfgModel.value.trim(),
+  };
+  const key = cfgKey.value.trim();
+  if (key) payload.key = key;
+  try {
+    const data = await postJson<{ ok: boolean; err?: string }>('/api/settings/model', payload);
+    if (data && data.ok) {
+      cfgKey.value = '';
+      cfgMsg.value = key ? '已保存，Key 已加密保存' : '已保存';
+      await loadModel();
+      if (modelBase.value && !cfgBase.value) cfgBase.value = modelBase.value;
+      notifyModelChanged();
+    } else {
+      cfgMsg.value = '保存失败：' + ((data && data.err) || '未知错误');
+      cfgMsgBad.value = true;
+    }
+  } catch (reason) {
+    cfgMsg.value = '保存失败：' + (reason instanceof Error ? reason.message : reason);
+    cfgMsgBad.value = true;
+  } finally {
+    cfgBusy.value = false;
+  }
+}
+async function testModelConfig() {
+  if (cfgBusy.value) return;
+  cfgBusy.value = true;
+  cfgMsg.value = '正在连接…';
+  cfgMsgBad.value = false;
+  const payload: Record<string, string> = { base: cfgBase.value.trim() };
+  const key = cfgKey.value.trim();
+  if (key) payload.key = key;
+  try {
+    const data = await postJson<{ ok: boolean; err?: string }>('/api/settings/model/test', payload);
+    if (data && data.ok) {
+      cfgMsg.value = '连接正常，可以聊天了';
+    } else {
+      cfgMsg.value = '连接失败：' + ((data && data.err) || '检查 Key / 地址');
+      cfgMsgBad.value = true;
+    }
+  } catch (reason) {
+    cfgMsg.value = '连接失败：' + (reason instanceof Error ? reason.message : reason);
+    cfgMsgBad.value = true;
+  } finally {
+    cfgBusy.value = false;
+  }
+}
+async function clearModelKey() {
+  if (cfgBusy.value) return;
+  cfgBusy.value = true;
+  cfgMsg.value = '';
+  cfgMsgBad.value = false;
+  try {
+    const data = await postJson<{ ok: boolean }>('/api/settings/model/clear', {});
+    if (data && data.ok) {
+      cfgKey.value = '';
+      cfgMsg.value = '已清除密钥';
+      await loadModel();
+      notifyModelChanged();
+    } else {
+      cfgMsg.value = '清除失败';
+      cfgMsgBad.value = true;
+    }
+  } catch (reason) {
+    cfgMsg.value = '清除失败：' + (reason instanceof Error ? reason.message : reason);
+    cfgMsgBad.value = true;
+  } finally {
+    cfgBusy.value = false;
+  }
+}
+function onDocMouseDown(event: MouseEvent) {
+  if (!cfgOpen.value) return;
+  const target = event.target as Node | null;
+  if (!target) return;
+  if (cfgPop.value && cfgPop.value.contains(target)) return;
+  if (cfgBtn.value && cfgBtn.value.contains(target)) return;
+  cfgOpen.value = false;
+}
+function onDocKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && cfgOpen.value) cfgOpen.value = false;
+}
+function onModelChanged() {
+  void loadModel();
 }
 
 function pad2(n: number): string {
@@ -449,6 +590,14 @@ onMounted(() => {
   void loadInitial();
   void loadAside();
   void loadModel();
+  document.addEventListener('mousedown', onDocMouseDown);
+  document.addEventListener('keydown', onDocKeydown);
+  window.addEventListener('whalepet:model-changed', onModelChanged);
+});
+onUnmounted(() => {
+  document.removeEventListener('mousedown', onDocMouseDown);
+  document.removeEventListener('keydown', onDocKeydown);
+  window.removeEventListener('whalepet:model-changed', onModelChanged);
 });
 </script>
 
@@ -554,6 +703,23 @@ onMounted(() => {
           </article>
         </template>
 
+        <article
+          v-if="modelLoaded && !modelKeySet && !searchingNow"
+          class="chat-msg pet chat-setup-tip"
+        >
+          <img class="chat-avatar" src="/icon-whale.png" alt="糯米" />
+          <div class="chat-body">
+            <div class="chat-meta"><span class="chat-role">糯米</span><time>还没配置模型</time></div>
+            <div class="chat-bubble">
+              <p class="chat-text">
+                我还连不上大模型呢～先点
+                <button type="button" class="chat-setup-link" @click="openSettings">「去设置里填 API Key」</button>
+                配好，我就能陪你聊天、记待办、查学习进度啦。
+              </p>
+            </div>
+          </div>
+        </article>
+
         <p v-if="sending && !streamingText" class="chat-thinking">
           <span class="chat-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>{{ toolHint || '糯米在想…' }}</span>
@@ -614,10 +780,64 @@ onMounted(() => {
         <select v-model="modelName" class="chat-model" title="切换模型" aria-label="切换模型" @change="applyModel">
           <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
         </select>
+        <button
+          ref="cfgBtn"
+          type="button"
+          class="chat-model-cfg"
+          :class="{ on: cfgOpen }"
+          title="配置模型（接口地址 / API Key / 模型）"
+          aria-label="配置模型"
+          aria-haspopup="dialog"
+          :aria-expanded="cfgOpen"
+          @click="toggleModelConfig"
+        >⚙</button>
         <button type="submit" :disabled="sending || (!draft.trim() && !pendingImages.length)">
           <span>{{ sending ? '发送中' : '发送' }}</span>
         </button>
       </form>
+      <div
+        v-if="cfgOpen"
+        ref="cfgPop"
+        class="chat-model-pop"
+        role="dialog"
+        aria-label="模型配置"
+        @keydown.enter.prevent="saveModelConfig"
+        @keydown.esc.stop="cfgOpen = false"
+      >
+        <div class="chat-model-pop-head">
+          <b>模型配置</b>
+          <button type="button" class="chat-model-pop-x" aria-label="关闭模型配置" @click="cfgOpen = false">×</button>
+        </div>
+        <p v-if="!modelKeySet" class="chat-model-pop-hint">还没配置 API Key，填好保存就能开始聊天。</p>
+        <label class="chat-model-field">
+          接口地址
+          <input v-model="cfgBase" type="text" placeholder="https://api.deepseek.com" autocomplete="off" />
+        </label>
+        <label class="chat-model-field">
+          API Key
+          <input
+            v-model="cfgKey"
+            type="password"
+            autocomplete="off"
+            :placeholder="modelKeySet ? '已设置，留空不改' : 'sk-…'"
+          />
+        </label>
+        <label class="chat-model-field">
+          模型
+          <input v-model="cfgModel" type="text" list="chatModelList" placeholder="deepseek-chat" autocomplete="off" />
+          <datalist id="chatModelList">
+            <option v-for="m in modelOptions" :key="m" :value="m"></option>
+          </datalist>
+        </label>
+        <div class="chat-model-pop-actions">
+          <button type="button" class="pri" :disabled="cfgBusy" @click="saveModelConfig">
+            {{ cfgBusy ? '处理中…' : '保存配置' }}
+          </button>
+          <button type="button" :disabled="cfgBusy" @click="testModelConfig">测一下</button>
+          <button v-if="modelKeySet" type="button" class="danger" :disabled="cfgBusy" @click="clearModelKey">清除密钥</button>
+        </div>
+        <p v-if="cfgMsg" class="chat-model-pop-msg" :class="{ bad: cfgMsgBad }" role="status">{{ cfgMsg }}</p>
+      </div>
       <p v-if="sendError" class="inline-error chat-send-error">{{ sendError }}</p>
     </section>
     </div>

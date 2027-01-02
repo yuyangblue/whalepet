@@ -1,8 +1,15 @@
 {
-  "tauriVersion": "0.1.0",
-  "version": "0.1.0",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "8d834469c4b0f8727b5ff1bbff34782905050ce9f82d2f8386214425a2da388f",
-  "size": 15233543,
-  "notes": "学习平台设置页只保留手账外观与数据备份并重做手账风；四册手帖皮肤；聊天页手账本；打卡按计划时间线；外部AI接口；邮箱修复"
+  "tauriVersion": "0.2.0",
+  "version": "0.2.0",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.0/whalepet_0.2.0_x64-setup.exe",
+  "sha256": "a4ef34cd7434025450fa83b5a9bf939c847c3fd7641c4b1e6e4ad68ba770ed59",
+  "size": 15252985,
+  "notes": "主窗新增「设置」页集中管理模型/陪伴/权限/定时任务/文件/备份/更新/自启；聊天页无 Key 时糯米发引导链接、模型下拉旁加内置配置小窗；更新清单带签名且支持安装包静默升级",
+  "changelog": [
+    "主窗新增「设置」页：模型与连接、陪伴节奏、对话设置、休息提醒、权限设置、定时任务、文件与搜索、备份与诊断、应用更新、开机自启",
+    "聊天页：没配 API Key 时糯米发引导气泡，点链接直达设置；模型下拉旁新增内置模型配置小框（地址/Key/模型/测一下/清除）",
+    "修复检查更新永远显示最新：版本号升至 0.2.0，远程清单新增 RSA 签名校验，更新包支持 NSIS 静默安装并重启",
+    "学习平台设置页只留手账外观与数据备份，并提示主窗设置入口"
+  ],
+  "signature": "YJaKiWZ+88JneezNQv8iXAfNd+m1/bvYyhMnp/V7D/Uehsv5b8/hyXra4RjOiq4B3zilH/IE2lD5EUq1xyjCKFSRZkpTOhfRi3jmpcn2J4uky6z4iDSE5eE9qvaJqGB7xTVjk2nS01ryFWlUUoGoRpZDB14aBI9vHSayP9Vr//UiFFnvri88n1RHRz6Im61SroiyeFIw3sKG5gA1cYu8kDV8d6NL/N364+TrI/bmYbr/HA/5Y5tZ1ANsRflNbzI9Y/6Ttmh1qjBwI7F9yUic7YLM7gvAuYkrnVDdgeY276sLh/hJ/swEtpapnnCYBwX0jq5ve1guLUxHDFQocZCuOg=="
 }

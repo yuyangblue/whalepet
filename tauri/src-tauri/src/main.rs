@@ -600,14 +600,65 @@ async fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// 主窗按需创建时页面还没加载完，导航事件会丢；存一份待处理事件，由主窗就绪后主动拉取。
+#[derive(Default)]
+struct MainPending(Mutex<Option<(String, Option<String>)>>);
+
 #[tauri::command]
-async fn open_main_feature(app: tauri::AppHandle, feature: String) -> Result<(), String> {
+async fn main_ready(state: State<'_, MainPending>) -> Result<Value, String> {
+    let pending = state
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    Ok(match pending {
+        Some((feature, anchor)) => json!({"feature": feature, "anchor": anchor.unwrap_or_default()}),
+        None => json!({}),
+    })
+}
+
+#[tauri::command]
+async fn open_main_feature(
+    app: tauri::AppHandle,
+    state: State<'_, MainPending>,
+    feature: String,
+    anchor: Option<String>,
+) -> Result<(), String> {
+    let fresh = app.get_webview_window("main").is_none();
     let window = ensure_window(&app, "main")?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
+    if fresh {
+        *state
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some((feature.clone(), anchor.clone()));
+        let app = app.clone();
+        let feature_late = feature.clone();
+        let anchor_late = anchor.clone();
+        thread::spawn(move || {
+            for wait in [700, 1400, 2400] {
+                thread::sleep(Duration::from_millis(wait));
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.emit_to("main", "navigate-feature", feature_late.clone());
+                    if let Some(section) = &anchor_late {
+                        if !section.is_empty() {
+                            let _ = win.emit_to("main", "navigate-anchor", section.clone());
+                        }
+                    }
+                }
+            }
+        });
+        return Ok(());
+    }
     window
         .emit_to(window.label(), "navigate-feature", feature)
         .map_err(|error| error.to_string())?;
+    if let Some(section) = anchor {
+        if !section.is_empty() {
+            let _ = window.emit_to(window.label(), "navigate-anchor", section);
+        }
+    }
     Ok(())
 }
 
@@ -1107,7 +1158,9 @@ fn main() {
             Ok(())
         })
         .manage(StudyPending::default())
+        .manage(MainPending::default())
         .invoke_handler(tauri::generate_handler![
+            main_ready,
             app_version,
             sidecar_status,
             sidecar_restart,

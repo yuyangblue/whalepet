@@ -16,6 +16,7 @@ from core import approval_policy
 from domain.domain_common import sched_when
 from core.file_lock import InterProcessLock
 from core.local_api import json_response, token_ok
+from core.version import APP_VERSION
 
 SEARCH_LIMIT = 50
 SEARCH_VISIT_LIMIT = 40000
@@ -37,7 +38,7 @@ class SettingsHub:
         self.svc = service
         self.domain_store = domain_store
         self.chat_store = chat_store
-        self.version = str(version or "")
+        self.version = str(version or APP_VERSION)
         self.approval_cfg = self.app_dir / "approvals.json"
         self.files_cfg_path = self.app_dir / "files.json"
         self._lock = threading.Lock()
@@ -394,12 +395,12 @@ class SettingsHub:
                 from core import diagnostics
                 out = diagnostics.build_diagnostics(
                     self.app_dir, out_dir=self.app_dir / "diagnostics",
-                    version=self.version or "0.1.0")
+                    version=self.version or APP_VERSION)
             elif kind == "export":
                 from core import export_all
                 out = export_all.build_export(
                     self.app_dir, self.app_dir / "exports",
-                    self.version or "0.1.0",
+                    self.version or APP_VERSION,
                     domain_store=self.domain_store, chat_store=self.chat_store)
             else:
                 return {"ok": False, "code": "E_VALIDATION", "err": "未知导出类型"}
@@ -511,7 +512,7 @@ class SettingsHub:
         if path == "/api/settings/update":
             from core import tauri_updater
             return json_response(200, {
-                "ok": True, "version": self.version or "0.1.0",
+                "ok": True, "version": self.version or APP_VERSION,
                 "manifest": tauri_updater.DEFAULT_MANIFEST,
             })
         if path in ("/api/settings/update/check", "/api/settings/update/install"):
@@ -521,7 +522,7 @@ class SettingsHub:
             if path == "/api/settings/update/check":
                 from core import tauri_updater
                 return json_response(200, tauri_updater.check(
-                    str(payload.get("url") or ""), self.version or "0.1.0"))
+                    str(payload.get("url") or ""), self.version or APP_VERSION))
             return json_response(200, self._update_install(payload))
         if path in ("/api/settings/export", "/api/settings/diagnostics",
                     "/api/settings/export/reveal", "/api/settings/sound"):

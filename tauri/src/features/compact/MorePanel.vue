@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { fetchStudyState } from '../study/api';
+import { appVersion } from '../../shared/api';
 import CourseMini from './CourseMini.vue';
 import DueMini from './DueMini.vue';
 
@@ -216,11 +217,20 @@ function toggleRest() {
   localStorage.setItem('whalepet.rest', restOn.value ? '1' : '0');
   flash(restOn.value ? '休息提醒：开' : '休息提醒：关');
 }
-function updateTip() { flash('当前版本 0.1.0 · 已是最新'); }
+const appVer = ref('0.2.0');
+async function openUpdate() {
+  try {
+    await invoke('open_main_feature', { feature: 'settings', anchor: 'update' });
+    await invoke('hide_compact_panel');
+  } catch {
+    flash('打开设置失败');
+  }
+}
 
 onMounted(() => {
   void loadNextClass();
   nextTimer = setInterval(() => void loadNextClass(), 30000);
+  appVersion().then((v) => { if (v) appVer.value = v; }).catch(() => {});
 });
 onUnmounted(() => {
   if (nextTimer) clearInterval(nextTimer);
@@ -263,7 +273,7 @@ onUnmounted(() => {
         <button type="button" @click="go('open_study')"><s class="dot d1"></s><span>记忆与目标</span><em>学习平台 ›</em></button>
         <button type="button" @click="go('open_study')"><s class="dot d1"></s><span>学习平台</span><em>打开</em></button>
         <button type="button" @click="toggleRest"><s class="dot d2"></s><span>休息提醒</span><em>{{ restOn ? '开' : '关' }}</em></button>
-        <button type="button" @click="updateTip"><s class="dot d1"></s><span>更新</span><em>0.1.0</em></button>
+        <button type="button" @click="openUpdate"><s class="dot d1"></s><span>更新</span><em>{{ appVer }}</em></button>
       </div>
     </template>
 

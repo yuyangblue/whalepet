@@ -55,7 +55,7 @@
           '</div>' +
           '<p class="muted ss-note">备份包只生成在本机，不会上传；学习记录和对话手账会一起打包。</p>' +
         '</section>' +
-        '<p class="ss-foot">' + ico('whale') + '<span>这里只放星海手账自己的设置。</span>' + ico('sparkle') + '</p>' +
+        '<p class="ss-foot">' + ico('whale') + '<span>这里只放星海手账自己的设置；模型、陪伴与更新在主窗「设置」里。</span>' + ico('sparkle') + '</p>' +
       '</div>' +
     '</div>';
 
