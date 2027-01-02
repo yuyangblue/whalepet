@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "1890748c8f0660cf835ce77e1b735f6675942c716fbb54c98de1a5b8014276bd",
-  "size": 15231933,
-  "notes": "主动陪伴消息按正常对话展示（不再是铅笔小字）；聊天页手账本皮肤；打卡按计划时间线；外部AI接口补齐；桌宠只留查询工具；邮箱修复"
+  "sha256": "a59de4f6aa8ff638c85f1d7026ee27af56f9ad8a5857e981f59461fb05f1efcc",
+  "size": 15233318,
+  "notes": "主窗记忆/插件/QQ/桌宠统一「星海手账·四册手帖」皮肤；聊天页手账本皮肤；主动消息正常气泡展示；打卡按计划时间线；外部AI接口；邮箱修复"
 }

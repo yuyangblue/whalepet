@@ -128,3 +128,27 @@ def test_proactive_assistant_messages_render_as_pet():
     assert "isPetRole(role)" in body and "'pet'" in body
     # 头像也要按 isPetRole 渲染（历史 assistant 角色同样有糯米头像）
     assert 'v-if="isPetRole(row.role)"' in view
+
+
+def test_other_main_pages_use_star_journal_chapter_skin():
+    """主窗其余页面统一「星海手账·四册手帖」皮肤：各自主题色 + 纸卡叠层/胶带/缎带标题/贴纸装饰。"""
+    root = ROOT / "tauri" / "src"
+    pages = (root / "shared" / "star-pages.css").read_text(encoding="utf-8")
+    main = (root / "main.ts").read_text(encoding="utf-8")
+    memory = (root / "features" / "memory" / "MemoryView.vue").read_text(encoding="utf-8")
+
+    assert "./shared/star-pages.css" in main
+    assert 'class="feature-page memory-page"' in memory
+    # 四册各自主题色令牌
+    for cls in ("memory-page", "plugins-page", "qq-page", "pet-page"):
+        assert f".feature-page.{cls}" in pages, cls
+    assert "--pg-ribbon" in pages and "--pg-soft" in pages
+    # 统一纸卡：叠纸底 + 顶部胶带 + 缎带标题
+    assert ".panel::before" in pages and ".panel::after" in pages
+    assert "background: var(--pg-ribbon)" in pages and "clip-path" in pages
+    # 各册标志性装饰
+    assert ".memory-list li::before" in pages                       # 记忆：左侧竖胶带便签
+    assert ".plugin-card::before" in pages and ".plugin-stat::before" in pages  # 插件：胶带卡
+    assert 'content: "✉"' in pages and ".qq-group h2" in pages     # QQ：邮票角标 + 缎带分组
+    assert "border: 6px solid #fffdf8" in pages and ".pet-panel::before" in pages  # 桌宠：拍立得 + 胶带
+    assert "prefers-reduced-motion" in pages

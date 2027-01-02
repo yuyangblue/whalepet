@@ -5,5 +5,6 @@ import './shared/star-tokens.css';
 import './shared/star-shell.css';
 import './shared/star-chat.css';
 import './shared/star-panels.css';
+import './shared/star-pages.css';
 
 createApp(App).mount('#app');

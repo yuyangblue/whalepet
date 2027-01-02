@@ -94,7 +94,7 @@ onMounted(load);
 </script>
 
 <template>
-  <article class="feature-page">
+  <article class="feature-page memory-page">
     <header class="study-head">
       <div>
         <p class="eyebrow">记忆</p>
