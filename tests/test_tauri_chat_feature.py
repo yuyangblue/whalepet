@@ -152,3 +152,31 @@ def test_other_main_pages_use_star_journal_chapter_skin():
     assert 'content: "✉"' in pages and ".qq-group h2" in pages     # QQ：邮票角标 + 缎带分组
     assert "border: 6px solid #fffdf8" in pages and ".pet-panel::before" in pages  # 桌宠：拍立得 + 胶带
     assert "prefers-reduced-motion" in pages
+
+
+def test_study_settings_only_has_study_preferences_and_journal_skin():
+    """独立学习平台设置页：只留手账外观与数据备份，删掉模型/陪伴/权限/定时任务/文件搜索/更新/自启，手账风美化。"""
+    src = (ROOT / "tauri" / "public" / "study-settings.js").read_text(encoding="utf-8")
+    html = (ROOT / "tauri" / "public" / "legacy-study.html").read_text(encoding="utf-8")
+    main = (ROOT / "tauri" / "public" / "study" / "main.js").read_text(encoding="utf-8")
+
+    # 只保留学习平台自己的两块设置：手账外观（主题）与数据备份
+    assert "手账外观" in src and "数据备份" in src
+    assert "ss-theme-opt" in src and "study-theme" in src and "__setStudyTheme" in src
+    assert "备份手账数据" in src and "/api/settings/export" in src
+    # 主程序设置全部移出学习平台设置页
+    for junk in ("陪伴节奏", "对话设置", "休息提醒", "权限设置", "定时任务", "文件与搜索",
+                 "应用更新", "开机自启", "模型与连接", "生成诊断包", "ss-model", "ssCompMode"):
+        assert junk not in src, junk
+    for path in ("/api/settings/model", "/api/settings/approval", "/api/settings/companion",
+                 "/api/settings/chatopts", "/api/settings/rest", "/api/settings/schedules",
+                 "/api/settings/files", "/api/settings/update", "/api/settings/diagnostics"):
+        assert path not in src, path
+    # 手账本皮肤：叠纸纸面 / 胶带 / 鲸鱼徽章 / 手账印章 / 缎带标题（复用学习平台 .card .btn .tag）
+    assert "ss-book" in src and 'class="tape ss-tape"' in src and "ss-seal" in src
+    assert 'class="card ss-card"' in src and 'class="btn pri"' in src
+    assert "--paper-noise" in src and "--wave-svg" in src and 'data-theme="dark"' in src
+    assert "@keyframes ss-pop" in src and "prefers-reduced-motion" in src
+    # 主题开关与左下角按钮统一走 __setStudyTheme，缓存版本号同步
+    assert "window.__setStudyTheme" in main
+    assert "study-settings.js?v=4" in html and "study/main.js?v=28" in html

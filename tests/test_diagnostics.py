@@ -97,8 +97,12 @@ def test_build_diagnostics_works_with_missing_files(tmp_path):
 
 def test_diagnostics_ui_and_api_wiring():
     hub_src = (BASE / 'app' / 'settings_hub.py').read_text(encoding='utf-8')
-    ui_src = (BASE / 'tauri' / 'public' / 'study-settings.js').read_text(encoding='utf-8')
     assert 'import diagnostics' in hub_src
     assert '/api/settings/diagnostics' in hub_src
-    assert '/api/settings/diagnostics' in ui_src
-    assert '生成诊断包' in ui_src
+    assert '/api/settings/export' in hub_src
+    # 学习平台设置页已收口成手账自己的设置：保留数据备份入口，不再放诊断/模型等主程序设置
+    ui_src = (BASE / 'tauri' / 'public' / 'study-settings.js').read_text(encoding='utf-8')
+    assert '/api/settings/export' in ui_src and '备份手账数据' in ui_src
+    assert '/api/settings/diagnostics' not in ui_src
+    assert '/api/settings/model' not in ui_src and '/api/settings/approval' not in ui_src
+    assert '/api/settings/companion' not in ui_src and '/api/settings/rest' not in ui_src

@@ -78,10 +78,14 @@ function applyTheme() {
     btn.title = '点击切换：跟随系统 → 暗色 → 浅色';
   }
 }
-$('#theme-btn').onclick = () => {
-  THEME_MODE = THEME_MODE === 'auto' ? 'dark' : (THEME_MODE === 'dark' ? 'light' : 'auto');
+// 设置页「手账外观」与左下角主题按钮共用同一个开关
+window.__setStudyTheme = (mode) => {
+  THEME_MODE = mode === 'dark' || mode === 'light' ? mode : 'auto';
   try { localStorage.setItem('study-theme', THEME_MODE); } catch (e) {}
   applyTheme();
+};
+$('#theme-btn').onclick = () => {
+  window.__setStudyTheme(THEME_MODE === 'auto' ? 'dark' : (THEME_MODE === 'dark' ? 'light' : 'auto'));
 };
 if (darkMQ) {
   const onSysChange = () => { if (THEME_MODE === 'auto') applyTheme(); };
