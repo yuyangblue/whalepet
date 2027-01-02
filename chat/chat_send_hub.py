@@ -117,7 +117,7 @@ class ChatSendHub:
             text = str(row.get("text") or "").strip()
             if not text:
                 continue
-            role = "assistant" if row.get("role") == "pet" else "user"
+            role = "assistant" if row.get("role") in ("pet", "assistant") else "user"
             messages.append({"role": role, "content": text})
         return messages
 

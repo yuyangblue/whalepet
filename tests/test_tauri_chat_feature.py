@@ -116,3 +116,15 @@ def test_study_platform_add_forms_collapsed_by_default():
         assert "fold-card" in src and "fold-head" in src and "fold-mark" in src and "fold-body" in src, rel
         assert "Enter" in src and "toggleFold" in src, rel
     assert "新增打卡习惯" in (ROOT / "tauri" / "public" / "study" / "views" / "checkin.js").read_text(encoding="utf-8")
+
+
+def test_proactive_assistant_messages_render_as_pet():
+    """后台主动消息历史角色是 assistant，要按糯米正常消息渲染（大头像/正常字号），不是小字铅笔提示。"""
+    view = (ROOT / "tauri" / "src" / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
+    assert "role === 'assistant'" in view
+    assert "role === 'pet' || role === 'assistant'" in view
+    # 前端消息分类函数里 assistant 归到 pet 分支
+    body = view.split("function messageClass", 1)[1].split("}", 1)[0]
+    assert "isPetRole(role)" in body and "'pet'" in body
+    # 头像也要按 isPetRole 渲染（历史 assistant 角色同样有糯米头像）
+    assert 'v-if="isPetRole(row.role)"' in view

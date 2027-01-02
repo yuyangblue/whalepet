@@ -223,15 +223,20 @@ function onDraftKeydown(event: KeyboardEvent) {
   if (!sending.value) void send();
 }
 
+function isPetRole(role: string): boolean {
+  // 主动陪伴等后台消息历史里存的是 assistant，展示和正常糯米回复一致
+  return role === 'pet' || role === 'assistant';
+}
+
 function roleLabel(role: string): string {
   if (role === 'user') return '我';
-  if (role === 'pet') return '糯米';
+  if (isPetRole(role)) return '糯米';
   return role === 'err' ? '系统' : '记录';
 }
 
 function messageClass(role: string): string {
   if (role === 'user') return 'mine';
-  if (role === 'pet') return 'pet';
+  if (isPetRole(role)) return 'pet';
   return 'system';
 }
 
@@ -511,7 +516,7 @@ onMounted(() => {
             class="chat-msg"
             :class="messageClass(row.role)"
           >
-            <img v-if="row.role === 'pet'" class="chat-avatar" src="/icon-whale.png" alt="糯米" />
+            <img v-if="isPetRole(row.role)" class="chat-avatar" src="/icon-whale.png" alt="糯米" />
             <span v-else-if="row.role === 'user'" class="chat-avatar me" aria-hidden="true">我</span>
             <div class="chat-body">
               <div class="chat-meta">

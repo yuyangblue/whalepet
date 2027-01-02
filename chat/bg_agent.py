@@ -235,7 +235,7 @@ class BgAgent:
     def _record(self, text, kind, now):
         at = datetime.datetime.fromtimestamp(now / 1000.0).isoformat(timespec="seconds")
         try:
-            self._store().append([{"role": "assistant", "text": text, "at": at}])
+            self._store().append([{"role": "pet", "text": text, "at": at}])
         except Exception:  # noqa: BLE001
             pass
         ev = {"type": "bg", "kind": kind, "text": text, "at": now}

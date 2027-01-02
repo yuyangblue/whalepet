@@ -57,3 +57,14 @@ def test_presence_away_blocks(tmp_path):
     bus = FakeBus()
     a = bg_agent.BgAgent(tmp_path, bus, send_hub=None, generator=lambda f, t: "x", presence_fn=lambda: "away")
     assert a.tick_once(now_ms=ms(10)) is None
+
+
+def test_bg_message_saved_as_pet_role(tmp_path):
+    """主动陪伴消息写入 chat.db 用 pet 角色，前端和正常对话一样展示。"""
+    from chat.chat_store import ChatStore
+    bus = FakeBus()
+    a = _agent(tmp_path, bus)
+    ev = a.tick_once(now_ms=ms(10))
+    assert ev and ev["text"] == "下午好呀"
+    rows = ChatStore(tmp_path / "chat.db").all()
+    assert rows and rows[0]["role"] == "pet" and rows[0]["text"] == "下午好呀"
