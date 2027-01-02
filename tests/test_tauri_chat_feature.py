@@ -9,20 +9,21 @@ def test_chat_feature_is_layered_with_send():
     api = (FEATURE / "api.ts").read_text(encoding="utf-8")
     types = (FEATURE / "types.ts").read_text(encoding="utf-8")
     view = (FEATURE / "ChatView.vue").read_text(encoding="utf-8")
+    session = (FEATURE / "useChatSession.ts").read_text(encoding="utf-8")
 
     assert "getJson" in api and "/api/chat/messages" in api
     assert "/api/chat/search" in api and "fetchChatPage" in api
     assert "postJson" in api and "/api/chat/send" in api and "sendChatMessage" in api
     assert "streamRequest" in api and "/api/agent/chat/stream" in api and "streamChatMessage" in api
-    assert "fetchChatPage" in view and "from './api'" in view
-    assert "fetch(" not in view
+    assert "fetchChatPage" in session and "from './api'" in session
+    assert "fetch(" not in view and "fetch(" not in session
     assert "ChatMessage" in types and "ChatPage" in types and "ChatSendResult" in types
     assert "hasImage" in types and "files" in types
-    assert "streamChatMessage" in view and "streamingText" in view and "chat-composer" in view
+    assert "streamChatMessage" in session and "streamingText" in view and "chat-composer" in view
     assert "pendingImages" in view and "onPickImages" in view
     assert "runSearch" in view and "clearSearch" in view and "loadEarlier" in view
     assert "<textarea" in view and "autoGrow" in view and "onDraftKeydown" in view
-    assert "shiftKey" in view and "isComposing" in view
+    assert "shiftKey" in session and "isComposing" in session
     assert "chat-bubble" in view and "chat-avatar" in view
     assert "chat-edit-box" in view
 
@@ -121,10 +122,10 @@ def test_study_platform_add_forms_collapsed_by_default():
 def test_proactive_assistant_messages_render_as_pet():
     """后台主动消息历史角色是 assistant，要按糯米正常消息渲染（大头像/正常字号），不是小字铅笔提示。"""
     view = (ROOT / "tauri" / "src" / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
-    assert "role === 'assistant'" in view
-    assert "role === 'pet' || role === 'assistant'" in view
+    session = (ROOT / "tauri" / "src" / "features" / "chat" / "useChatSession.ts").read_text(encoding="utf-8")
+    assert "role === 'pet' || role === 'assistant'" in session
     # 前端消息分类函数里 assistant 归到 pet 分支
-    body = view.split("function messageClass", 1)[1].split("}", 1)[0]
+    body = session.split("function messageClass", 1)[1].split("}", 1)[0]
     assert "isPetRole(role)" in body and "'pet'" in body
     # 头像也要按 isPetRole 渲染（历史 assistant 角色同样有糯米头像）
     assert 'v-if="isPetRole(row.role)"' in view

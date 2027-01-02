@@ -1,16 +1,14 @@
 {
-  "tauriVersion": "0.2.1",
-  "version": "0.2.1",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.1/whalepet_0.2.1_x64-setup.exe",
-  "sha256": "964b0ec4eab885aeae6dfbde027aca44d6e74774426964f31f11378d9b0b685d",
-  "size": 15262736,
-  "notes": "邮件提醒常驻可关闭并列出发件人/主题；插件页显示运行状态与最近日志；主窗设置新增提示音与主动陪伴总开关；学习平台首次打开有新手引导；补真实 DOM 组件测试",
+  "tauriVersion": "0.2.2",
+  "version": "0.2.2",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.2/whalepet_0.2.2_x64-setup.exe",
+  "sha256": "a1f95fe64f2e7b165f89fe2c41dbcff07616ffe2b100bf1fa699d57fc03e9824",
+  "size": 15263320,
+  "notes": "代码结构优化：聊天页与设置页拆分为组合式函数，界面与交互行为不变",
   "changelog": [
-    "主窗「设置」：陪伴节奏新增「主动找我」总开关（关掉后不再主动发消息/气泡），其他卡片新增提示音开关（专注与提醒音）",
-    "邮件提醒：右下角常驻不自动消失，可点 × 关闭；点开详情列出新邮件发件人与主题；主动陪伴 bg 消息仍自动消失",
-    "插件页：显示运行状态/端口/已加载工具，并展示最近动态或出错原因（邮箱登录失败、IMAP 异常等不再静默）",
-    "学习平台：空手账默认页新增「第一次翻开手账？」四步新手引导卡，直接跳到待办/打卡/课表/错题",
-    "工程：学习平台设置页样式外提到 study-settings.css；接入 Vitest + @vue/test-utils + happy-dom 真实 DOM 组件测试（13 个）；README/发布文档更新并注明仅支持 Windows"
+    "聊天页拆分为会话、模型配置、学习侧栏 3 个组合式函数，ChatView 从 1113 行降到 545 行",
+    "设置页按域拆分为模型、陪伴、权限与数据、更新 4 个组合式函数，SettingsView 从 858 行降到 417 行",
+    "同步适配相关测试断言，前端 Vitest 与 Python 回归测试全部通过"
   ],
-  "signature": "midheAZ5upNCJwozA+Oj82LbYd+hEBonA5G/1uB4lqfwkPgAGNcUtlGtOGWD1ByUXhI1PGmkJElV0Jw/S107QJZXJ/0RyhDCUI48FU8JONkdSsev8cCA76hwlCSwhdqyE50X1ivnNX7aquoJUiFqI8waDny43x/FYOB+pHKcKajX1ON/qq3/uq/mE9BivkwWdDifLPFd3ALOL7/1raSMSWSIIYB4GSjaal507jX4mC2AaVSMmBNJjyK8mY8+j4gcfT/NlGJCOF47/2fDwn6Nx9uyr01qDsabPepcS783tX8e/hDU9GZQRWVr7w1WFnAPEhz442pl4ChWG9efM9wSbQ=="
+  "signature": "MYhjseGCRkThNh+FM9962x5UXs6sElu3msN431yF6gpIRVHMtfKOgaWOy0dPawRN1Gm4kopaevHZYjtoTLkY2kdNyyQtgK9KdF2IVkY7+tuVsGOXbR1JUoLXM1ErBCWsTf8glJKF97lmKHR0QZKa/KtC29sESZXQmVmeyN76CZKeLNviZos95w0NQCXQUDl7O6Zm2dzjbxkncCTFRLqQS1e8CIdChsvvfxqfGi9XJJp8ioHR66RKjTMy0kkN6wcpW8qeB3fdFslof0kqzdeMfEjWh8i4DN1Jp5OAtwW8I7gP0RdtmuajjvbCglkJ3xia+QsLXZ/T4YKDoPcLkP8o/A=="
 }

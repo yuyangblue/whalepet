@@ -79,6 +79,7 @@ def test_next_class_card_opens_full_timetable():
     more = (TAURI / "src" / "features" / "compact" / "MorePanel.vue").read_text(encoding="utf-8")
     course = (TAURI / "src" / "features" / "compact" / "CourseMini.vue").read_text(encoding="utf-8")
     chat = (TAURI / "src" / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
+    aside = (TAURI / "src" / "features" / "chat" / "useStudyAside.ts").read_text(encoding="utf-8")
     main_js = (TAURI / "public" / "study" / "main.js").read_text(encoding="utf-8")
     capabilities = json.loads(
         (TAURI / "src-tauri" / "capabilities" / "default.json").read_text(encoding="utf-8"))
@@ -90,7 +91,7 @@ def test_next_class_card_opens_full_timetable():
     assert "open_study_view" in more and "view: 'plan'" in more and "openTimetable" in more
     assert 'class="next-class"' in more and '@click="openTimetable"' in more
     assert "open_study_view" in course and "view: 'plan'" in course
-    assert "openTimetable" in chat and "open_study_view" in chat
+    assert "openTimetable" in chat and "open_study_view" in aside
     assert "open-study-view" in main_js and "switchView" in main_js
 
 

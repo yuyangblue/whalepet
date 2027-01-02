@@ -134,8 +134,12 @@ def test_study_settings_css_extracted_from_js():
     css = (BASE / "tauri" / "public" / "study-settings.css").read_text(encoding="utf-8")
     assert "createElement('style')" not in js and "style.textContent" not in js
     assert "#studySettings" in css and ".ss-book" in css and "@keyframes ss-pop" in css
-    orders = (BASE / "tauri" / "src" / "features" / "settings" / "SettingsView.vue").read_text(encoding="utf-8")
-    assert "comp.enabled" in orders and "soundOn" in orders and "setSoundEnabled" in orders
+    settings_src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((BASE / "tauri" / "src" / "features" / "settings").iterdir())
+        if p.is_file()
+    )
+    assert "comp.enabled" in settings_src and "soundOn" in settings_src and "setSoundEnabled" in settings_src
 
 
 def test_frontend_render_tests_and_docs_wiring():

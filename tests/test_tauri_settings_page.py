@@ -10,6 +10,10 @@ def test_main_window_has_settings_page_with_all_app_settings():
     registry = (SRC / "features" / "registry.ts").read_text(encoding="utf-8")
     app = (SRC / "App.vue").read_text(encoding="utf-8")
     view = (SRC / "features" / "settings" / "SettingsView.vue").read_text(encoding="utf-8")
+    logic = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((SRC / "features" / "settings").glob("use*.ts"))
+    )
     css = (SRC / "shared" / "star-settings.css").read_text(encoding="utf-8")
     pages = (SRC / "shared" / "star-pages.css").read_text(encoding="utf-8")
     main = (SRC / "main.ts").read_text(encoding="utf-8")
@@ -30,10 +34,10 @@ def test_main_window_has_settings_page_with_all_app_settings():
                      "/api/settings/companion", "/api/settings/chatopts", "/api/settings/rest",
                      "/api/settings/approval", "/api/settings/schedules", "/api/settings/files",
                      "/api/settings/export/reveal", "/api/settings/update/check"):
-        assert api_path in view, api_path
-    assert "'/api/settings/' + kind" in view
+        assert api_path in logic, api_path
+    assert "'/api/settings/' + kind" in logic
     assert "runExport('export')" in view and "runExport('diagnostics')" in view
-    assert "update_app" in view and "get_autostart" in view and "set_autostart" in view
+    assert "update_app" in logic and "get_autostart" in logic and "set_autostart" in logic
     # 更新卡：版本 + changelog + 签名提示 + 一键更新
     assert "当前版本" in view and "changelog" in view and "清单签名有效" in view
     assert "一键更新" in view and "检查更新" in view
@@ -50,21 +54,23 @@ def test_main_window_has_settings_page_with_all_app_settings():
 
 def test_chat_page_onboards_missing_api_key_and_has_inline_model_config():
     view = (SRC / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
+    model = (SRC / "features" / "chat" / "useModelConfig.ts").read_text(encoding="utf-8")
     css = (SRC / "shared" / "star-chat.css").read_text(encoding="utf-8")
 
     # 没配 Key：糯米发带链接的引导气泡，点链接切到主窗设置并定位到模型卡
     assert "chat-setup-tip" in view and "chat-setup-link" in view
-    assert "modelLoaded && !modelKeySet && !searchingNow" in view
+    assert "needSetup && !searchingNow" in view
+    assert "modelLoaded.value && !modelKeySet.value" in model
     assert "去设置里填 API Key" in view and "openSettings" in view
-    assert "openFeature('settings', 'model')" in view
+    assert "openFeature('settings', 'model')" in model
     # 输入条旁边内置模型配置小框
     assert "chat-model-cfg" in view and "chat-model-pop" in view
     composer = view.split('class="chat-composer"', 1)[1]
     assert "chat-model-cfg" in composer and "chat-model-pop" in composer
     assert "cfgBase" in view and "cfgKey" in view and "cfgModel" in view
     assert "saveModelConfig" in view and "testModelConfig" in view and "clearModelKey" in view
-    assert "onDocMouseDown" in view and "'Escape'" in view
-    assert "whalepet:model-changed" in view
+    assert "onDocMouseDown" in model and "'Escape'" in model
+    assert "whalepet:model-changed" in model
     # 样式：引导链接高亮 + 小框便签皮肤（深浅色走令牌）
     assert ".shell.star .chat-page .chat-setup-link" in css
     assert ".shell.star .chat-page .chat-model-cfg" in css

@@ -31,7 +31,7 @@ npm run build
 npm run tauri build
 ```
 
-便携版免安装启动：解包 `糯米_0.2.1_x64-setup.exe`，用 `启动糯米.bat` 直接运行；数据与安装版共用 `%APPDATA%\WhalePet`。
+便携版免安装启动：解包 `糯米_0.2.2_x64-setup.exe`，用 `启动糯米.bat` 直接运行；数据与安装版共用 `%APPDATA%\WhalePet`。
 
 版本号来源：Python 侧 `core/version.py` 的 `APP_VERSION`，前端与安装包见 `tauri/package.json`、`tauri/src-tauri/tauri.conf.json`、`Cargo.toml`；测试会校验四处一致且不允许停留在 `0.1.0`。每次发版必须递增版本号，否则「检查更新」会永远显示已是最新。
 
