@@ -53,22 +53,39 @@ def test_sidecar_bundles_chat_reader():
     assert "api_prefixes" in server
 
 
-def test_chat_page_style_matches_study_platform():
-    """聊天页版式改成学习平台同款：study-head 头部、统计卡、带标题的纸卡 panel、右侧今日安排纸卡。"""
+def test_chat_page_is_notebook_skin_with_model_in_composer():
+    """聊天页手账本皮肤：横线纸页+装订环+胶带+便签+鲸鱼贴纸；顶部无标题，模型切换在输入框旁。"""
     view = (ROOT / "tauri" / "src" / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
     css = (ROOT / "tauri" / "src" / "shared" / "star-chat.css").read_text(encoding="utf-8")
 
-    assert 'class="study-head"' in view and "study-actions" in view and "study-stamp" in view
-    assert 'class="study-summary chat-summary"' in view and 'class="study-stat"' in view
-    assert "todayCount" in view and "今日消息" in view and "待确认" in view and "当前模型" in view
-    assert 'class="panel chat-panel"' in view and 'class="panel-title"' in view and "最近对话" in view
-    assert 'class="panel chat-toolbar"' in view
-    assert 'class="panel chat-aside-panel"' in view and "今日安排" in view
-    assert "chat-head-title" not in view and "chat-head-ico" not in view
-    # 星海聊天样式：面板/输入区改为学习平台同款纸卡，不再用玻璃/星点背景
-    assert ".shell.star .chat-page .chat-panel" in css and "backdrop-filter: none" in css
-    assert "radial-gradient(120% 70%" not in css
-    assert "height: calc(100vh - 455px)" in css
+    # 顶部不再有对话记录标题头，也不照搬学习平台头部/统计卡
+    assert 'class="chat-head"' not in view and "chat-head-ico" not in view
+    assert "study-head" not in view and "study-summary" not in view and "study-stat" not in view
+    # 手账本装饰节点
+    assert "nb-rings" in view and "nb-tabs" in view and "nb-whale" in view and "nb-star" in view
+    # 模型切换移进输入条
+    composer_part = view.split('class="chat-composer"', 1)[1]
+    assert 'class="chat-model"' in composer_part
+    assert "chat-model" not in view.split('class="chat-composer"', 1)[0]
+    # 侧栏文案去掉装饰尾巴符号
+    assert "打开学习平台" in view and "查看完整学习平台 ›" not in view and "完整课表 ›" not in view
+
+    # 手账本样式：横线纸、装订环、页签、贴纸、便签、胶带、缎带标题、印章按钮
+    assert ".shell.star .chat-page .chat-panel" in css
+    assert "repeating-linear-gradient(180deg, transparent 0 29px" in css
+    assert ".shell.star .chat-page .nb-rings" in css and ".shell.star .chat-page .nb-tabs" in css
+    assert ".shell.star .chat-page .nb-whale" in css and ".shell.star .chat-page .nb-star" in css
+    assert "font-family: var(--font-display)" in css
+    assert ".shell.star .chat-page .chat-msg.pet .chat-text" in css
+    assert ".shell.star .chat-page .chat-msg.mine .chat-bubble" in css
+    assert ".shell.star .chat-page .chat-composer form::before" in css
+    assert ".shell.star .chat-page .chat-aside::before" in css and ".shell.star .chat-page .chat-aside::after" in css
+    assert ".shell.star .chat-page .aside-head" in css and "clip-path" in css
+    assert '.shell.star .chat-page .chat-composer form > button[type="submit"]' in css
+    # 深浅双主题覆盖
+    assert '[data-theme="dark"] .shell.star .chat-page .chat-panel' in css
+    assert '[data-theme="dark"] .shell.star .chat-page .nb-rings' in css
+    assert "prefers-reduced-motion" in css
 
 
 def test_standalone_study_checkin_uses_plan_timeline_page():

@@ -65,10 +65,3 @@
 .shell.star .empty-state {
   color: var(--ink-3);
 }
-
-.shell.star .study-stat strong.chat-stat-model {
-  font-family: var(--font-body);
-  font-size: 15px;
-  line-height: 1.35;
-  word-break: break-all;
-}
