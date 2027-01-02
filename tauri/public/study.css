@@ -1,5 +1,12 @@
 /* 糯米 · 星海手账 v267
-   奶油纸 + 深海蓝 + 珊瑚粉 + 奶油黄 + 薄荷绿；设计 token 在 theme.css。 */
+   奶油纸 + 深海蓝 + 珊瑚粉 + 奶油黄 + 薄荷绿；设计 token 在 theme.css。
+
+   维护约定（按章节找，不要跨章节堆覆盖）：
+   - 背景与气泡 / 书脊侧栏 / 主区纸张层 / 今日贴纸栏 / 视图与卡片 / 按钮表单标签
+   - 各视图专属样式按文件内章节标题分隔：学习计划、待办、打卡、错题、日历、专注、课表、AI 契约书
+   - 弹窗与 Toast、响应式、减少动效、时光手账、打卡独立页时间线、新增表单折叠卡、新手引导
+   - 样式拆分：本文件 = 独立学习平台本体样式；设置弹层在 study-settings.css；
+     主窗（Vue）皮肤在 src/shared/star-*.css（tokens / shell / chat / panels / pages / settings），两套互不引用。 */
 
 /* ================= 背景与气泡 ================= */
 html,body{height:100%}
@@ -1047,3 +1054,24 @@ button.ck2-card:hover{border-color:var(--deep);transform:translateY(-1px);box-sh
 ::-webkit-scrollbar-thumb{border-radius:999px;background:rgba(120,130,150,.35)}
 ::-webkit-scrollbar-thumb:hover{background:rgba(120,130,150,.55)}
 ::-webkit-scrollbar-corner{background:transparent}
+
+
+/* ================= 第一次打开手账的新手引导 ================= */
+.guide-card{background:linear-gradient(160deg,#FFF9EA 0%,#FBF0D5 100%);border-color:#E2C48E}
+.guide-card::before{background:#F6E7C8}
+.guide-lead{margin:0 0 12px;font-size:13px;line-height:1.75;color:var(--ink-2)}
+.guide-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.guide-step{position:relative;display:grid;grid-template-columns:34px 1fr;grid-template-rows:auto auto;column-gap:10px;row-gap:2px;align-items:center;padding:11px 13px 11px 12px;text-align:left;border:1.5px solid var(--line);border-radius:16px 14px 17px 13px;background:var(--paper-2);color:var(--ink);cursor:pointer;box-shadow:0 3px 0 rgba(59,94,168,.06);transition:transform .16s cubic-bezier(.34,1.56,.64,1),box-shadow .16s,border-color .16s}
+.guide-step:hover{transform:translateY(-2px);border-color:var(--deep);box-shadow:0 6px 14px -8px rgba(59,94,168,.45)}
+.guide-step:active{transform:translateY(1px) scale(.99)}
+.guide-no{position:absolute;right:10px;top:8px;font-family:var(--font-round);font-size:20px;font-weight:800;color:var(--line-strong);line-height:1}
+.guide-ico{grid-row:1 / span 2;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 34% 28%,#FFFDF8,#FFF7E8);border:1.5px solid rgba(255,255,255,.9);box-shadow:0 2px 0 rgba(59,94,168,.12),0 4px 8px rgba(59,94,168,.1);color:var(--deep);transform:rotate(-5deg)}
+.guide-ico .ico{width:18px;height:18px}
+.guide-step b{padding-right:22px;font-size:13.5px;font-weight:700;line-height:1.45}
+.guide-step small{font-size:11.5px;line-height:1.5;color:var(--ink-3)}
+.guide-foot{display:flex;align-items:center;gap:6px;margin:12px 0 0;font-size:12px;color:var(--ink-2);line-height:1.6}
+.guide-foot .ico{color:var(--coral-deep)}
+[data-theme="dark"] .guide-card{background:linear-gradient(160deg,#3A3324 0%,#2E281B 100%);border-color:rgba(242,212,135,.38)}
+[data-theme="dark"] .guide-card::before{background:#332C1F}
+@media (max-width:700px){.guide-steps{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.guide-step{transition:none!important}}

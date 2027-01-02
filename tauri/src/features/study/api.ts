@@ -27,7 +27,26 @@ function opId(prefix: string): string {
   return `${prefix}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export const SOUND_STORE_KEY = 'whalepet.sound';
+
+export function soundEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUND_STORE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setSoundEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(SOUND_STORE_KEY, on ? '1' : '0');
+  } catch {
+    // 存储不可用时只影响本次会话
+  }
+}
+
 export function playSound(kind: 'focus' | 'break' | 'warn_5min' | 'warn_1min' | 'notice'): void {
+  if (!soundEnabled()) return;
   void postJson('/api/settings/sound', { kind }).catch(() => {
     // 提示音失败静默，不干扰专注流程
   });

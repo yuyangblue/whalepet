@@ -22,6 +22,11 @@ export interface PluginItem {
   config: PluginConfigItem[];
   secretCount: number;
   secretSetCount: number;
+  loaded?: boolean;
+  tools?: string[];
+  ports?: number[];
+  recentLogs?: string[];
+  lastLogAt?: number;
 }
 
 export interface PluginList {

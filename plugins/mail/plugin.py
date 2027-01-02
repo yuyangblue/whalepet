@@ -292,7 +292,14 @@ def _notify_new(ctx, cfg, news):
         latest = news[-1]
         text = "有 %d 封新邮件。最新一封：%s" % (len(news), _judge(ctx, cfg, latest))
     ms = max(9000, min(24000, 2200 + len(text) * 60))
-    ctx.to_pet({"kind": "mail", "text": text, "bubble": text, "ms": ms})
+    items = [{
+        "from": str(it.get("from") or "未知发件人"),
+        "subject": str(it.get("subject") or "(无主题)"),
+    } for it in news[-5:]]
+    ctx.to_pet({
+        "kind": "mail", "text": text, "bubble": text, "ms": ms,
+        "count": len(news), "items": items,
+    })
 
 
 def _due_slots(state, hm, today, noon, eve):

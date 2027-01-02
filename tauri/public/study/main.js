@@ -4,7 +4,7 @@ import { S } from './state.js';
 import { configureApi, refresh, api } from './api.js';
 import { toast, askToken, closeModal } from './ui.js';
 import { registerView, render, switchView } from './router.js';
-import { renderReview } from './views/plan.js?v=21';
+import { renderReview } from './views/plan.js?v=22';
 import { renderCalendarBoard } from './views/calendar.js';
 import { renderTodo } from './views/todo.js';
 import { renderCheckin } from './views/checkin.js?v=22';

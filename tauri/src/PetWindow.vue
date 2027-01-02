@@ -178,7 +178,10 @@ async function pollAgentEvents() {
     const toastText = isMail ? `📧 糯米：${raw}` : raw;
     if (isMail) showSay(`📧 ${raw}`);
     else if (isBg) showSay(raw);
-    void emit('agent-event', { kind, text: toastText }).catch(() => undefined);
+    const detail = isMail && Array.isArray((ev as { items?: unknown }).items)
+      ? { kind, text: toastText, items: (ev as { items: unknown[] }).items }
+      : { kind, text: toastText };
+    void emit('agent-event', detail).catch(() => undefined);
   }
 }
 

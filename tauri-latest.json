@@ -1,15 +1,16 @@
 {
-  "tauriVersion": "0.2.0",
-  "version": "0.2.0",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.0/whalepet_0.2.0_x64-setup.exe",
-  "sha256": "a4ef34cd7434025450fa83b5a9bf939c847c3fd7641c4b1e6e4ad68ba770ed59",
-  "size": 15252985,
-  "notes": "主窗新增「设置」页集中管理模型/陪伴/权限/定时任务/文件/备份/更新/自启；聊天页无 Key 时糯米发引导链接、模型下拉旁加内置配置小窗；更新清单带签名且支持安装包静默升级",
+  "tauriVersion": "0.2.1",
+  "version": "0.2.1",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.1/whalepet_0.2.1_x64-setup.exe",
+  "sha256": "964b0ec4eab885aeae6dfbde027aca44d6e74774426964f31f11378d9b0b685d",
+  "size": 15262736,
+  "notes": "邮件提醒常驻可关闭并列出发件人/主题；插件页显示运行状态与最近日志；主窗设置新增提示音与主动陪伴总开关；学习平台首次打开有新手引导；补真实 DOM 组件测试",
   "changelog": [
-    "主窗新增「设置」页：模型与连接、陪伴节奏、对话设置、休息提醒、权限设置、定时任务、文件与搜索、备份与诊断、应用更新、开机自启",
-    "聊天页：没配 API Key 时糯米发引导气泡，点链接直达设置；模型下拉旁新增内置模型配置小框（地址/Key/模型/测一下/清除）",
-    "修复检查更新永远显示最新：版本号升至 0.2.0，远程清单新增 RSA 签名校验，更新包支持 NSIS 静默安装并重启",
-    "学习平台设置页只留手账外观与数据备份，并提示主窗设置入口"
+    "主窗「设置」：陪伴节奏新增「主动找我」总开关（关掉后不再主动发消息/气泡），其他卡片新增提示音开关（专注与提醒音）",
+    "邮件提醒：右下角常驻不自动消失，可点 × 关闭；点开详情列出新邮件发件人与主题；主动陪伴 bg 消息仍自动消失",
+    "插件页：显示运行状态/端口/已加载工具，并展示最近动态或出错原因（邮箱登录失败、IMAP 异常等不再静默）",
+    "学习平台：空手账默认页新增「第一次翻开手账？」四步新手引导卡，直接跳到待办/打卡/课表/错题",
+    "工程：学习平台设置页样式外提到 study-settings.css；接入 Vitest + @vue/test-utils + happy-dom 真实 DOM 组件测试（13 个）；README/发布文档更新并注明仅支持 Windows"
   ],
-  "signature": "YJaKiWZ+88JneezNQv8iXAfNd+m1/bvYyhMnp/V7D/Uehsv5b8/hyXra4RjOiq4B3zilH/IE2lD5EUq1xyjCKFSRZkpTOhfRi3jmpcn2J4uky6z4iDSE5eE9qvaJqGB7xTVjk2nS01ryFWlUUoGoRpZDB14aBI9vHSayP9Vr//UiFFnvri88n1RHRz6Im61SroiyeFIw3sKG5gA1cYu8kDV8d6NL/N364+TrI/bmYbr/HA/5Y5tZ1ANsRflNbzI9Y/6Ttmh1qjBwI7F9yUic7YLM7gvAuYkrnVDdgeY276sLh/hJ/swEtpapnnCYBwX0jq5ve1guLUxHDFQocZCuOg=="
+  "signature": "midheAZ5upNCJwozA+Oj82LbYd+hEBonA5G/1uB4lqfwkPgAGNcUtlGtOGWD1ByUXhI1PGmkJElV0Jw/S107QJZXJ/0RyhDCUI48FU8JONkdSsev8cCA76hwlCSwhdqyE50X1ivnNX7aquoJUiFqI8waDny43x/FYOB+pHKcKajX1ON/qq3/uq/mE9BivkwWdDifLPFd3ALOL7/1raSMSWSIIYB4GSjaal507jX4mC2AaVSMmBNJjyK8mY8+j4gcfT/NlGJCOF47/2fDwn6Nx9uyr01qDsabPepcS783tX8e/hDU9GZQRWVr7w1WFnAPEhz442pl4ChWG9efM9wSbQ=="
 }

@@ -157,6 +157,23 @@ class PluginsHub:
         on_map = settings.get("on") if isinstance(settings.get("on"), dict) else {}
         cfg_map = settings.get("cfg") if isinstance(settings.get("cfg"), dict) else {}
 
+        host = getattr(self, "host", None)
+        state_map = {}
+        raw_logs = []
+        if host is not None:
+            try:
+                raw_status = host.status()
+                rows_src = raw_status.get("items") if isinstance(raw_status, dict) else raw_status
+                for st in rows_src or []:
+                    if isinstance(st, dict) and st.get("id"):
+                        state_map[st["id"]] = st
+            except Exception:  # noqa: BLE001
+                state_map = {}
+            try:
+                raw_logs = list(getattr(host, "log_tail", []) or [])
+            except Exception:  # noqa: BLE001
+                raw_logs = []
+
         rows = []
         for pid, item in items.items():
             cfg = cfg_map.get(pid) if isinstance(cfg_map.get(pid), dict) else {}
@@ -168,6 +185,14 @@ class PluginsHub:
             row["secretSetCount"] = sum(
                 1 for entry in config if entry["secret"] and entry.get("hasValue")
             )
+            st = state_map.get(pid) if isinstance(state_map.get(pid), dict) else {}
+            row["loaded"] = bool(st.get("loaded"))
+            row["tools"] = list(st.get("tools") or [])
+            row["ports"] = list(st.get("ports") or [])
+            tag = "[%s]" % pid
+            recent = [e for e in raw_logs if tag in str(e.get("msg") or "")][-3:]
+            row["recentLogs"] = [str(e.get("msg") or "") for e in recent]
+            row["lastLogAt"] = int(recent[-1].get("at") or 0) if recent else 0
             rows.append(row)
         rows.sort(key=lambda row: (KIND_ORDER.get(row["kind"], 9), row["name"], row["id"]))
         result = {

@@ -1,11 +1,12 @@
 {
   "name": "whalepet-tauri-shell",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "test": "vitest run",
     "sidecar:build": "uv run --python 3.13 --with pyinstaller==6.22.3 python ../build_sidecar.py --copy-to-tauri",
     "tauri": "tauri"
   },
@@ -16,8 +17,11 @@
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
     "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
     "typescript": "~5.7.2",
     "vite": "^6.0.3",
+    "vitest": "^5.1.2",
     "vue-tsc": "^2.2.0"
   }
 }

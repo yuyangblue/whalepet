@@ -285,6 +285,7 @@ class BgAgent:
         cfg = data.get("companion") if isinstance(data.get("companion"), dict) else {}
         mode = cfg.get("mode") if cfg.get("mode") in ("active", "normal", "quiet") else "normal"
         return {
+            "enabled": cfg.get("enabled", True) is not False,
             "mode": mode,
             "quietStart": str(cfg.get("quietStart") or ""),
             "quietEnd": str(cfg.get("quietEnd") or ""),
@@ -315,6 +316,9 @@ class BgAgent:
             pres = self.presence()
             facts = self._facts(now)
             cfg = self._companion_cfg()
+            # 主开关：关掉后早安/晚安、情感关心和主动陪聊都不再触发（仍正常回应用户消息）
+            if not cfg["enabled"]:
+                return None
             quiet = self._quiet_now(now)
             # ① 早安 / 晚安（每日一次，按开关与免打扰）
             gk = bc.greet_due(self.greet_state, {},

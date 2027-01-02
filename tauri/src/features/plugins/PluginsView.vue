@@ -66,6 +66,14 @@ function isBoolType(entry: PluginConfigItem): boolean {
   return entry.type === 'bool' || entry.type === 'boolean';
 }
 
+function lastLogOf(item: PluginItem): string {
+  const logs = item.recentLogs || [];
+  return logs.length ? String(logs[logs.length - 1] || '') : '';
+}
+function isBadLog(text: string): boolean {
+  return /异常|失败|错误|未完成|error|exception|traceback/i.test(text);
+}
+
 function editableConfig(item: PluginItem): PluginConfigItem[] {
   return item.config.filter((entry) => !entry.secret);
 }
@@ -177,7 +185,7 @@ onMounted(() => {
       <div>
         <p class="eyebrow">插件系统</p>
         <h1>插件管理</h1>
-        <p>开关与非密钥配置会写入本机 plugins.json，运行中的旧版插件读取即时生效；密钥与插件代码加载仍由旧版运行时负责。</p>
+        <p>开关、参数和密钥都在这一页改，写进本机 plugins.json 后即时生效；卡片上会显示运行状态与最近动态/出错原因。</p>
       </div>
       <div class="plugins-actions">
         <span v-if="data" class="plugins-stamp">已启用 {{ data.onCount }} / {{ data.total }}</span>
@@ -187,7 +195,7 @@ onMounted(() => {
       </div>
     </header>
 
-    <p class="readonly-note">本页可切换开关、编辑非密钥配置；不读取密钥明文，也不会执行插件代码。</p>
+    <p class="readonly-note">本页可切换开关、编辑配置与密钥（密钥不回显明文、不外传）；本页不会执行插件代码，插件加载由运行时负责。</p>
 
     <p v-if="notice" class="plugin-notice" :class="{ failed: noticeError }">{{ notice }}</p>
 
@@ -264,7 +272,16 @@ onMounted(() => {
               {{ permission }}
             </span>
             <span v-if="!item.permissions.length" class="permission-tag">无额外权限</span>
+            <span v-if="item.on" class="permission-tag">
+              {{ item.loaded ? '运行中' : '已启用·待加载' }}
+            </span>
+            <span v-for="port in item.ports || []" :key="port" class="permission-tag">端口 {{ port }}</span>
           </div>
+
+          <p v-if="lastLogOf(item)" class="plugin-log" :class="{ bad: isBadLog(lastLogOf(item)) }">
+            <span class="plugin-log-tag">{{ isBadLog(lastLogOf(item)) ? '最近出错' : '最近动态' }}</span>
+            <span>{{ lastLogOf(item) }}</span>
+          </p>
 
           <details v-if="item.config.length" class="plugin-config">
             <summary>

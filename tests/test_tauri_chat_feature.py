@@ -157,6 +157,7 @@ def test_other_main_pages_use_star_journal_chapter_skin():
 def test_study_settings_only_has_study_preferences_and_journal_skin():
     """独立学习平台设置页：只留手账外观与数据备份，删掉模型/陪伴/权限/定时任务/文件搜索/更新/自启，手账风美化。"""
     src = (ROOT / "tauri" / "public" / "study-settings.js").read_text(encoding="utf-8")
+    css = (ROOT / "tauri" / "public" / "study-settings.css").read_text(encoding="utf-8")
     html = (ROOT / "tauri" / "public" / "legacy-study.html").read_text(encoding="utf-8")
     main = (ROOT / "tauri" / "public" / "study" / "main.js").read_text(encoding="utf-8")
 
@@ -175,8 +176,13 @@ def test_study_settings_only_has_study_preferences_and_journal_skin():
     # 手账本皮肤：叠纸纸面 / 胶带 / 鲸鱼徽章 / 手账印章 / 缎带标题（复用学习平台 .card .btn .tag）
     assert "ss-book" in src and 'class="tape ss-tape"' in src and "ss-seal" in src
     assert 'class="card ss-card"' in src and 'class="btn pri"' in src
-    assert "--paper-noise" in src and "--wave-svg" in src and 'data-theme="dark"' in src
-    assert "@keyframes ss-pop" in src and "prefers-reduced-motion" in src
+    # 设置页样式已外提到 study-settings.css，不再内联在 JS 里
+    assert "createElement('style')" not in src
+    assert "study-settings.css" in html and 'href="study-settings.css?v=1"' in html
+    assert "--paper-noise" in css and "--wave-svg" in css and 'data-theme="dark"' in css
+    assert "@keyframes ss-pop" in css and "prefers-reduced-motion" in css
+    assert ".ss-book" in css and ".ss-theme-opt" in css
     # 主题开关与左下角按钮统一走 __setStudyTheme，缓存版本号同步
     assert "window.__setStudyTheme" in main
-    assert "study-settings.js?v=4" in html and "study/main.js?v=28" in html
+    assert "study-settings.js?v=5" in html and "study/main.js?v=29" in html
+    assert "study.css?v=24" in html

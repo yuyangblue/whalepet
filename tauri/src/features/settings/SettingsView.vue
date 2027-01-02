@@ -3,6 +3,7 @@ import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { appVersion, getJson, postJson } from '../../shared/api';
 import { takeFeatureAnchor } from '../../shared/nav';
+import { setSoundEnabled, soundEnabled } from '../study/api';
 
 interface Msg { text: string; bad: boolean }
 
@@ -88,7 +89,7 @@ async function clearKey() {
 }
 
 /* ---------- 陪伴节奏 ---------- */
-const comp = reactive({ mode: 'normal', quietStart: '23:00', quietEnd: '07:00', greetMorning: true, greetNight: true });
+const comp = reactive({ enabled: true, mode: 'normal', quietStart: '23:00', quietEnd: '07:00', greetMorning: true, greetNight: true });
 const companionModes = [
   { id: 'quiet', label: '安静' },
   { id: 'normal', label: '普通' },
@@ -97,10 +98,11 @@ const companionModes = [
 async function loadCompanion() {
   try {
     const d = await getJson<{
-      ok: boolean; mode?: string; quietStart?: string; quietEnd?: string;
+      ok: boolean; enabled?: boolean; mode?: string; quietStart?: string; quietEnd?: string;
       greetMorning?: boolean; greetNight?: boolean;
     }>('/api/settings/companion');
     if (!d || !d.ok) return;
+    comp.enabled = d.enabled !== false;
     comp.mode = ['quiet', 'normal', 'active'].includes(String(d.mode)) ? String(d.mode) : 'normal';
     comp.quietStart = d.quietStart || '23:00';
     comp.quietEnd = d.quietEnd || '07:00';
@@ -124,6 +126,7 @@ function setCompanionMode(mode: string) {
 }
 function saveCompanionForm() {
   void saveCompanion({
+    enabled: comp.enabled,
     quietStart: comp.quietStart,
     quietEnd: comp.quietEnd,
     greetMorning: comp.greetMorning,
@@ -442,7 +445,14 @@ async function applyUpdate() {
   }
 }
 
-/* ---------- 其他：开机自启 ---------- */
+/* ---------- 其他：提示音 / 开机自启 ---------- */
+const soundOn = ref(true);
+function loadSound() {
+  soundOn.value = soundEnabled();
+}
+function saveSound() {
+  setSoundEnabled(soundOn.value);
+}
 const autoStart = ref(false);
 async function loadAutoStart() {
   try {
@@ -463,6 +473,7 @@ async function saveAutoStart() {
 const loadingAll = ref(false);
 async function reloadAll() {
   loadingAll.value = true;
+  loadSound();
   try {
     await Promise.all([
       loadModel(), loadCompanion(), loadChatOpts(), loadRest(), loadApproval(),
@@ -570,6 +581,12 @@ onUnmounted(() => {
             <h2>陪伴节奏</h2>
             <p>她多主动，以及什么时候安静下来。</p>
           </div>
+        </div>
+        <div class="st-checks" style="grid-template-columns: 1fr; margin-bottom: 10px">
+          <label class="st-check">
+            <input v-model="comp.enabled" type="checkbox" @change="saveCompanionForm" />
+            <span>主动找我<em>关掉后不再主动发早安/晚安、关心和陪聊，只回你的话</em></span>
+          </label>
         </div>
         <div class="st-seg" role="group" aria-label="陪伴模式">
           <button
@@ -784,13 +801,17 @@ onUnmounted(() => {
         <div class="panel-title">
           <div>
             <h2>其他</h2>
-            <p>开机后的启动方式。</p>
+            <p>开机自启和提示音。</p>
           </div>
         </div>
         <div class="st-checks" style="grid-template-columns: 1fr">
           <label class="st-check">
             <input v-model="autoStart" type="checkbox" @change="saveAutoStart" />
             <span>开机自启<em>登录 Windows 后自动在桌面叫出糯米</em></span>
+          </label>
+          <label class="st-check">
+            <input v-model="soundOn" type="checkbox" @change="saveSound" />
+            <span>提示音<em>专注开始/结束和提醒时播放提示音</em></span>
           </label>
         </div>
       </section>

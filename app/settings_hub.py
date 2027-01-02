@@ -281,6 +281,7 @@ class SettingsHub:
         cfg = data.get("companion") if isinstance(data.get("companion"), dict) else {}
         mode = cfg.get("mode") if cfg.get("mode") in ("active", "normal", "quiet") else "normal"
         return {
+            "enabled": cfg.get("enabled", True) is not False,
             "mode": mode,
             "quietStart": str(cfg.get("quietStart") or "23:00"),
             "quietEnd": str(cfg.get("quietEnd") or "07:00"),
@@ -297,7 +298,7 @@ class SettingsHub:
                 for key in ("quietStart", "quietEnd"):
                     if payload.get(key) is not None:
                         cfg[key] = str(payload[key])
-                for key in ("greetMorning", "greetNight"):
+                for key in ("greetMorning", "greetNight", "enabled"):
                     if key in payload:
                         cfg[key] = bool(payload[key])
                 data["companion"] = cfg

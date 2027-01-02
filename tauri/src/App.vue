@@ -40,16 +40,28 @@ async function openStudyPlatform() {
     // 打开学习平台失败静默
   }
 }
-const notifications = ref<Array<{ id: number; text: string; kind?: string }>>([]);
+interface MailBrief { from?: string; subject?: string }
+interface ToastItem { id: number; text: string; kind?: string; items?: MailBrief[] }
+const notifications = ref<ToastItem[]>([]);
 let healthTimer: ReturnType<typeof setInterval> | undefined;
 let unlistenNav: (() => void) | undefined;
 let unlistenAnchor: (() => void) | undefined;
 let unlistenEvents: (() => void) | undefined;
 let eventSeq = 0;
-const mailDetail = ref('');
-function openMail(n: { kind?: string; text: string }) {
+const mailDetail = ref<{ text: string; items: MailBrief[] } | null>(null);
+function dismissToast(id: number) {
+  notifications.value = notifications.value.filter((n) => n.id !== id);
+}
+function openMail(n: ToastItem) {
   if (n.kind !== 'mail') return;
-  mailDetail.value = n.text.replace(/^📧\s*糯米：/, '');
+  mailDetail.value = {
+    text: n.text.replace(/^📧\s*糯米：/, ''),
+    items: Array.isArray(n.items) ? n.items : [],
+  };
+  dismissToast(n.id);
+}
+function closeMail() {
+  mailDetail.value = null;
 }
 
 async function connectBackend() {
@@ -77,13 +89,14 @@ async function reconnectBackend() {
   await connectBackend();
 }
 
-function showToast(kind: string, text: string) {
+function showToast(kind: string, text: string, extra?: { items?: MailBrief[] }) {
   if (!text) return;
   const id = ++eventSeq;
-  notifications.value.push({ id, text, kind: kind || undefined });
-  window.setTimeout(() => {
-    notifications.value = notifications.value.filter((n) => n.id !== id);
-  }, kind === 'mail' ? 12000 : kind === 'bg' ? 9000 : 6000);
+  const items = Array.isArray(extra?.items) ? extra?.items : undefined;
+  notifications.value.push({ id, text, kind: kind || undefined, items });
+  // 邮件提醒不自动消失：留在右下角直到点开看详情或手动关闭
+  if (kind === 'mail') return;
+  window.setTimeout(() => dismissToast(id), kind === 'bg' ? 9000 : 6000);
 }
 
 onMounted(async () => {
@@ -95,9 +108,9 @@ onMounted(async () => {
   }
   await connectBackend();
   healthTimer = setInterval(() => void connectBackend(), 5000);
-  unlistenEvents = await listen<{ kind?: string; text?: string }>('agent-event', (event) => {
+  unlistenEvents = await listen<{ kind?: string; text?: string; items?: MailBrief[] }>('agent-event', (event) => {
     const payload = event.payload || {};
-    showToast(String(payload.kind || ''), String(payload.text || '').trim());
+    showToast(String(payload.kind || ''), String(payload.text || '').trim(), { items: payload.items });
   });
   unlistenNav = await listen<string>('navigate-feature', (event) => {
     const id = event.payload as FeatureId;
@@ -130,14 +143,37 @@ onUnmounted(() => {
 <template>
   <main class="shell star">
     <div class="app-toasts">
-      <div v-for="n in notifications" :key="n.id" class="app-toast" :class="[n.kind ? `k-${n.kind}` : '', { clickable: n.kind === 'mail' }]" @click="openMail(n)">{{ n.text }}</div>
+      <div
+        v-for="n in notifications"
+        :key="n.id"
+        class="app-toast"
+        :class="[n.kind ? `k-${n.kind}` : '', { clickable: n.kind === 'mail' }]"
+        @click="openMail(n)"
+      >
+        <span class="app-toast-text">{{ n.text }}</span>
+        <em v-if="n.kind === 'mail'" class="app-toast-hint">点开看详情</em>
+        <button
+          v-if="n.kind === 'mail'"
+          type="button"
+          class="app-toast-x"
+          aria-label="关闭邮件提醒"
+          title="关闭"
+          @click.stop="dismissToast(n.id)"
+        >×</button>
+      </div>
     </div>
-    <div v-if="mailDetail" class="mail-detail-mask" @click.self="mailDetail = ''">
-      <div class="mail-detail-card">
+    <div v-if="mailDetail" class="mail-detail-mask" @click.self="closeMail">
+      <div class="mail-detail-card" role="dialog" aria-label="邮件提醒">
         <h3>📧 邮件提醒</h3>
-        <p>{{ mailDetail }}</p>
+        <p class="mail-detail-text">{{ mailDetail.text }}</p>
+        <ul v-if="mailDetail.items.length" class="mail-detail-list">
+          <li v-for="(m, i) in mailDetail.items" :key="i">
+            <b>{{ m.subject || '(无主题)' }}</b>
+            <span>{{ m.from || '未知发件人' }}</span>
+          </li>
+        </ul>
         <div class="mail-detail-actions">
-          <button type="button" @click="mailDetail = ''">知道了</button>
+          <button type="button" @click="closeMail">知道了</button>
         </div>
       </div>
     </div>

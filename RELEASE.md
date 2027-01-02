@@ -9,7 +9,7 @@
 ## 0. 版本号与密钥
 
 - 版本号四处必须一致：`core/version.py`（`APP_VERSION`）、`tauri/package.json`、`tauri/src-tauri/tauri.conf.json`、`tauri/src-tauri/Cargo.toml`；`tests/test_tauri_version_baseline.py` 会校验。
-- **每次发版都必须递增版本号**（如 `0.2.0` → `0.2.1`）。更新器按版本号比较新旧，版本号不涨会导致「检查更新」永远显示已是最新。
+- **每次发版都必须递增版本号**（如 `0.2.1` → `0.2.2`）。更新器按版本号比较新旧，版本号不涨会导致「检查更新」永远显示已是最新。
 - 发布签名密钥（RSA-2048）：
   - 公钥内置在 `core/tauri_updater.py` 的 `UPDATE_PUBLIC_KEY_PEM`（入库）。
   - 私钥**不入库**，单独保管在仓库外，例如 `C:\Users\29469\开发\更新签名私钥\whalepet_release_private.pem`；丢失后旧版本客户端将无法验证后续清单，需要发版轮换公钥。
@@ -25,6 +25,7 @@
 uv run --python 3.13 --with pytest python -m pytest
 node --test "tests/js/**/*.test.js"
 cd tauri
+npm test
 npm run build
 ```
 
@@ -40,24 +41,24 @@ cd tauri
 npm run tauri build
 ```
 
-`build_sidecar.py` 会自动冒烟自检（就绪握手、`/api/study/health`、插件清单、桌宠动作清单）并打印 sidecar SHA-256；安装包产物在 `tauri/src-tauri/target/release/bundle/nsis/`（文件名随版本号变化，如 `糯米_0.2.0_x64-setup.exe`）。
+`build_sidecar.py` 会自动冒烟自检（就绪握手、`/api/study/health`、插件清单、桌宠动作清单）并打印 sidecar SHA-256；安装包产物在 `tauri/src-tauri/target/release/bundle/nsis/`（文件名随版本号变化，如 `糯米_0.2.1_x64-setup.exe`）。
 
 ---
 
 ## 3. 上传 GitHub Release
 
-GitHub Release 资产名**只支持 ASCII**：中文文件名会被接口静默剥离（例如 `糯米_0.2.0_x64-setup.exe` 变成 `_0.2.0_x64-setup.exe`），导致更新清单 URL 失效。上传前先把安装包复制成纯 ASCII 名称，例如 `whalepet_0.2.0_x64-setup.exe`。
+GitHub Release 资产名**只支持 ASCII**：中文文件名会被接口静默剥离（例如 `糯米_0.2.1_x64-setup.exe` 变成 `_0.2.1_x64-setup.exe`），导致更新清单 URL 失效。上传前先把安装包复制成纯 ASCII 名称，例如 `whalepet_0.2.1_x64-setup.exe`。
 
 ```powershell
-Copy-Item "tauri/src-tauri/target/release/bundle/nsis/糯米_0.2.0_x64-setup.exe" `
-  "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.0_x64-setup.exe"
-gh release create 0.2.0 "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.0_x64-setup.exe" `
+Copy-Item "tauri/src-tauri/target/release/bundle/nsis/糯米_0.2.1_x64-setup.exe" `
+  "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.1_x64-setup.exe"
+gh release create 0.2.1 "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.1_x64-setup.exe" `
   --repo yuyangblue/whalepet `
-  --title "0.2.0" `
+  --title "0.2.1" `
   --notes "本次版本更新说明"
 ```
 
-新版本用新 tag（如 `0.2.0`）新建 Release，旧版本资产保留用于回滚。上传后确认 Release tag、资产文件名与下载地址可访问，且下载文件 SHA-256 与本地安装包一致。
+新版本用新 tag（如 `0.2.1`）新建 Release，旧版本资产保留用于回滚。上传后确认 Release tag、资产文件名与下载地址可访问，且下载文件 SHA-256 与本地安装包一致。
 
 ---
 
@@ -67,9 +68,9 @@ gh release create 0.2.0 "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2
 
 ```powershell
 python sign_release.py `
-  --pkg "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.0_x64-setup.exe" `
-  --version 0.2.0 `
-  --url "https://github.com/yuyangblue/whalepet/releases/download/0.2.0/whalepet_0.2.0_x64-setup.exe" `
+  --pkg "tauri/src-tauri/target/release/bundle/nsis/whalepet_0.2.1_x64-setup.exe" `
+  --version 0.2.1 `
+  --url "https://github.com/yuyangblue/whalepet/releases/download/0.2.1/whalepet_0.2.1_x64-setup.exe" `
   --notes "一句话更新说明" `
   --changelog "第一条更新点" --changelog "第二条更新点" `
   --key "C:\Users\29469\开发\更新签名私钥\whalepet_release_private.pem" `
@@ -81,9 +82,9 @@ python sign_release.py --verify tauri-latest.json
 
 ```json
 {
-  "tauriVersion": "0.2.0",
-  "version": "0.2.0",
-  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.0/whalepet_0.2.0_x64-setup.exe",
+  "tauriVersion": "0.2.1",
+  "version": "0.2.1",
+  "url": "https://github.com/yuyangblue/whalepet/releases/download/0.2.1/whalepet_0.2.1_x64-setup.exe",
   "sha256": "<真实 SHA-256>",
   "size": 12345678,
   "notes": "一句话更新说明",
@@ -96,7 +97,7 @@ python sign_release.py --verify tauri-latest.json
 - 远程清单必须带有效签名，客户端 `core/tauri_updater.py` 验签通过才会采用；本地文件（`file:` 或盘符路径）用于离线/测试可免签。
 - 已有清单只补/重签时：`python sign_release.py --manifest tauri-latest.json --key <私钥路径>`。
 
-提交并推送清单后再发版；标签如 `0.2.0` / `v0.2.0` 指向同一提交。
+提交并推送清单后再发版；标签如 `0.2.1` / `v0.2.1` 指向同一提交。
 
 ---
 

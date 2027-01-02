@@ -165,11 +165,51 @@
 
 /* 提醒 toast 醒目化 */
 .shell.star .app-toast.k-mail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 32px 10px 14px;
   background: linear-gradient(135deg, #fff3d2, #fce4e9);
   border: 1.5px solid var(--coral);
   color: var(--ink);
   box-shadow: var(--shadow-sticker), 0 0 0 3px rgba(229, 138, 156, 0.2);
   font-weight: 600;
+  line-height: 1.55;
+  pointer-events: auto;
+}
+.shell.star .app-toast.k-mail .app-toast-text {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.shell.star .app-toast.k-mail .app-toast-hint {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--coral-deep);
+  letter-spacing: 0.3px;
+}
+.shell.star .app-toast.k-mail .app-toast-x {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.66);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.shell.star .app-toast.k-mail .app-toast-x:hover {
+  background: var(--coral);
+  color: #fff;
 }
 .shell.star .app-toast.k-bg {
   background: var(--paper-2);
@@ -208,6 +248,36 @@
   font-size: 13.5px;
   line-height: 1.7;
   white-space: pre-wrap;
+}
+.shell.star .mail-detail-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.shell.star .mail-detail-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 11px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 12px 11px 13px 10px;
+  background: var(--paper-3);
+}
+.shell.star .mail-detail-list b {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+  word-break: break-word;
+}
+.shell.star .mail-detail-list span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  word-break: break-all;
 }
 .shell.star .mail-detail-actions {
   text-align: right;

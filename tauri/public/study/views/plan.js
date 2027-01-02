@@ -76,7 +76,30 @@ let PLAN_DATE = '';       // 学习计划日期筛选，空=全部
     if (PLAN_SUBJECT && subjects.indexOf(PLAN_SUBJECT) < 0) PLAN_SUBJECT = '';
     const filtered = planFilterItems(active, PLAN_SUBJECT, PLAN_DATE);
     const filtering = !!(PLAN_SUBJECT || PLAN_DATE);
-    let html = `<div class="card"><h2>今日该过 <span class="hint">${rp.dueCount} 条到期${rp.overdueCount ? ' · ' + rp.overdueCount + ' 条逾期' : ''}，点圆圈标完成</span></h2>`;
+    // 新用户向导：整本手账还是空的时候，先给一条「今天从哪开始」的小路，避免一进来只看到密集的列表
+    const fresh = !items.length && !(S.todos || []).length && !(S.checkinTasks || []).length
+      && !(S.mistakes || []).length && !(S.courses || []).length && !(S.goals || []).length;
+    let html = '';
+    if (fresh) {
+      const steps = [
+        ['todo', 'todo', '加一件今天要做的事', '待办会同步到桌宠和小蓝单，到点提醒你'],
+        ['checkin', 'stamp', '建一个想坚持的小习惯', '每天点一下，连续天数会记在这本手账里'],
+        ['plan', 'course', '把课表填好', '填好第 1 周日期后会按周提醒下一节课'],
+        ['mistake', 'starfish', '记下第一道错题', '到期自动翻出来复习，不再错第二次']
+      ];
+      html += `<div class="card guide-card"><h2>第一次翻开手账？<span class="hint">先做一件小事就算开始</span></h2>
+        <p class="guide-lead">星海手账和桌宠、小蓝单共用同一份学习数据；下面四步挑一个顺手的先做，其他随时可以补。</p>
+        <div class="guide-steps">${steps.map(([v, ic, t, sub], i) =>
+          `<button type="button" class="guide-step" data-guide-go="${v}">
+            <span class="guide-no">${i + 1}</span>
+            <span class="guide-ico">${ICON(ic)}</span>
+            <b>${t}</b>
+            <small>${sub}</small>
+          </button>`).join('')}</div>
+        <p class="guide-foot">${ICON('sparkle', 'ico-sm')} 也可以先什么都不填，直接点左侧「专注与统计」开始 25 分钟专注。</p>
+      </div>`;
+    }
+    html += `<div class="card"><h2>今日该过 <span class="hint">${rp.dueCount} 条到期${rp.overdueCount ? ' · ' + rp.overdueCount + ' 条逾期' : ''}，点圆圈标完成</span></h2>`;
     if (!rp.due || !rp.due.length) html += emptyHtml('今天没有到期的复习，先排点计划吧', '喝口水，或者翻开下面的计划便签');
     else html += rp.due.map(r => itemRow(r, 'review')).join('');
     html += `</div>`;
@@ -109,6 +132,7 @@ let PLAN_DATE = '';       // 学习计划日期筛选，空=全部
     html += `</div>`;
     $('#view').innerHTML = html;
 
+    $$('.guide-step').forEach(b => { b.onclick = () => switchView(b.dataset.guideGo); });
     $('#rp-goto-history').onclick = () => switchView('history');
     $('#rp-add').onclick = () => reviewForm(null, today);
     $('#rp-ai').onclick = aiReviewForm;

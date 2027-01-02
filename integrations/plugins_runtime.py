@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 import traceback
+from collections import deque
 from pathlib import Path
 
 from core import dpapi
@@ -52,8 +54,12 @@ def create_plugin_host(app_dir, event_bus=None, ready_plugins=None, on_qq_messag
                 pass
         return None
 
+    log_tail = deque(maxlen=120)
+
     def _log(_msg):
-        return None
+        text = " ".join(str(_msg or "").split())
+        if text:
+            log_tail.append({"at": int(time.time()), "msg": text[:400]})
 
     host = plugins.PluginHost(
         [str(BASE / "plugins")],
@@ -64,6 +70,8 @@ def create_plugin_host(app_dir, event_bus=None, ready_plugins=None, on_qq_messag
         dpapi_protect=dpapi.protect,
         dpapi_unprotect=dpapi.unprotect,
     )
+    # 插件运行日志给插件页展示（最近错误/动态），避免出错只沉在日志文件里
+    host.log_tail = log_tail
     _owner = str(os.environ.get("WHALEPET_RUNTIME_OWNER") or "").strip().lower()
 
     def _load_gate(pid):
