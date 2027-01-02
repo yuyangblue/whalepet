@@ -90,3 +90,25 @@ def test_checkin_plugin_tools_run_directly_others_need_approve(tmp_path):
     other = runner.run("px_other_tool", {})
     assert other["ok"] is False and other["need_approve"] is True
     assert [c[0] for c in host.calls] == ["px_ai_checkin_last", "px_ai_checkin_run"]
+
+
+def test_pet_only_gets_readonly_checkin_plan_tools(tmp_path):
+    """按计划打卡（订计划/勾步骤）只给外部 AI；桌宠内置只给只读查询工具。"""
+    runner = agent_tools.ToolRunner(tmp_path, "tok")
+    names = [s["function"]["name"] for s in runner.specs()]
+    assert "checkin_list" in names and "checkin_detail" in names
+    assert "checkin_plan" not in names and "checkin_step" not in names
+    for bad in ("checkin_plan", "checkin_step"):
+        res = runner.run(bad, {"id": "x", "plan": ["a"]})
+        assert res["ok"] is False and "未知工具" in res["summary"]
+
+    calls = []
+    runner._study = lambda path, query=None: (calls.append((path, query)), {"ok": True})[1]
+    assert runner.run("checkin_detail", {"keyword": "背单词"})["ok"] is True
+    assert calls[-1] == ("/api/study/checkin/detail", {"keyword": "背单词"})
+    assert runner.run("checkin_list", {})["ok"] is True
+    assert calls[-1][0] == "/api/study/checkin"
+
+    spec = next(s for s in agent_tools.TOOL_SPECS if s["function"]["name"] == "checkin_list")
+    desc = spec["function"]["description"]
+    assert "只读查询" in desc and "计划步骤" in desc

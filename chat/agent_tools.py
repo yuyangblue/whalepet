@@ -75,7 +75,8 @@ def _strip_html(text):
 TOOL_SPECS = [
     {"type": "function", "function": {"name": "todo_list", "description": "查看待办。用户问「我还有什么事/今天要做什么」时用。", "parameters": {"type": "object", "properties": {"scope": {"type": "string", "enum": ["today", "undone", "all"], "description": "today 只看今天，undone 看所有没做完的，all 看全部"}}}}},
     {"type": "function", "function": {"name": "day_brief", "description": "汇总今天：待办、倒数日、课表、打卡完成情况。用户问今天安排时先调这个。", "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {"name": "checkin_list", "description": "看有哪些打卡任务、今天打卡了没有。", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "checkin_list", "description": "看有哪些打卡任务、今天打卡了没有，以及订好的计划步骤和今天做到哪一步（只读查询）。", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "checkin_detail", "description": "看某个打卡任务的详情：要求、提醒时间、连续/累计天数、订好的计划步骤和每天的步骤完成进度、历史记录（只读查询）。", "parameters": {"type": "object", "properties": {"id": {"type": "string", "description": "打卡任务 id，可空"}, "keyword": {"type": "string", "description": "打卡任务名字/关键词，可空"}}}}},
     {"type": "function", "function": {"name": "goal_list", "description": "看现在有哪些目标、各自进展到哪。", "parameters": {"type": "object", "properties": {"status": {"type": "string", "enum": ["active", "done", "all"]}}}}},
     {"type": "function", "function": {"name": "mistake_list", "description": "看错题/需要复习的题。", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "course_list", "description": "看课表/课程。", "parameters": {"type": "object", "properties": {}}}},
@@ -366,6 +367,13 @@ class ToolRunner:
                 return self._study("/api/study/today")
             if name == "checkin_list":
                 return self._study("/api/study/checkin")
+            if name == "checkin_detail":
+                query = {}
+                if str(args.get("id") or "").strip():
+                    query["id"] = str(args.get("id")).strip()
+                elif str(args.get("keyword") or "").strip():
+                    query["keyword"] = str(args.get("keyword")).strip()
+                return self._study("/api/study/checkin/detail", query)
             if name == "goal_list":
                 return self._study("/api/study/goal", {"status": args.get("status") or "active"})
             if name == "mistake_list":
