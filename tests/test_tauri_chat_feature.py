@@ -85,4 +85,17 @@ def test_standalone_study_checkin_uses_plan_timeline_page():
     assert "checkin_update" in js
     assert ".ck2-line" in css and "@keyframes ck2-drop" in css and ".ck2-scroll" in css
     assert "prefers-reduced-motion" in css
-    assert "checkin.js?v=21" in main
+    assert "checkin.js?v=22" in main
+
+
+def test_study_platform_add_forms_collapsed_by_default():
+    """独立学习平台：新增打卡习惯 / 记一条错题或疑惑 / 加课程三张表单卡默认折叠，点标题展开。"""
+    css = (ROOT / "tauri" / "public" / "study.css").read_text(encoding="utf-8")
+    assert ".card.fold-card:not(.open) > .fold-body{display:none}" in css
+    assert "fold-mark" in css and "fold-in" in css and "prefers-reduced-motion" in css
+    for rel, flag in (("views/checkin.js", "addOpen"), ("views/mistake.js", "MK_ADD_OPEN"), ("views/course.js", "ADD_OPEN")):
+        src = (ROOT / "tauri" / "public" / "study" / rel).read_text(encoding="utf-8")
+        assert f"let {flag} = false" in src, rel
+        assert "fold-card" in src and "fold-head" in src and "fold-mark" in src and "fold-body" in src, rel
+        assert "Enter" in src and "toggleFold" in src, rel
+    assert "新增打卡习惯" in (ROOT / "tauri" / "public" / "study" / "views" / "checkin.js").read_text(encoding="utf-8")

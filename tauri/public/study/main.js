@@ -7,11 +7,11 @@ import { registerView, render, switchView } from './router.js';
 import { renderReview } from './views/plan.js?v=21';
 import { renderCalendarBoard } from './views/calendar.js';
 import { renderTodo } from './views/todo.js';
-import { renderCheckin } from './views/checkin.js?v=21';
+import { renderCheckin } from './views/checkin.js?v=22';
 import { renderHistory } from './views/history.js?v=1';
-import { renderMistake } from './views/mistake.js?v=2';
+import { renderMistake } from './views/mistake.js?v=3';
 import { renderFocus, updateFocusCountdown } from './views/focus.js';
-import { renderPlan } from './views/course.js';
+import { renderPlan } from './views/course.js?v=2';
 import { renderAI } from './views/ai.js';
 
 registerView('review', renderReview);

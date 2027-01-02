@@ -10,6 +10,7 @@ let MK_KIND = '';     // ''=全部, mistake=错题, doubt=疑惑
 let MK_CATEGORY = ''; // 分类筛选
 let MK_TAG = '';      // 标签筛选
 let MK_ADD_KIND = 'mistake';
+let MK_ADD_OPEN = false;
 const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', '记忆', '其他'];
 
   function mkCatOptions(selected) {
@@ -37,7 +38,8 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
       && (!MK_TAG || mistakeTags(m).indexOf(MK_TAG) >= 0));
     const addDoubt = MK_ADD_KIND === 'doubt';
     const filtering = !!(MK_KIND || SUBJECT || MK_CATEGORY || MK_TAG);
-    let html = `<div class="card"><h2>记一条错题或疑惑</h2>
+    let html = `<div class="card fold-card${MK_ADD_OPEN ? ' open' : ''}"><h2 class="fold-head" role="button" tabindex="0" aria-expanded="${MK_ADD_OPEN}">记一条错题或疑惑<span class="fold-mark"><i>›</i>${MK_ADD_OPEN ? '收起' : '展开'}</span></h2>
+      <div class="fold-body">
       <div class="row"><span class="chips" style="margin:0"><span class="chip${!addDoubt ? ' on' : ''}" data-add-kind="mistake">错题</span><span class="chip${addDoubt ? ' on' : ''}" data-add-kind="doubt">疑惑</span></span>
         <input id="mk-subject" style="width:120px" placeholder="科目"><input id="mk-text" class="grow" placeholder="${addDoubt ? '哪里没弄懂/卡在哪' : '题目/错在哪'}"><button class="btn pri" id="mk-add">${ICON('starfish')}记下</button></div>
       <div class="row" style="margin-top:8px">
@@ -46,7 +48,7 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
         <datalist id="mk-cat-list">${mkCatOptions('')}</datalist>
         <input id="mk-tags" style="width:230px" placeholder="标签，逗号分隔（如 极限,易错）">
       </div>
-      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}填了分类/标签后可按它们筛选，点条目可看详情、编辑。内容支持 Markdown（**粗体**、行内代码、- 列表），多行可在详情编辑里写。</div></div>`;
+      <div class="muted" style="margin-top:6px">${addDoubt ? '疑惑也按 1/3/7/15/30 天提醒回看，弄懂一遍推一档。' : '错题按 1/3/7/15/30 天提醒复习，过一遍推一档。'}填了分类/标签后可按它们筛选，点条目可看详情、编辑。内容支持 Markdown（**粗体**、行内代码、- 列表），多行可在详情编辑里写。</div></div></div>`;
     html += `<div class="card"><h2>错题与疑惑 <span class="hint">${nMis} 道错题 · ${nDou} 条疑惑在复习 · ${nArch} 道已记住${filtering ? ' · 当前筛出 ' + list.length + ' 条' : ''}</span></h2>
       <div class="chips"><span class="chip${!MK_KIND ? ' on' : ''}" data-kind="">全部</span><span class="chip${MK_KIND === 'mistake' ? ' on' : ''}" data-kind="mistake">错题 ${nMis}</span><span class="chip${MK_KIND === 'doubt' ? ' on' : ''}" data-kind="doubt">疑惑 ${nDou}</span></div>
       <div class="chips" style="margin-top:0"><span class="muted mk-filter-lb">科目</span><span class="chip${!SUBJECT ? ' on' : ''}" data-sub="">全部</span>${subjects.map(s =>
@@ -74,6 +76,12 @@ const MK_CATEGORY_DEFAULTS = ['概念', '计算', '审题', '思路', '公式', 
     }).join('') : emptyHtml(all.length ? (filtering ? '这个筛选下还没有记录' : '还没有错题或疑惑') : '还没有错题或疑惑', '把错过的小海星收进收藏卡里吧');
     html += `</div>`;
     $('#view').innerHTML = html;
+    const mkFold = $('#view .fold-head');
+    if (mkFold) {
+      const toggleFold = () => { MK_ADD_OPEN = !MK_ADD_OPEN; renderMistake(); };
+      mkFold.onclick = toggleFold;
+      mkFold.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } };
+    }
     $$('.chip[data-add-kind]').forEach(c => c.onclick = () => {
       MK_ADD_KIND = c.dataset.addKind === 'doubt' ? 'doubt' : 'mistake';
       const doubt = MK_ADD_KIND === 'doubt';

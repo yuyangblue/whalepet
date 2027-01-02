@@ -6,6 +6,7 @@ import { toast, modal, closeModal } from '../ui.js';
 import { switchView } from '../router.js';
 
 let detailId = '';
+let addOpen = false;
 let editingPlan = false;
 let planDraft = [];
 let scrollToCur = false;
@@ -381,12 +382,13 @@ function renderCheckinList() {
     const d = new Date(today + 'T00:00:00'); d.setDate(d.getDate() - i);
     last7.push({ k: ymd(d), lb: WD[(d.getDay() + 6) % 7], today: i === 0 });
   }
-  let html = `<div class="card"><h2>新增打卡习惯</h2>
+  let html = `<div class="card fold-card${addOpen ? ' open' : ''}"><h2 class="fold-head" role="button" tabindex="0" aria-expanded="${addOpen}">新增打卡习惯<span class="fold-mark"><i>›</i>${addOpen ? '收起' : '展开'}</span></h2>
+    <div class="fold-body">
     <div class="row"><input id="ck-name" class="grow" placeholder="如 每天背单词"><button class="btn pri" id="ck-add">${ICON('plus')}添加</button></div>
     <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
       <input id="ck-detail" class="grow" placeholder="详情说明（可选），如：背 50 个新词 + 复习旧词" style="min-width:200px">
       <label class="muted" style="font-size:12.5px">提醒</label><input id="ck-remind" type="time" title="每日提醒时间（可选，留空不提醒）">
-    </div></div>`;
+    </div></div></div>`;
   html += `<div class="card"><h2>每日打卡 <span class="hint">${cksDone}/${cks.length} 今天已打 · 点打卡名进入专属打卡页，按计划一步步来</span></h2>
     <div class="ck-hero">
       <div class="ck-ring" style="--pct:${ckPct}%"><div class="ck-ring-in">${ICON('whale')}<b>${cksDone}/${cks.length}</b><span>今日完成</span></div></div>
@@ -421,6 +423,12 @@ function renderCheckinList() {
     : emptyHtml('还没有打卡习惯，上面加一个', '从早睡、背单词或喝水开始');
   html += `</div>`;
   $('#view').innerHTML = html;
+  const ckFold = $('#view .fold-head');
+  if (ckFold) {
+    const toggleFold = () => { addOpen = !addOpen; renderCheckin(); };
+    ckFold.onclick = toggleFold;
+    ckFold.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } };
+  }
   $('#ck-add').onclick = async () => {
     const name = $('#ck-name').value.trim();
     if (!name) return;

@@ -7,6 +7,7 @@ import { apply, refresh } from '../api.js';
 import { toast, formModal } from '../ui.js';
 
 let PLAN_WEEK = null; // 课表查看第几周；null=跟随当前周
+let ADD_OPEN = false; // 加课程/倒数日默认折叠
 
 /* v280：课表周网格（#5）。列按周日..周六排，行是 1–13 节，课程按实际节次跨行显示。
    节次优先读导入数据里的 periodText/period，其次按起止时间就近对齐。 */
@@ -131,11 +132,12 @@ function coGridHtml(activeCourses, courses, week1, viewWeek, today) {
       && (viewWeek == null || courseActiveInWeek(c, viewWeek)));
     const tbaCourses = courses.filter(c => c.tba || !c.start);
     const term = String(S.term || '');
-    let html = `<div class="card"><h2>加课程 / 倒数日</h2>
+    let html = `<div class="card fold-card${ADD_OPEN ? ' open' : ''}"><h2 class="fold-head" role="button" tabindex="0" aria-expanded="${ADD_OPEN}">加课程 / 倒数日<span class="fold-mark"><i>›</i>${ADD_OPEN ? '收起' : '展开'}</span></h2>
+      <div class="fold-body">
       <div class="row"><input id="co-name" style="width:150px" placeholder="课程名"><select id="co-day" style="width:90px">${WD.map((w, i) => `<option value="${i + 1}">周${w}</option>`).join('')}</select>
       <input id="co-start" type="time" style="width:110px"><input id="co-weeks" style="width:160px" placeholder="1-8周（留空=每周）"><input id="co-place" style="width:120px" placeholder="地点"><button class="btn pri" id="co-add">加课</button></div>
       <div class="muted" style="margin-top:6px">周次可填「1-8周」「1-4周,6-8周」「1-8周(单)」或「每周」；导入的教务课程会保留各自实际周次。</div>
-      <div class="row" style="margin-top:8px"><input id="du-name" style="width:180px" placeholder="倒数日事件"><input id="du-date" type="date" style="width:150px"><button class="btn" id="du-add">加倒数日</button></div></div>`;
+      <div class="row" style="margin-top:8px"><input id="du-name" style="width:180px" placeholder="倒数日事件"><input id="du-date" type="date" style="width:150px"><button class="btn" id="du-add">加倒数日</button></div></div></div>`;
     html += `<div class="card"><h2>课表${viewWeek != null ? ' · 第 ' + viewWeek + ' 周' : ''} <span class="hint">${term ? esc(term) + ' · ' : ''}${viewWeek != null ? (viewWeek === curWeek ? '本周' : '查看周次') + ' ' : ''}${activeCourses.length} 门${tbaCourses.length ? ' · 另 ' + tbaCourses.length + ' 门待安排' : ''}</span></h2>`;
     if (week1) {
       html += `<div class="row co-weekbar"><button class="btn sm" id="co-prev"${viewWeek <= 1 ? ' disabled' : ''}>${ICON('chev-left')}上一周</button>
@@ -172,6 +174,12 @@ function coGridHtml(activeCourses, courses, week1, viewWeek, today) {
       : emptyHtml('没有倒数日', '放一只漂流瓶，记住重要日子');
     html += `</div>`;
     $('#view').innerHTML = html;
+    const coFold = $('#view .fold-head');
+    if (coFold) {
+      const toggleFold = () => { ADD_OPEN = !ADD_OPEN; renderPlan(); };
+      coFold.onclick = toggleFold;
+      coFold.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } };
+    }
     $('#co-add').onclick = async () => {
       const name = $('#co-name').value.trim(), day = Number($('#co-day').value),
         start = $('#co-start').value, place = $('#co-place').value.trim();

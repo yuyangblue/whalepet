@@ -2,7 +2,7 @@
   "tauriVersion": "0.1.0",
   "version": "0.1.0",
   "url": "https://github.com/yuyangblue/whalepet/releases/download/0.1.0/whalepet_0.1.0_x64-setup.exe",
-  "sha256": "81923f0b3c287a984732a964d3efaff893d485afa51030bedefe66a7ec1d0f38",
-  "size": 15226138,
-  "notes": "聊天页改成学习平台同款版式（study-head+统计卡+纸卡面板）；独立学习平台打卡页同步新的按计划时间线打卡页；桌宠只保留打卡查询工具；外部 AI 可订计划/勾步骤"
+  "sha256": "835274853f57923fce0495ae9af5e4b7f9d5c07a9049a59a092e6fae9020310f",
+  "size": 15225581,
+  "notes": "学习平台新增打卡/错题/加课程表单默认折叠；聊天页学习平台版式；独立学习平台打卡时间线页；桌宠只保留打卡查询工具"
 }
