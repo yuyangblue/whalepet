@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { checkinMark, checkinPlan, checkinStep } from '../study/api';
+import { checkinMark, checkinPlan, checkinStep, checkinUpdate } from '../study/api';
 
 const props = defineProps<{ task: Record<string, unknown> }>();
 const emit = defineEmits<{ (e: 'back'): void; (e: 'changed'): void }>();
@@ -117,7 +117,12 @@ async function saveNote() {
   msg.value = '';
   try {
     const text = noteDraft.value.trim() || '';
-    const res = await checkinMark(taskId.value, undefined, { note: text, done: true });
+    const res =
+      !todayDone.value && !steps.value.length
+        ? // 没有计划也没打卡：这是「完成打卡」按钮
+          await checkinMark(taskId.value, undefined, { note: text, done: true })
+        : // 已有计划或今天已打卡：只保存今日记录，不动打卡/步骤状态
+          await checkinUpdate(taskId.value, { date: today.value, note: text });
     if (res && res.ok === false) {
       err.value = String(res.err || res.summary || '保存失败');
       return;

@@ -117,6 +117,11 @@ const todayLabel = computed(() => {
   const d = new Date();
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 });
+const todayCount = computed(() => {
+  const d = new Date();
+  const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return messages.value.filter((m) => String(m.at || '').slice(0, 10) === k).length;
+});
 const nextClass = computed<{ name: string; meta: string } | null>(() => {
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -450,23 +455,42 @@ onMounted(() => {
 <template>
   <article class="feature-page chat-page">
     <div class="chat-main">
-    <header class="chat-head">
-      <div class="chat-head-title">
-        <img class="chat-head-ico" src="/icon-whale.png" alt="" />
-        <div>
-          <p class="eyebrow">聊天与记忆</p>
-          <h1>对话记录</h1>
-        </div>
+    <header class="study-head">
+      <div>
+        <p class="eyebrow">聊天与记忆</p>
+        <h1>对话记录</h1>
+        <p>和糯米聊过的内容、工具确认与今日安排都收在这里；发消息、搜记录、改重发。</p>
       </div>
-      <div class="chat-tools">
-        <span class="chat-total">共 {{ total }} 条</span>
-        <select v-model="modelName" class="chat-model" title="切换模型" @change="applyModel">
-          <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
-        </select>
+      <div class="study-actions">
+        <span class="study-stamp">共 {{ total }} 条</span>
+        <button type="button" :disabled="loading" @click="loadInitial(true)">{{ loading ? '刷新中…' : '刷新' }}</button>
       </div>
     </header>
 
-    <section class="chat-toolbar">
+    <section class="study-summary chat-summary" aria-label="聊天概况">
+      <article class="study-stat">
+        <span>全部消息</span>
+        <strong>{{ total }}</strong>
+        <small>和糯米的对话</small>
+      </article>
+      <article class="study-stat">
+        <span>今日消息</span>
+        <strong>{{ todayCount }}</strong>
+        <small>{{ todayLabel }}</small>
+      </article>
+      <article class="study-stat" :class="{ warn: approvals.length > 0 }">
+        <span>待确认</span>
+        <strong>{{ approvals.length }}</strong>
+        <small>{{ approvals.length ? '需要你点允许' : '没有待确认' }}</small>
+      </article>
+      <article class="study-stat">
+        <span>当前模型</span>
+        <strong class="chat-stat-model">{{ modelName || '未设置' }}</strong>
+        <small>可在对话面板切换</small>
+      </article>
+    </section>
+
+    <section class="panel chat-toolbar">
       <div class="chat-search">
         <svg class="chat-search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="6.5" />
@@ -499,6 +523,15 @@ onMounted(() => {
     </section>
 
     <section v-else class="panel chat-panel">
+      <div class="panel-title">
+        <div>
+          <h2>最近对话</h2>
+          <p>按天分组保存；Enter 发送，Shift+Enter 换行</p>
+        </div>
+        <select v-model="modelName" class="chat-model" title="切换模型" @change="applyModel">
+          <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
+        </select>
+      </div>
       <div ref="logRef" class="chat-log">
         <button
           v-if="!searchingNow && hasMore"
@@ -579,7 +612,13 @@ onMounted(() => {
       </p>
     </section>
 
-    <section v-if="approvals.length || applyNotice" class="chat-approve">
+    <section v-if="approvals.length || applyNotice" class="panel chat-approve">
+      <div class="panel-title">
+        <div>
+          <h2>待确认操作</h2>
+          <p>糯米想替你执行的写入，点允许后才会真正保存。</p>
+        </div>
+      </div>
       <p v-if="applyNotice" class="chat-approve-notice">{{ applyNotice }}</p>
       <div v-for="(item, index) in approvals" :key="index" class="chat-approve-item">
         <span class="chat-approve-text">{{ item.summary || item.tool }}</span>
@@ -630,9 +669,12 @@ onMounted(() => {
     </div>
 
     <aside class="chat-aside">
-      <div class="aside-head">
-        <span>今日安排</span>
-        <small>{{ todayLabel }}</small>
+      <section class="panel chat-aside-panel">
+      <div class="panel-title">
+        <div>
+          <h2>今日安排</h2>
+          <p>{{ todayLabel }}</p>
+        </div>
       </div>
 
       <button type="button" class="aside-card aside-course" title="打开完整课表" @click="openTimetable">
@@ -667,6 +709,7 @@ onMounted(() => {
       </div>
 
       <button type="button" class="aside-all" @click="openStudy">查看完整学习平台 ›</button>
+      </section>
     </aside>
   </article>
 </template>
@@ -709,14 +752,20 @@ onMounted(() => {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border-radius: 18px;
-  background: var(--paper-2, #fffaf0);
-  border: 2px solid var(--paper, #f3e6cf);
-  box-shadow: var(--shadow-paper, 0 8px 20px rgba(60, 40, 20, 0.12));
-  color: var(--ink, #4a3f2f);
+  gap: 12px;
+  color: var(--ink, #22335c);
   font-size: 12.5px;
+}
+.chat-aside-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chat-stat-model {
+  font-family: var(--font-round, inherit) !important;
+  font-size: 16px !important;
+  line-height: 1.35 !important;
+  word-break: break-all;
 }
 .aside-head {
   display: flex;

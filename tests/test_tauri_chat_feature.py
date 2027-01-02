@@ -51,3 +51,38 @@ def test_sidecar_bundles_chat_reader():
     assert '"chat.chat_hub"' in spec and '"chat.chat_store"' in spec
     assert '"chat.chat_send_hub"' in spec and '"core.dpapi"' in spec and '"core.file_lock"' in spec
     assert "api_prefixes" in server
+
+
+def test_chat_page_style_matches_study_platform():
+    """聊天页版式改成学习平台同款：study-head 头部、统计卡、带标题的纸卡 panel、右侧今日安排纸卡。"""
+    view = (ROOT / "tauri" / "src" / "features" / "chat" / "ChatView.vue").read_text(encoding="utf-8")
+    css = (ROOT / "tauri" / "src" / "shared" / "star-chat.css").read_text(encoding="utf-8")
+
+    assert 'class="study-head"' in view and "study-actions" in view and "study-stamp" in view
+    assert 'class="study-summary chat-summary"' in view and 'class="study-stat"' in view
+    assert "todayCount" in view and "今日消息" in view and "待确认" in view and "当前模型" in view
+    assert 'class="panel chat-panel"' in view and 'class="panel-title"' in view and "最近对话" in view
+    assert 'class="panel chat-toolbar"' in view
+    assert 'class="panel chat-aside-panel"' in view and "今日安排" in view
+    assert "chat-head-title" not in view and "chat-head-ico" not in view
+    # 星海聊天样式：面板/输入区改为学习平台同款纸卡，不再用玻璃/星点背景
+    assert ".shell.star .chat-page .chat-panel" in css and "backdrop-filter: none" in css
+    assert "radial-gradient(120% 70%" not in css
+    assert "height: calc(100vh - 455px)" in css
+
+
+def test_standalone_study_checkin_uses_plan_timeline_page():
+    """独立学习平台的打卡页也要有新的按计划时间线详情页。"""
+    js = (ROOT / "tauri" / "public" / "study" / "views" / "checkin.js").read_text(encoding="utf-8")
+    css = (ROOT / "tauri" / "public" / "study.css").read_text(encoding="utf-8")
+    main = (ROOT / "tauri" / "public" / "study" / "main.js").read_text(encoding="utf-8")
+
+    assert "openPlanPage" in js and "renderCheckinPage" in js and "editingPlan" in js
+    assert "ck2-timeline" in js and "ck2-line" in js and "ck2-flow" in js and "ck2-node" in js
+    assert "checkin_plan" in js and "checkin_step" in js
+    assert "保存今日记录" in js and "撤销今日打卡" in js and "订计划" in js and "顺着计划" in js
+    # 保存记录用 checkin_update，不动步骤/打卡状态
+    assert "checkin_update" in js
+    assert ".ck2-line" in css and "@keyframes ck2-drop" in css and ".ck2-scroll" in css
+    assert "prefers-reduced-motion" in css
+    assert "checkin.js?v=21" in main

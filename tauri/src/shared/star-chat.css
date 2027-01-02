@@ -41,24 +41,34 @@
   font-size: 11px;
 }
 
-/* ---------- 搜索栏 ---------- */
-.shell.star .chat-toolbar {
-  margin-bottom: 10px;
+/* ---------- 搜索栏（学习平台同款纸卡） ---------- */
+.shell.star .chat-page .chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+}
+.shell.star .chat-summary {
+  margin-bottom: 12px;
 }
 .shell.star .chat-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 4px 3px 12px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid var(--chat-input-border);
-  background: var(--chat-input-bg);
-  box-shadow: 0 4px 12px -8px rgba(2, 8, 26, 0.28);
+  padding: 2px 4px 2px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper-2);
+  box-shadow: none;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .shell.star .chat-search:focus-within {
-  border-color: var(--chat-input-focus);
-  box-shadow: 0 0 0 3px rgba(110, 138, 212, 0.13);
+  border-color: var(--deep);
+  box-shadow: 0 0 0 3px rgba(110, 138, 212, 0.14);
 }
 .shell.star .chat-search-ico {
   flex: none;
@@ -68,14 +78,16 @@
   transform: translateY(-1px);
 }
 .shell.star .chat-search input {
-  width: min(260px, 40vw);
-  padding: 6px 4px;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding: 7px 4px;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .shell.star .chat-search input::placeholder {
   color: var(--ink-3);
@@ -111,30 +123,25 @@
   font-size: 11.5px;
 }
 
-/* ---------- 聊天面板 ---------- */
-.shell.star .chat-panel {
+/* ---------- 聊天面板（学习平台同款：奶白纸卡 + panel-title） ---------- */
+.shell.star .chat-page .chat-panel,
+[data-theme="dark"] .shell.star .chat-page .chat-panel {
   position: relative;
-  background:
-    radial-gradient(120% 70% at 100% 0%, rgba(168, 216, 240, 0.2), transparent 55%),
-    var(--paper-2) var(--paper-noise);
+  padding: 18px 20px 8px;
+  background: var(--paper-2) var(--paper-noise);
   border: 2px solid var(--paper);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-paper);
 }
-[data-theme="dark"] .shell.star .chat-panel {
-  background:
-    radial-gradient(1.6px 1.6px at 16% 12%, rgba(255, 246, 224, 0.5), transparent 65%),
-    radial-gradient(1.2px 1.2px at 74% 22%, rgba(168, 216, 240, 0.45), transparent 65%),
-    radial-gradient(1.4px 1.4px at 38% 58%, rgba(255, 246, 224, 0.28), transparent 65%),
-    radial-gradient(1.2px 1.2px at 88% 72%, rgba(205, 189, 242, 0.32), transparent 65%),
-    radial-gradient(130% 80% at 0% 0%, rgba(124, 165, 238, 0.16), transparent 55%),
-    linear-gradient(180deg, rgba(30, 46, 84, 0.84), rgba(17, 29, 57, 0.88));
-  border-color: rgba(242, 212, 135, 0.16);
-  box-shadow: 0 16px 36px rgba(2, 8, 26, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.shell.star .chat-page .chat-panel .panel-title {
+  align-items: center;
+  margin-bottom: 6px;
 }
-.shell.star .chat-log {
+.shell.star .chat-page .chat-log {
   gap: 12px;
-  padding: 18px 18px 14px;
+  height: calc(100vh - 455px);
+  min-height: 220px;
+  padding: 8px 2px 10px;
   background: transparent;
   scroll-behavior: smooth;
 }
@@ -423,15 +430,15 @@
   animation-delay: 0.32s;
 }
 
-/* ---------- 审批卡 ---------- */
-.shell.star .chat-approve {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border: 1.5px solid rgba(216, 149, 47, 0.4);
-  border-radius: 14px;
-  background: var(--cream-soft);
+/* ---------- 审批卡（学习平台同款纸卡） ---------- */
+.shell.star .chat-page .chat-approve {
+  margin: 0 0 12px;
+  padding: 18px 20px 14px;
+  border: 2px solid var(--paper);
+  border-radius: var(--radius-lg);
+  background: var(--paper-2) var(--paper-noise);
   color: var(--ink);
-  box-shadow: 0 6px 14px -10px rgba(2, 8, 26, 0.35);
+  box-shadow: var(--shadow-paper);
 }
 .shell.star .chat-approve-notice {
   margin: 0 0 6px;
@@ -465,7 +472,7 @@
 
 /* ---------- 输入区 ---------- */
 .shell.star .chat-page .chat-composer {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 .shell.star .chat-pending-images {
   gap: 8px;
@@ -495,18 +502,18 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 7px 8px 7px 10px;
-  border: 1.5px solid var(--chat-input-border);
-  border-radius: 23px;
-  background: var(--chat-input-bg);
-  box-shadow: var(--chat-shadow);
-  backdrop-filter: blur(10px);
+  padding: 8px 10px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  box-shadow: var(--shadow-paper);
+  backdrop-filter: none;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
   height: auto;
 }
 .shell.star .chat-composer form:focus-within {
-  border-color: var(--chat-input-focus);
-  box-shadow: 0 0 0 3px rgba(110, 138, 212, 0.14), var(--chat-shadow);
+  border-color: var(--deep);
+  box-shadow: 0 0 0 3px rgba(110, 138, 212, 0.14), var(--shadow-paper);
 }
 .shell.star .chat-attach-btn {
   flex: none;
